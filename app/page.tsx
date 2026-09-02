@@ -30,6 +30,8 @@ import {
   MoreVertical,
   Download,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   DoorClosed,
   DoorOpen,
   Crown,
@@ -596,6 +598,75 @@ function Modal({
   );
 }
 
+// Simple client-side pagination for a list that's already loaded in full
+// (guests / bookings / vendors tables). Keeps the current page in bounds as
+// the underlying list shrinks (e.g. after a delete) or grows.
+function usePagedList<T>(items: T[], pageSize: number) {
+  const [page, setPage] = useState(1);
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  useEffect(() => {
+    if (page !== safePage) setPage(safePage);
+  }, [safePage, page]);
+  const pageItems = useMemo(
+    () => items.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [items, safePage, pageSize]
+  );
+  return { page: safePage, setPage, totalPages, pageItems, totalItems: items.length };
+}
+
+// Prev/next pager shown under a paginated table. Hidden once everything
+// already fits on one page.
+function Pager({
+  page,
+  totalPages,
+  totalItems,
+  pageSize,
+  onPageChange,
+}: {
+  page: number;
+  totalPages: number;
+  totalItems: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
+}) {
+  if (totalItems === 0 || totalPages <= 1) return null;
+  const start = (page - 1) * pageSize + 1;
+  const end = Math.min(page * pageSize, totalItems);
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginTop: 14, flexWrap: "wrap" }}>
+      <span style={{ fontSize: 12.5, color: "var(--color-text-muted)" }}>
+        {start}–{end} of {totalItems}
+      </span>
+      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        <button
+          type="button"
+          className="btn-anim"
+          style={{ ...btnGhost, padding: "6px 10px" }}
+          disabled={page <= 1}
+          onClick={() => onPageChange(page - 1)}
+          aria-label="Previous page"
+        >
+          <ChevronLeft size={14} />
+        </button>
+        <span style={{ fontSize: 12.5, color: "var(--color-text-muted)", minWidth: 76, textAlign: "center" }}>
+          Page {page} of {totalPages}
+        </span>
+        <button
+          type="button"
+          className="btn-anim"
+          style={{ ...btnGhost, padding: "6px 10px" }}
+          disabled={page >= totalPages}
+          onClick={() => onPageChange(page + 1)}
+          aria-label="Next page"
+        >
+          <ChevronRight size={14} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 type MenuItem = {
   label: string;
   icon: React.ComponentType<{ size?: number }>;
@@ -749,6 +820,13 @@ export default function Home() {
   const [bulkVendorValue, setBulkVendorValue] = useState("");
   const [bulkVendorConfirming, setBulkVendorConfirming] = useState(false);
   const [bulkVendorSaving, setBulkVendorSaving] = useState(false);
+
+  // pagination — Guests / Bookings / Vendors tables (25 rows/page; the
+  // pager hides itself once a list already fits on one page)
+  const PAGE_SIZE = 25;
+  const pagedGuests = usePagedList(guests, PAGE_SIZE);
+  const pagedBookings = usePagedList(bookings, PAGE_SIZE);
+  const pagedVendors = usePagedList(vendors, PAGE_SIZE);
 
   // select-mode toggles (Actions menu) — checkboxes/bulk-edit bar only show once armed
   const [guestSelectMode, setGuestSelectMode] = useState(false);
@@ -2302,7 +2380,7 @@ export default function Home() {
                     </tr>
                   </thead>
                   <tbody>
-                    {bookings.map((b) => {
+                    {pagedBookings.pageItems.map((b) => {
                       const bAssignments = assignmentsByBooking[b.id] || [];
                       const legacyGuestAssignments = bAssignments.filter((a) => a.slot_number === null || a.slot_number === undefined);
                       const vendor = vendorById[b.vendor_id || ""];
@@ -2434,6 +2512,7 @@ export default function Home() {
                   </tbody>
                 </table>
               </div>
+              <Pager page={pagedBookings.page} totalPages={pagedBookings.totalPages} totalItems={pagedBookings.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedBookings.setPage} />
             </div>
 
             {(() => {
@@ -2820,7 +2899,7 @@ export default function Home() {
                     </tr>
                   </thead>
                   <tbody>
-                    {guests.map((g) => {
+                    {pagedGuests.pageItems.map((g) => {
                       const needed = neededDatesForGuest(g);
                       const guestAssignments = assignmentsByGuest[g.id] || [];
                       const chosenBooking = gaBookingId ? bookingById[gaBookingId] : undefined;
@@ -3082,6 +3161,7 @@ export default function Home() {
                   </tbody>
                 </table>
               </div>
+              <Pager page={pagedGuests.page} totalPages={pagedGuests.totalPages} totalItems={pagedGuests.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedGuests.setPage} />
             </div>
           </div>
         )}
@@ -3212,7 +3292,7 @@ export default function Home() {
                     </tr>
                   </thead>
                   <tbody>
-                    {vendors.map((v) => {
+                    {pagedVendors.pageItems.map((v) => {
                       const vRemaining = (v.total_cost || 0) - (v.amount_paid || 0);
                       const vStatus = derivePaymentStatus(v.total_cost, v.amount_paid || 0);
                       return (
@@ -3284,6 +3364,7 @@ export default function Home() {
                   </tbody>
                 </table>
               </div>
+              <Pager page={pagedVendors.page} totalPages={pagedVendors.totalPages} totalItems={pagedVendors.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedVendors.setPage} />
             </div>
           </div>
         )}

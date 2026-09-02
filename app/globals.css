@@ -118,16 +118,16 @@ table {
 }
 
 .fade-in {
-  animation: fadeIn var(--transition-base) both;
+  animation: fadeIn var(--transition-base) backwards;
 }
 .fade-slide-up {
-  animation: fadeSlideUp var(--transition-base) both;
+  animation: fadeSlideUp var(--transition-base) backwards;
 }
 .fade-slide-down {
-  animation: fadeSlideDown var(--transition-base) both;
+  animation: fadeSlideDown var(--transition-base) backwards;
 }
 .scale-in {
-  animation: scaleIn var(--transition-fast) both;
+  animation: scaleIn var(--transition-fast) backwards;
 }
 .spin {
   animation: spin 0.85s linear infinite;
@@ -199,7 +199,6 @@ table {
   flex: 1;
   min-width: 0;
   padding: 30px 36px 60px;
-  max-width: 1240px;
   width: 100%;
 }
 
