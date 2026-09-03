@@ -35,6 +35,26 @@ import {
   DoorClosed,
   DoorOpen,
   Crown,
+  MapPin,
+  Map as MapIcon,
+  Navigation,
+  Grid3x3,
+  List as ListIcon,
+  Hotel as HotelIcon,
+  Building2,
+  Utensils,
+  Camera,
+  Truck,
+  Landmark,
+  Palette,
+  Phone,
+  Link2,
+  Hash,
+  CalendarRange,
+  UserCircle,
+  Save,
+  Search,
+  BadgeCheck,
 } from "lucide-react";
 
 type Hotel = { id: string; name: string; location: string | null; contact_name: string | null; contact_phone: string | null };
@@ -63,6 +83,7 @@ type RoomBooking = {
   notes: string | null;
   total_cost: number | null;
   amount_paid: number;
+  room_capacity: number | null;
 };
 type Guest = {
   id: string;
@@ -92,9 +113,16 @@ type Assignment = {
   assignment_date: string | null; // null = every night in the booking's range ("whole stay")
   room_label: string | null;
   notes: string | null;
+  // How many people of the party this room holds. A party larger than one
+  // room's capacity spans several rooms, each with its own share. null on
+  // rows written before rooms had a capacity — those held a whole party.
+  headcount: number | null;
 };
 
 const EVENTS = ["sangeet", "haldi", "wedding", "reception"] as const;
+
+// Beds per room when a booking doesn't say otherwise.
+const DEFAULT_ROOM_CAPACITY = 3;
 const VENDOR_CATEGORIES = ["accommodation", "food", "venue", "photography", "decor", "transport", "other"] as const;
 const VENDOR_CATEGORY_LABELS: Record<string, string> = {
   accommodation: "Accommodation",
@@ -104,6 +132,19 @@ const VENDOR_CATEGORY_LABELS: Record<string, string> = {
   decor: "Decor",
   transport: "Transport",
   other: "Other",
+};
+
+// One icon per vendor category, so a row reads at a glance without parsing
+// the label — reused in the vendors table, the vendor form, and the Overview
+// payments breakdown.
+const VENDOR_CATEGORY_ICONS: Record<string, React.ComponentType<{ size?: number; color?: string }>> = {
+  accommodation: HotelIcon,
+  food: Utensils,
+  venue: Landmark,
+  photography: Camera,
+  decor: Palette,
+  transport: Truck,
+  other: Building2,
 };
 
 const NAV_ITEMS = [
@@ -123,7 +164,7 @@ const NAV_ITEMS = [
     key: "rooms" as const,
     label: "Rooms",
     icon: BedDouble,
-    help: "Hotel bookings, linked vendors, and who's assigned to which room and night.",
+    help: "A map of every booked room and who's staying in it. Costs, confirmations and hotel addresses live under Vendors.",
   },
   {
     key: "guests" as const,
@@ -135,7 +176,13 @@ const NAV_ITEMS = [
     key: "vendors" as const,
     label: "Vendors",
     icon: Store,
-    help: "Airbnb hosts, hotel contacts, and other vendors you're coordinating with.",
+    help: "Vendors, accommodation bookings and their costs, plus every hotel address and map link.",
+  },
+  {
+    key: "profile" as const,
+    label: "Profile",
+    icon: UserCircle,
+    help: "Your account, your Gravatar, and what you're signed in as.",
   },
 ];
 
@@ -276,6 +323,32 @@ function md5(input: string): string {
 function gravatarIdenticonUrl(seed: string, size = 40) {
   const hash = md5(seed.trim().toLowerCase() || "wedding-command-deck");
   return `https://www.gravatar.com/avatar/${hash}?d=identicon&f=y&s=${size * 2}`;
+}
+
+// Real Gravatar for a signed-in account's email address (d=retro gives a
+// generated avatar when the address has no Gravatar of its own).
+function gravatarEmailUrl(email: string, size = 96) {
+  const hash = md5((email || "").trim().toLowerCase());
+  return `https://www.gravatar.com/avatar/${hash}?d=retro&s=${size * 2}`;
+}
+
+// A hotel/vendor "location" is free text — sometimes already a map URL that
+// someone pasted, more often an address. Either way this turns it into
+// something clickable.
+function mapsUrl(location: string) {
+  const t = location.trim();
+  if (/^https?:\/\//i.test(t)) return t;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(t)}`;
+}
+
+// Every term in the query must appear somewhere in the row's own text.
+function filterRows<T>(rows: T[], query: string, fields: (row: T) => (string | null | undefined)[]): T[] {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return rows;
+  return rows.filter((row) => {
+    const hay = fields(row).filter(Boolean).join(" ").toLowerCase();
+    return terms.every((t) => hay.includes(t));
+  });
 }
 
 function initials(name: string) {
@@ -496,6 +569,67 @@ function BulkEditBar({
   );
 }
 
+// Compact search box used above every long table. Filtering is plain
+// case-insensitive substring matching over a row's own text, so a search for
+// "lakeside" or "9836" behaves the way anyone would expect.
+function SearchInput({
+  value,
+  onChange,
+  placeholder,
+  width = 220,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  width?: number;
+}) {
+  return (
+    <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
+      <Search size={14} color="var(--color-text-faint)" style={{ position: "absolute", left: 9, pointerEvents: "none" }} />
+      <input
+        style={{ ...input, paddingLeft: 29, paddingRight: value ? 28 : 10, width, maxWidth: "100%" }}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-label={placeholder}
+      />
+      {value && (
+        <button
+          type="button"
+          onClick={() => onChange("")}
+          aria-label="Clear search"
+          style={{
+            position: "absolute",
+            right: 6,
+            border: "none",
+            background: "none",
+            cursor: "pointer",
+            display: "inline-flex",
+            color: "var(--color-text-faint)",
+            padding: 2,
+          }}
+        >
+          <X size={13} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+// Shown in place of a table body when a search filters everything out.
+function NoMatches({ colSpan, query }: { colSpan: number; query: string }) {
+  return (
+    <tr>
+      <td style={{ ...td, color: "var(--color-text-muted)" }} colSpan={colSpan}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <Search size={14} />
+          Nothing matches “{query}”.
+        </span>
+      </td>
+    </tr>
+  );
+}
+
 function SectionHeader({ icon: Icon, title, help }: { icon: React.ComponentType<{ size?: number }>; title: string; help?: string }) {
   return (
     <div style={{ marginBottom: 4 }}>
@@ -511,9 +645,9 @@ function SectionHeader({ icon: Icon, title, help }: { icon: React.ComponentType<
 // Circular avatar: Gravatar identicon (seeded by name+contact, no email
 // needed) layered over a deterministic-color initials fallback so a slow or
 // blocked network never leaves a blank space.
-function Avatar({ name, seed, size = 32 }: { name: string; seed: string; size?: number }) {
+function Avatar({ name, seed, size = 32, email, ring }: { name: string; seed: string; size?: number; email?: string; ring?: boolean }) {
   const [imgFailed, setImgFailed] = useState(false);
-  const color = avatarColor(seed || name);
+  const color = avatarColor(email || seed || name);
   return (
     <div
       style={{
@@ -531,6 +665,7 @@ function Avatar({ name, seed, size = 32 }: { name: string; seed: string; size?: 
         fontSize: size * 0.38,
         fontWeight: 700,
         fontFamily: "var(--font-heading)",
+        boxShadow: ring ? "0 0 0 3px var(--color-surface), 0 0 0 5px var(--color-accent)" : undefined,
       }}
       title={name}
     >
@@ -538,7 +673,7 @@ function Avatar({ name, seed, size = 32 }: { name: string; seed: string; size?: 
       {!imgFailed && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={gravatarIdenticonUrl(seed || name, size)}
+          src={email ? gravatarEmailUrl(email, size) : gravatarIdenticonUrl(seed || name, size)}
           alt=""
           width={size}
           height={size}
@@ -752,9 +887,7 @@ export default function Home() {
   const [fStart, setFStart] = useState("");
   const [fEnd, setFEnd] = useState("");
   const [fRooms, setFRooms] = useState("");
-  const [fConfirmation, setFConfirmation] = useState("");
-  const [fTotalCost, setFTotalCost] = useState("");
-  const [fAmountPaid, setFAmountPaid] = useState("");
+  const [fCapacity, setFCapacity] = useState(String(DEFAULT_ROOM_CAPACITY));
   const [fNotes, setFNotes] = useState("");
   const [fEditingBookingId, setFEditingBookingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -772,7 +905,22 @@ export default function Home() {
   const [gaNotes, setGaNotes] = useState("");
 
   // tabs
-  const [tab, setTab] = useState<"overview" | "calendar" | "rooms" | "guests" | "vendors">("rooms");
+  const [tab, setTab] = useState<"overview" | "calendar" | "rooms" | "guests" | "vendors" | "profile">("rooms");
+
+  // Rooms tab: floor-plan map (default) vs. compact occupancy list
+  const [roomView, setRoomView] = useState<"map" | "list">("map");
+
+  // search boxes (one per long table)
+  const [roomQuery, setRoomQuery] = useState("");
+  const [guestQuery, setGuestQuery] = useState("");
+  const [vendorQuery, setVendorQuery] = useState("");
+  const [bookingQuery, setBookingQuery] = useState("");
+  const [hotelQuery, setHotelQuery] = useState("");
+
+  // profile
+  const [profileName, setProfileName] = useState("");
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileSaved, setProfileSaved] = useState(false);
 
   // vendor form
   const [editingVendorId, setEditingVendorId] = useState<string | null>(null);
@@ -821,12 +969,38 @@ export default function Home() {
   const [bulkVendorConfirming, setBulkVendorConfirming] = useState(false);
   const [bulkVendorSaving, setBulkVendorSaving] = useState(false);
 
+  // ---- search filters. `matches` lowercases the haystack once per row and
+  // requires every whitespace-separated term to appear somewhere in it, so
+  // "lakeside dec" narrows further rather than widening.
+  const filteredGuests = useMemo(() => filterRows(guests, guestQuery, (g) => [
+    g.name, g.contact, g.side, g.category, g.rsvp_status, g.plate_preference,
+    g.party_id ? parties.find((p) => p.id === g.party_id)?.name : null,
+    ...(g.events_invited || []),
+  ]), [guests, guestQuery, parties]);
+
+  const filteredVendors = useMemo(() => filterRows(vendors, vendorQuery, (v) => [
+    v.name, VENDOR_CATEGORY_LABELS[v.category] || v.category, v.platform,
+    v.contact_name, v.contact_phone, v.notes,
+  ]), [vendors, vendorQuery]);
+
+  const filteredBookings = useMemo(() => filterRows(bookings, bookingQuery, (b) => [
+    hotels.find((h) => h.id === b.hotel_id)?.name,
+    hotels.find((h) => h.id === b.hotel_id)?.location,
+    vendors.find((v) => v.id === b.vendor_id)?.name,
+    b.start_date, b.end_date, b.notes,
+  ]), [bookings, bookingQuery, hotels, vendors]);
+
+  const filteredHotels = useMemo(() => filterRows(hotels, hotelQuery, (h) => [
+    h.name, h.location, h.contact_name, h.contact_phone,
+  ]), [hotels, hotelQuery]);
+
   // pagination — Guests / Bookings / Vendors tables (25 rows/page; the
-  // pager hides itself once a list already fits on one page)
+  // pager hides itself once a list already fits on one page). Each list is
+  // filtered by its own search box first, so paging follows the search.
   const PAGE_SIZE = 25;
-  const pagedGuests = usePagedList(guests, PAGE_SIZE);
-  const pagedBookings = usePagedList(bookings, PAGE_SIZE);
-  const pagedVendors = usePagedList(vendors, PAGE_SIZE);
+  const pagedGuests = usePagedList(filteredGuests, PAGE_SIZE);
+  const pagedBookings = usePagedList(filteredBookings, PAGE_SIZE);
+  const pagedVendors = usePagedList(filteredVendors, PAGE_SIZE);
 
   // select-mode toggles (Actions menu) — checkboxes/bulk-edit bar only show once armed
   const [guestSelectMode, setGuestSelectMode] = useState(false);
@@ -835,6 +1009,10 @@ export default function Home() {
   // booking add/edit modal
   const [bookingModalOpen, setBookingModalOpen] = useState(false);
 
+  // "create an accommodation vendor for this hotel and link it" — the id of
+  // the booking currently being fixed, or "__all__" while backfilling.
+  const [linkingVendorFor, setLinkingVendorFor] = useState<string | null>(null);
+
   // party management modal (create/rename a party, add/remove members, set head-of-party)
   const [partyModalId, setPartyModalId] = useState<string | null>(null); // "__new__" | party id | null
   const [pName, setPName] = useState("");
@@ -842,6 +1020,7 @@ export default function Home() {
   const [pNotes, setPNotes] = useState("");
   const [pMemberIds, setPMemberIds] = useState<Set<string>>(new Set());
   const [savingParty, setSavingParty] = useState(false);
+  const [creatingParties, setCreatingParties] = useState(false);
 
   // room-slots modal (assign parties to numbered rooms within one booking)
   const [slotsModalBookingId, setSlotsModalBookingId] = useState<string | null>(null);
@@ -862,6 +1041,12 @@ export default function Home() {
 
   useEffect(() => {
     if (session) loadAll();
+  }, [session]);
+
+  // Display name lives in Supabase auth user_metadata, so it survives across
+  // devices without needing a profiles table.
+  useEffect(() => {
+    if (session?.user) setProfileName(session.user.user_metadata?.display_name || "");
   }, [session]);
 
   async function loadAll() {
@@ -992,9 +1177,57 @@ export default function Home() {
     return m;
   }, [assignments]);
 
+  const accommodationVendors = useMemo(() => vendors.filter((v) => v.category === "accommodation"), [vendors]);
+
+  // Bookings created before a vendor link was required. Each one's cost is
+  // invisible to the payments rollup until it's linked, so they're surfaced
+  // for a one-click fix rather than left silently uncounted.
+  const bookingsWithoutVendor = useMemo(() => bookings.filter((b) => !b.vendor_id), [bookings]);
+
+  // A party's size in people — the sum of its members' invited_count, since
+  // one guest row can stand for a couple or a family.
+  function partyHeadcount(partyId: string | null | undefined): number {
+    if (!partyId) return 0;
+    return (membersByParty[partyId] || []).reduce((n, g) => n + (g.invited_count || 1), 0);
+  }
+
+  function bookingCapacity(b: RoomBooking | undefined): number {
+    return Math.max(1, b?.room_capacity || DEFAULT_ROOM_CAPACITY);
+  }
+
+  // How many of a party's people this one room holds. Rows written before
+  // capacity existed carried the whole party, so null falls back to that.
+  function assignmentHeadcount(a: Assignment): number {
+    if (a.headcount !== null && a.headcount !== undefined) return a.headcount;
+    return partyHeadcount(a.party_id);
+  }
+
+  // People of a party already placed in a room, anywhere. `exceptId` skips the
+  // assignment about to be overwritten so a re-assign doesn't count itself.
+  function partyPlaced(partyId: string, exceptId?: string): number {
+    return assignments
+      .filter((a) => a.party_id === partyId && a.slot_number !== null && a.slot_number !== undefined && a.id !== exceptId)
+      .reduce((n, a) => n + assignmentHeadcount(a), 0);
+  }
+
   function slotsFilledCount(bookingId: string) {
     return Object.keys(slotsByBooking[bookingId] || {}).length;
   }
+
+  // Rooms tab search: matches a hotel, its address, the booking dates, or the
+  // name of any party staying in one of its rooms.
+  const filteredRoomBookings = useMemo(
+    () =>
+      filterRows(bookings, roomQuery, (b) => [
+        hotelById[b.hotel_id]?.name,
+        hotelById[b.hotel_id]?.location,
+        b.start_date,
+        b.end_date,
+        ...Object.values(slotsByBooking[b.id] || {}).map((a) => partyById[a.party_id || ""]?.name ?? null),
+      ]),
+    [bookings, roomQuery, hotelById, slotsByBooking, partyById]
+  );
+  const pagedRoomBookings = usePagedList(filteredRoomBookings, PAGE_SIZE);
 
   // A party's contact for WhatsApp: head-of-party if set, otherwise the first
   // member with a usable phone number.
@@ -1090,22 +1323,21 @@ export default function Home() {
     return { roomsBooked, assigned, unassigned, bookings: bookings.length };
   }, [bookings, assignments, assignmentsByBooking]);
 
+  // Money is tracked on vendors only. Every room booking is linked to an
+  // accommodation vendor, so its cost is counted once there rather than on
+  // both records (which used to double-count the same stay).
   const paymentTotals = useMemo(() => {
-    const roomsCost = bookings.reduce((s, b) => s + (b.total_cost || 0), 0);
-    const roomsPaid = bookings.reduce((s, b) => s + (b.amount_paid || 0), 0);
-    const byCategory: Record<string, { cost: number; paid: number }> = { rooms: { cost: roomsCost, paid: roomsPaid } };
+    const byCategory: Record<string, { cost: number; paid: number }> = {};
     vendors.forEach((v) => {
       const key = v.category;
       byCategory[key] = byCategory[key] || { cost: 0, paid: 0 };
       byCategory[key].cost += v.total_cost || 0;
       byCategory[key].paid += v.amount_paid || 0;
     });
-    const vendorsCost = vendors.reduce((s, v) => s + (v.total_cost || 0), 0);
-    const vendorsPaid = vendors.reduce((s, v) => s + (v.amount_paid || 0), 0);
-    const totalCost = roomsCost + vendorsCost;
-    const totalPaid = roomsPaid + vendorsPaid;
+    const totalCost = vendors.reduce((s, v) => s + (v.total_cost || 0), 0);
+    const totalPaid = vendors.reduce((s, v) => s + (v.amount_paid || 0), 0);
     return { totalCost, totalPaid, remaining: totalCost - totalPaid, byCategory };
-  }, [bookings, vendors]);
+  }, [vendors]);
 
   const guestTotals = useMemo(() => {
     const totalInvited = guests.reduce((s, g) => s + (g.invited_count || 1), 0);
@@ -1264,6 +1496,21 @@ export default function Home() {
     setEditingVendorId(null);
   }
 
+  async function saveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    setProfileSaving(true);
+    setProfileSaved(false);
+    setLoadError(null);
+    const { data, error } = await supabase.auth.updateUser({ data: { display_name: profileName.trim() || null } });
+    setProfileSaving(false);
+    if (error) {
+      setLoadError(error.message);
+      return;
+    }
+    if (data?.user) setSession((prev: any) => (prev ? { ...prev, user: data.user } : prev));
+    setProfileSaved(true);
+  }
+
   async function saveHotelLocation(hotelId: string) {
     const value = hotelLocationEdits[hotelId];
     if (value === undefined) return;
@@ -1358,6 +1605,47 @@ export default function Home() {
       setSavingGuest(false);
     }
   }
+
+  // Guests whose invite covers more than one person but who aren't in a party
+  // yet — each needs a party so their room can be sized to the headcount.
+  const guestsNeedingParty = useMemo(
+    () => guests.filter((g) => (g.invited_count || 1) > 1 && !g.party_id),
+    [guests]
+  );
+
+  // Creates one party per such guest, named after them and headed by them.
+  async function createPartiesForLargeInvites() {
+    setCreatingParties(true);
+    setLoadError(null);
+    let made = 0;
+    for (const g of guestsNeedingParty) {
+      const { data, error } = await supabase
+        .from("parties")
+        .insert({ name: g.name, head_of_party_guest_id: g.id, notes: null })
+        .select()
+        .single();
+      if (error) {
+        setLoadError(error.message);
+        break;
+      }
+      const { error: linkError } = await supabase.from("guests").update({ party_id: data.id }).eq("id", g.id);
+      if (linkError) {
+        setLoadError(linkError.message);
+        break;
+      }
+      made++;
+    }
+    setCreatingParties(false);
+    if (made > 0) setInfoMessage(`Created ${made} part${made === 1 ? "y" : "ies"} — each sized to that guest's invite count.`);
+    await loadAll();
+  }
+
+  // Headcount of whoever is ticked in the open party modal, so the dialog can
+  // show the size the party will actually be before it's saved.
+  const pMemberHeadcount = useMemo(
+    () => guests.filter((g) => pMemberIds.has(g.id)).reduce((n, g) => n + (g.invited_count || 1), 0),
+    [guests, pMemberIds]
+  );
 
   // ---- parties: group guests into a shared-room unit ----
   function startNewParty(prefillGuestIds?: string[]) {
@@ -1459,28 +1747,90 @@ export default function Home() {
     setSlotPickerPartyId("");
   }
 
+  // Places a party starting at one room and spilling into the next free rooms
+  // of the same booking until everyone has a bed. A party of 5 against rooms
+  // of 3 takes this room fully and 2 beds in the next free one.
   async function assignPartyToSlot(bookingId: string, slotNumber: number, partyId: string) {
     if (!partyId) return;
+    const booking = bookingById[bookingId];
+    if (!booking) return;
     setSavingSlot(true);
     setLoadError(null);
-    const existing = (slotsByBooking[bookingId] || {})[slotNumber];
-    const result = existing
-      ? await supabase.from("room_assignments").update({ party_id: partyId }).eq("id", existing.id)
-      : await supabase.from("room_assignments").insert({
-          room_booking_id: bookingId,
-          party_id: partyId,
-          slot_number: slotNumber,
-          assignment_date: null,
-          guest_id: null,
-          room_label: `Room ${slotNumber}`,
-        });
-    setSavingSlot(false);
-    if (result.error) {
-      setLoadError(result.error.message);
+
+    const capacity = bookingCapacity(booking);
+    const slotMap = slotsByBooking[bookingId] || {};
+    const existing = slotMap[slotNumber];
+    const total = partyHeadcount(partyId);
+    let remaining = total - partyPlaced(partyId, existing?.id);
+
+    if (remaining <= 0) {
+      setSavingSlot(false);
+      setLoadError(`${partyById[partyId]?.name || "That party"} already has a bed for everyone.`);
       return;
     }
+
+    // this room first, then every other free room in ascending order
+    const take = Math.min(capacity, remaining);
+    remaining -= take;
+    const inserts: any[] = [];
+    if (existing) {
+      const { error } = await supabase
+        .from("room_assignments")
+        .update({ party_id: partyId, headcount: take })
+        .eq("id", existing.id);
+      if (error) {
+        setSavingSlot(false);
+        setLoadError(error.message);
+        return;
+      }
+    } else {
+      inserts.push({
+        room_booking_id: bookingId,
+        party_id: partyId,
+        slot_number: slotNumber,
+        assignment_date: null,
+        guest_id: null,
+        room_label: `Room ${slotNumber}`,
+        headcount: take,
+      });
+    }
+
+    for (let n = 1; n <= booking.rooms_booked && remaining > 0; n++) {
+      if (n === slotNumber || slotMap[n]) continue;
+      const spill = Math.min(capacity, remaining);
+      remaining -= spill;
+      inserts.push({
+        room_booking_id: bookingId,
+        party_id: partyId,
+        slot_number: n,
+        assignment_date: null,
+        guest_id: null,
+        room_label: `Room ${n}`,
+        headcount: spill,
+      });
+    }
+
+    if (inserts.length > 0) {
+      const { error } = await supabase.from("room_assignments").insert(inserts);
+      if (error) {
+        setSavingSlot(false);
+        setLoadError(error.message);
+        return;
+      }
+    }
+
+    setSavingSlot(false);
     setSlotPickerOpenFor(null);
     setSlotPickerPartyId("");
+    const name = partyById[partyId]?.name || "Party";
+    const roomsUsed = inserts.length + (existing ? 1 : 0);
+    if (remaining > 0) {
+      setInfoMessage(
+        `${name}: ${total - remaining} of ${total} placed across ${roomsUsed} room${roomsUsed === 1 ? "" : "s"} — ${remaining} still need a bed, and this booking has no free rooms left.`
+      );
+    } else if (roomsUsed > 1) {
+      setInfoMessage(`${name} (${total} people) placed across ${roomsUsed} rooms.`);
+    }
     await loadAll();
   }
 
@@ -1492,6 +1842,74 @@ export default function Home() {
     else await loadAll();
   }
 
+  // Creates an accommodation vendor named after the booking's hotel (reusing
+  // one that already carries that name) and links the booking to it. Cost is
+  // left blank for the user to fill in on the vendor row.
+  //
+  // `known` maps lowercased vendor name -> id and is carried across a backfill
+  // run, so two bookings at the same hotel share one new vendor instead of
+  // creating a duplicate each (React state can't update mid-loop).
+  async function linkVendorForBooking(b: RoomBooking, known: Map<string, string>): Promise<string | null> {
+    const hotel = hotelById[b.hotel_id];
+    const name = hotel?.name?.trim() || "Accommodation booking";
+    let vendorId = known.get(name.toLowerCase());
+    if (!vendorId) {
+      const { data, error } = await supabase
+        .from("vendors")
+        .insert({
+          name,
+          category: "accommodation",
+          contact_name: hotel?.contact_name || null,
+          contact_phone: hotel?.contact_phone || null,
+          amount_paid: 0,
+        })
+        .select()
+        .single();
+      if (error) return error.message;
+      vendorId = data.id as string;
+      known.set(name.toLowerCase(), vendorId);
+    }
+    const { error } = await supabase.from("room_bookings").update({ vendor_id: vendorId }).eq("id", b.id);
+    return error ? error.message : null;
+  }
+
+  // Accommodation vendors that already exist, by lowercased name — the seed
+  // for the reuse map above.
+  function knownAccommodationVendors() {
+    return new Map(accommodationVendors.map((v) => [v.name.trim().toLowerCase(), v.id]));
+  }
+
+  async function linkVendor(b: RoomBooking) {
+    setLinkingVendorFor(b.id);
+    setLoadError(null);
+    const err = await linkVendorForBooking(b, knownAccommodationVendors());
+    setLinkingVendorFor(null);
+    if (err) {
+      setLoadError(err);
+      return;
+    }
+    setInfoMessage(`${hotelById[b.hotel_id]?.name || "Booking"} is now linked to a vendor — add its cost in the Vendors table.`);
+    await loadAll();
+  }
+
+  async function linkAllMissingVendors() {
+    setLinkingVendorFor("__all__");
+    setLoadError(null);
+    const known = knownAccommodationVendors();
+    let done = 0;
+    for (const b of bookingsWithoutVendor) {
+      const err = await linkVendorForBooking(b, known);
+      if (err) {
+        setLoadError(err);
+        break;
+      }
+      done++;
+    }
+    setLinkingVendorFor(null);
+    if (done > 0) setInfoMessage(`Linked ${done} booking(s) to a vendor — add their costs in the Vendors table.`);
+    await loadAll();
+  }
+
   function startEdit(b: RoomBooking) {
     setFEditingBookingId(b.id);
     setFHotelId(b.hotel_id);
@@ -1501,9 +1919,7 @@ export default function Home() {
     setFStart(b.start_date);
     setFEnd(b.end_date);
     setFRooms(String(b.rooms_booked));
-    setFConfirmation(b.booking_confirmation || "");
-    setFTotalCost(b.total_cost === null || b.total_cost === undefined ? "" : String(b.total_cost));
-    setFAmountPaid(String(b.amount_paid ?? 0));
+    setFCapacity(String(b.room_capacity || DEFAULT_ROOM_CAPACITY));
     setFNotes(b.notes || "");
     setBookingModalOpen(true);
   }
@@ -1522,9 +1938,7 @@ export default function Home() {
     setFStart("");
     setFEnd("");
     setFRooms("");
-    setFConfirmation("");
-    setFTotalCost("");
-    setFAmountPaid("");
+    setFCapacity(String(DEFAULT_ROOM_CAPACITY));
     setFNotes("");
     setBookingModalOpen(false);
   }
@@ -1545,28 +1959,26 @@ export default function Home() {
         hotelId = data.id;
       }
       if (!hotelId) throw new Error("Pick a hotel or enter a new hotel name");
+      if (!fVendorId) throw new Error("Pick the vendor this booking is under — its cost is tracked there.");
       if (!fStart || !fEnd) throw new Error("Pick a start and end date");
       if (fEnd < fStart) throw new Error("End date can't be before start date");
 
-      const totalCost = fTotalCost === "" ? null : Number(fTotalCost);
-      const amountPaid = fAmountPaid === "" ? 0 : Number(fAmountPaid);
       const payload = {
         hotel_id: hotelId,
-        vendor_id: fVendorId || null,
+        vendor_id: fVendorId,
         start_date: fStart,
         end_date: fEnd,
         rooms_booked: Number(fRooms) || 0,
-        booking_confirmation: fConfirmation || null,
-        total_cost: totalCost,
-        amount_paid: amountPaid,
-        payment_status: derivePaymentStatus(totalCost, amountPaid),
+        room_capacity: Math.max(1, Number(fCapacity) || DEFAULT_ROOM_CAPACITY),
         notes: fNotes || null,
       };
       if (fEditingBookingId) {
         const { error } = await supabase.from("room_bookings").update(payload).eq("id", fEditingBookingId);
         if (error) throw error;
       } else {
-        const { error } = await supabase.from("room_bookings").insert(payload);
+        // payment_status is NOT NULL in the schema, so a new booking still
+        // needs an explicit value even though the form no longer asks.
+        const { error } = await supabase.from("room_bookings").insert({ ...payload, payment_status: "pending", amount_paid: 0 });
         if (error) throw error;
       }
       resetForm();
@@ -1649,7 +2061,9 @@ export default function Home() {
     });
   }
   function toggleAllBookingsSelect() {
-    setSelectedBookingIds((prev) => (prev.size === bookings.length ? new Set() : new Set(bookings.map((b) => b.id))));
+    setSelectedBookingIds((prev) =>
+      prev.size === filteredBookings.length ? new Set() : new Set(filteredBookings.map((b) => b.id))
+    );
   }
   function toggleBookingSelectMode() {
     setBookingSelectMode((prev) => {
@@ -1658,7 +2072,7 @@ export default function Home() {
     });
   }
   function exportBookingsCSV() {
-    const header = ["Hotel", "Location", "Start", "End", "Nights", "Rooms booked", "Rooms filled", "Confirmation", "Payment status", "Total cost", "Amount paid", "Remaining", "Parties assigned"];
+    const header = ["Hotel", "Location", "Start", "End", "Nights", "Rooms booked", "Rooms filled", "Vendor", "Parties assigned"];
     const rows = bookings.map((b) => {
       const hotel = hotelById[b.hotel_id];
       const filled = slotsFilledCount(b.id);
@@ -1674,11 +2088,7 @@ export default function Home() {
         dateRangeISO(b.start_date, b.end_date).length,
         b.rooms_booked,
         filled,
-        b.booking_confirmation || "",
-        b.payment_status,
-        b.total_cost ?? "",
-        b.amount_paid ?? 0,
-        Math.max((b.total_cost || 0) - (b.amount_paid || 0), 0),
+        vendorById[b.vendor_id || ""]?.name || "",
         partyNames,
       ];
     });
@@ -1686,16 +2096,6 @@ export default function Home() {
   }
   const bookingBulkColumns: BulkColumnConfig[] = useMemo(
     () => [
-      {
-        key: "payment_status",
-        label: "Payment status",
-        type: "select",
-        options: [
-          { value: "pending", label: "Pending" },
-          { value: "partial", label: "Partial" },
-          { value: "paid", label: "Paid" },
-        ],
-      },
       {
         key: "vendor_id",
         label: "Vendor",
@@ -1705,44 +2105,12 @@ export default function Home() {
           ...vendors.filter((v) => v.category === "accommodation").map((v) => ({ value: v.id, label: v.name })),
         ],
       },
-      { key: "total_cost", label: "Total cost (₹)", type: "text" },
-      { key: "amount_paid", label: "Amount paid (₹)", type: "text" },
     ],
     [vendors]
   );
   async function applyBulkBookings() {
     if (!bulkBookingColumn || selectedBookingIds.size === 0) return;
     setBulkBookingSaving(true);
-
-    // Cost/paid columns feed the derived payment_status, and that derivation
-    // depends on each booking's OTHER amount — so these two go row-by-row
-    // instead of one shared UPDATE...SET, to keep the pill in sync everywhere.
-    if (bulkBookingColumn === "total_cost" || bulkBookingColumn === "amount_paid") {
-      const newAmount = Number(bulkBookingValue) || 0;
-      for (const id of Array.from(selectedBookingIds)) {
-        const b = bookingById[id];
-        if (!b) continue;
-        const totalCost = bulkBookingColumn === "total_cost" ? newAmount : b.total_cost;
-        const amountPaid = bulkBookingColumn === "amount_paid" ? newAmount : b.amount_paid;
-        const { error } = await supabase
-          .from("room_bookings")
-          .update({ [bulkBookingColumn]: newAmount, payment_status: derivePaymentStatus(totalCost, amountPaid) })
-          .eq("id", id);
-        if (error) {
-          setLoadError(error.message);
-          setBulkBookingSaving(false);
-          return;
-        }
-      }
-      setInfoMessage(`Updated ${selectedBookingIds.size} booking(s).`);
-      setSelectedBookingIds(new Set());
-      setBulkBookingColumn("");
-      setBulkBookingValue("");
-      setBulkBookingConfirming(false);
-      setBulkBookingSaving(false);
-      await loadAll();
-      return;
-    }
 
     let value: any = bulkBookingValue;
     if (bulkBookingColumn === "vendor_id") value = bulkBookingValue === "__none__" ? null : bulkBookingValue;
@@ -1774,7 +2142,9 @@ export default function Home() {
     });
   }
   function toggleAllGuestsSelect() {
-    setSelectedGuestIds((prev) => (prev.size === guests.length ? new Set() : new Set(guests.map((g) => g.id))));
+    setSelectedGuestIds((prev) =>
+      prev.size === filteredGuests.length ? new Set() : new Set(filteredGuests.map((g) => g.id))
+    );
   }
   function toggleGuestSelectMode() {
     setGuestSelectMode((prev) => {
@@ -1897,7 +2267,9 @@ export default function Home() {
     });
   }
   function toggleAllVendorsSelect() {
-    setSelectedVendorIds((prev) => (prev.size === vendors.length ? new Set() : new Set(vendors.map((v) => v.id))));
+    setSelectedVendorIds((prev) =>
+      prev.size === filteredVendors.length ? new Set() : new Set(filteredVendors.map((v) => v.id))
+    );
   }
   const vendorBulkColumns: BulkColumnConfig[] = [
     {
@@ -1996,6 +2368,8 @@ export default function Home() {
   }
 
   const activeNav = NAV_ITEMS.find((n) => n.key === tab)!;
+  const accountEmail: string = session.user.email || "";
+  const displayName: string = session.user.user_metadata?.display_name || accountEmail.split("@")[0] || "You";
 
   return (
     <div className="app-shell">
@@ -2038,12 +2412,25 @@ export default function Home() {
           })}
         </nav>
         <div className="sidebar-footer" style={{ padding: 14, borderTop: "1px solid var(--color-border)" }}>
-          <div style={{ fontSize: 11.5, color: "var(--color-text-muted)", marginBottom: 8, wordBreak: "break-all" }}>
-            {session.user.email}
-          </div>
+          <button
+            type="button"
+            className="btn-anim account-chip"
+            onClick={() => setTab("profile")}
+            title="Open your profile"
+          >
+            <Avatar name={displayName} seed={session.user.email || ""} email={session.user.email || ""} size={30} />
+            <span style={{ minWidth: 0, textAlign: "left" }}>
+              <span style={{ display: "block", fontSize: 12.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {displayName}
+              </span>
+              <span style={{ display: "block", fontSize: 10.5, color: "var(--color-text-faint)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {session.user.email}
+              </span>
+            </span>
+          </button>
           <button
             className="btn-anim"
-            style={{ ...btnGhost, width: "100%", justifyContent: "center" }}
+            style={{ ...btnGhost, width: "100%", justifyContent: "center", marginTop: 8 }}
             onClick={signOut}
           >
             <LogOut size={14} /> Sign out
@@ -2121,7 +2508,7 @@ export default function Home() {
           </div>
         )}
 
-        {!dataLoaded && (
+        {!dataLoaded && tab !== "profile" && (
           <div style={{ display: "flex", alignItems: "center", gap: 10, color: "var(--color-text-muted)", padding: "40px 0" }}>
             <Loader2 size={18} className="spin" /> Loading your data…
           </div>
@@ -2137,382 +2524,252 @@ export default function Home() {
             </div>
 
             <div style={{ ...card, marginBottom: 20 }}>
-              <SectionHeader
-                icon={BedDouble}
-                title="Hotels & locations"
-                help="Location is what goes into the WhatsApp message guests get for their room assignment — set it once per hotel."
-              />
-              <div className="scroll-x" style={{ marginTop: 14 }}>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 560 }}>
-                  <thead>
-                    <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
-                      <th style={th}>Hotel</th>
-                      <th style={th}>Location / address</th>
-                      <th style={th}>Contact</th>
-                      <th style={th}></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {hotels.map((h) => {
-                      const draft = hotelLocationEdits[h.id];
-                      const value = draft === undefined ? h.location || "" : draft;
-                      const dirty = draft !== undefined && draft !== (h.location || "");
-                      return (
-                        <tr key={h.id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                          <td style={td}>{h.name}</td>
-                          <td style={td}>
-                            <input
-                              style={{ ...input, minWidth: 260 }}
-                              placeholder="address / area / map link"
-                              value={value}
-                              onChange={(e) => setHotelLocationEdits((prev) => ({ ...prev, [h.id]: e.target.value }))}
-                            />
-                          </td>
-                          <td style={td}>{[h.contact_name, h.contact_phone].filter(Boolean).join(" · ") || "—"}</td>
-                          <td style={td}>
-                            {dirty && (
-                              <button
-                                className="btn-anim"
-                                style={btn}
-                                disabled={savingHotelId === h.id}
-                                onClick={() => saveHotelLocation(h.id)}
-                              >
-                                {savingHotelId === h.id ? <Loader2 size={13} className="spin" /> : <CheckCircle2 size={13} />}
-                                Save
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                    {hotels.length === 0 && (
-                      <tr>
-                        <td style={td} colSpan={4}>
-                          No hotels yet — add one below via a booking.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <Modal
-              open={bookingModalOpen}
-              onClose={resetForm}
-              title={fEditingBookingId ? "Edit booking" : "Add a booking"}
-              icon={fEditingBookingId ? Pencil : Plus}
-            >
-              <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", marginTop: 0 }}>
-                One row per accommodation booking, spanning a start–end date range. A hotel can have more than one booking (e.g. extra rooms added later under a different confirmation).
-              </p>
-              <form id="booking-form" onSubmit={saveBooking} className="form-grid">
-                <select
-                  style={input}
-                  value={fHotelId}
-                  onChange={(e) => {
-                    setFHotelId(e.target.value);
-                    if (e.target.value) setFNewHotel("");
-                  }}
-                >
-                  <option value="">— choose hotel —</option>
-                  {hotels.map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {h.name}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  style={input}
-                  placeholder="…or new hotel name"
-                  value={fNewHotel}
-                  onChange={(e) => {
-                    setFNewHotel(e.target.value);
-                    if (e.target.value) setFHotelId("");
-                  }}
-                />
-                {fNewHotel.trim() && (
-                  <input
-                    style={input}
-                    placeholder="new hotel location"
-                    value={fNewHotelLocation}
-                    onChange={(e) => setFNewHotelLocation(e.target.value)}
-                  />
-                )}
-                <select style={input} value={fVendorId} onChange={(e) => setFVendorId(e.target.value)}>
-                  <option value="">vendor/booking: —</option>
-                  {vendors
-                    .filter((v) => v.category === "accommodation")
-                    .map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name}
-                      </option>
-                    ))}
-                </select>
-                <label style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", flexDirection: "column", gap: 4 }}>
-                  From
-                  <input style={input} type="date" required value={fStart} onChange={(e) => setFStart(e.target.value)} />
-                </label>
-                <label style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", flexDirection: "column", gap: 4 }}>
-                  To
-                  <input style={input} type="date" required value={fEnd} onChange={(e) => setFEnd(e.target.value)} />
-                </label>
-                <input
-                  style={input}
-                  type="number"
-                  min={0}
-                  required
-                  placeholder="rooms booked"
-                  value={fRooms}
-                  onChange={(e) => setFRooms(e.target.value)}
-                />
-                <input
-                  style={input}
-                  placeholder="confirmation #"
-                  value={fConfirmation}
-                  onChange={(e) => setFConfirmation(e.target.value)}
-                />
-                <input
-                  style={input}
-                  type="number"
-                  min={0}
-                  placeholder="total cost ₹"
-                  value={fTotalCost}
-                  onChange={(e) => setFTotalCost(e.target.value)}
-                />
-                <input
-                  style={input}
-                  type="number"
-                  min={0}
-                  placeholder="amount paid ₹"
-                  value={fAmountPaid}
-                  onChange={(e) => setFAmountPaid(e.target.value)}
-                />
-                <input
-                  style={input}
-                  placeholder="notes"
-                  value={fNotes}
-                  onChange={(e) => setFNotes(e.target.value)}
-                />
-                <span
-                  style={{
-                    padding: "6px 10px",
-                    borderRadius: 12,
-                    fontSize: 12,
-                    alignSelf: "center",
-                    background: paymentBg(derivePaymentStatus(fTotalCost === "" ? null : Number(fTotalCost), Number(fAmountPaid) || 0)),
-                    color: paymentFg(derivePaymentStatus(fTotalCost === "" ? null : Number(fTotalCost), Number(fAmountPaid) || 0)),
-                  }}
-                >
-                  {derivePaymentStatus(fTotalCost === "" ? null : Number(fTotalCost), Number(fAmountPaid) || 0)}
-                </span>
-              </form>
-              <div className="modal-actions-row">
-                <button className="btn-anim" style={btn} type="submit" form="booking-form" disabled={saving}>
-                  {saving ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
-                  {saving ? "Saving…" : fEditingBookingId ? "Update" : "Add"}
-                </button>
-                <button type="button" className="btn-anim" style={btnGhost} onClick={resetForm}>
-                  Cancel
-                </button>
-              </div>
-            </Modal>
-
-            <div style={card}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
-                <SectionHeader icon={BedDouble} title="Bookings" help="Each booking has a numbered room slot per room — open “Rooms” to assign a party to a slot and see when it's full." />
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button className="btn-anim" style={btn} onClick={startNewBooking}>
-                    <Plus size={14} /> Add booking
-                  </button>
-                  <DropdownMenu
-                    align="right"
-                    trigger={(open, toggle) => (
-                      <button type="button" className="btn-anim" style={btnGhost} onClick={toggle}>
-                        Actions <ChevronDown size={13} style={{ transform: open ? "rotate(180deg)" : undefined, transition: "transform 140ms" }} />
-                      </button>
-                    )}
-                    items={[
-                      { label: bookingSelectMode ? "Hide select boxes" : "Select rows", icon: ListChecks, active: bookingSelectMode, onClick: toggleBookingSelectMode },
-                      { label: "Export bookings (CSV)", icon: Download, onClick: exportBookingsCSV },
-                    ]}
-                  />
+                <SectionHeader
+                  icon={MapIcon}
+                  title="Room map"
+                  help="Every booked room drawn as a tile, hotel by hotel. Filled tiles show the party staying there — click one to assign, change or clear it."
+                />
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  <SearchInput value={roomQuery} onChange={setRoomQuery} placeholder="Search hotel or party…" width={210} />
+                  <div className="view-toggle">
+                    <button
+                      type="button"
+                      className={"view-toggle-btn" + (roomView === "map" ? " active" : "")}
+                      onClick={() => setRoomView("map")}
+                    >
+                      <Grid3x3 size={13} /> Map
+                    </button>
+                    <button
+                      type="button"
+                      className={"view-toggle-btn" + (roomView === "list" ? " active" : "")}
+                      onClick={() => setRoomView("list")}
+                    >
+                      <ListIcon size={13} /> List
+                    </button>
+                  </div>
                 </div>
               </div>
-              <div style={{ marginTop: 14 }}>
-                <BulkEditBar
-                  count={selectedBookingIds.size}
-                  columns={bookingBulkColumns}
-                  column={bulkBookingColumn}
-                  setColumn={setBulkBookingColumn}
-                  value={bulkBookingValue}
-                  setValue={setBulkBookingValue}
-                  confirming={bulkBookingConfirming}
-                  setConfirming={setBulkBookingConfirming}
-                  saving={bulkBookingSaving}
-                  onApply={applyBulkBookings}
-                  onClear={() => setSelectedBookingIds(new Set())}
-                />
-              </div>
-              <div className="scroll-x">
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 760 }}>
-                  <thead>
-                    <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
-                      {bookingSelectMode && (
-                        <th style={th}>
-                          <input
-                            className="checkbox-input"
-                            type="checkbox"
-                            checked={bookings.length > 0 && selectedBookingIds.size === bookings.length}
-                            onChange={toggleAllBookingsSelect}
-                          />
-                        </th>
-                      )}
-                      <th style={th}>Hotel</th>
-                      <th style={th}>Dates</th>
-                      <th style={th}>Rooms</th>
-                      <th style={th}>Confirmation</th>
-                      <th style={th}>Payment</th>
-                      <th style={th}>Cost / paid / remaining</th>
-                      <th style={th}>Booking status</th>
-                      <th style={th}>Rooms filled</th>
-                      <th style={th}></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pagedBookings.pageItems.map((b) => {
-                      const bAssignments = assignmentsByBooking[b.id] || [];
-                      const legacyGuestAssignments = bAssignments.filter((a) => a.slot_number === null || a.slot_number === undefined);
-                      const vendor = vendorById[b.vendor_id || ""];
-                      const nights = dateRangeISO(b.start_date, b.end_date);
-                      const hotel = hotelById[b.hotel_id];
-                      const bRemaining = (b.total_cost || 0) - (b.amount_paid || 0);
-                      const filled = slotsFilledCount(b.id);
-                      const isFull = b.rooms_booked > 0 && filled >= b.rooms_booked;
-                      return (
-                        <tr key={b.id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                          {bookingSelectMode && (
-                            <td style={td}>
-                              <input
-                                className="checkbox-input"
-                                type="checkbox"
-                                checked={selectedBookingIds.has(b.id)}
-                                onChange={() => toggleBookingSelect(b.id)}
-                              />
-                            </td>
-                          )}
-                          <td style={td}>
-                            {hotel?.name || "—"}
-                            {hotel?.location && (
-                              <div style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>{hotel.location}</div>
-                            )}
-                          </td>
-                          <td style={td}>
-                            {b.start_date === b.end_date
-                              ? b.start_date
-                              : `${b.start_date} → ${b.end_date} (${nights.length} nights)`}
-                          </td>
-                          <td style={td}>{b.rooms_booked}</td>
-                          <td style={td}>{b.booking_confirmation || "—"}</td>
-                          <td style={td}>
-                            <span
-                              style={{
-                                padding: "2px 8px",
-                                borderRadius: 12,
-                                fontSize: 12,
-                                background: paymentBg(b.payment_status),
-                                color: paymentFg(b.payment_status),
-                              }}
+
+              {bookings.length === 0 ? (
+                <p style={{ margin: "14px 0 0", fontSize: 13, color: "var(--color-text-muted)", display: "flex", gap: 8, alignItems: "flex-start" }}>
+                  <Info size={15} style={{ marginTop: 1, flexShrink: 0 }} />
+                  No bookings yet — add one under <strong style={{ margin: "0 4px" }}>Vendors → Accommodation bookings</strong>, then come back here to fill the rooms.
+                </p>
+              ) : filteredRoomBookings.length === 0 ? (
+                <p style={{ margin: "14px 0 0", fontSize: 13, color: "var(--color-text-muted)", display: "flex", gap: 8, alignItems: "center" }}>
+                  <Search size={15} />
+                  No hotel or party matches “{roomQuery}”.
+                </p>
+              ) : roomView === "map" ? (
+                <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 16 }}>
+                  {filteredRoomBookings.map((b) => {
+                    const hotel = hotelById[b.hotel_id];
+                    const slotMap = slotsByBooking[b.id] || {};
+                    const filled = Object.keys(slotMap).length;
+                    const isFull = b.rooms_booked > 0 && filled >= b.rooms_booked;
+                    const slotNumbers = Array.from({ length: b.rooms_booked }, (_, i) => i + 1);
+                    const cap = bookingCapacity(b);
+                    const link = hotel?.location ? mapsUrl(hotel.location) : null;
+                    return (
+                      <div key={b.id} className="floor-panel">
+                        <div className="floor-head">
+                          <HotelIcon size={17} color="var(--color-primary)" style={{ flexShrink: 0 }} />
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontWeight: 600, fontSize: 14, fontFamily: "var(--font-heading)" }}>{hotel?.name || "Hotel"}</div>
+                            <div style={{ fontSize: 11.5, color: "var(--color-text-faint)", display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", marginTop: 2 }}>
+                              <CalendarRange size={11} />
+                              {b.start_date} → {b.end_date}
+                              <span>·</span>
+                              <BedDouble size={11} />
+                              {cap} per room
+                              {hotel?.location && (
+                                <>
+                                  <span>·</span>
+                                  <MapPin size={11} />
+                                  <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{hotel.location}</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          <span
+                            style={{
+                              padding: "3px 9px",
+                              borderRadius: 12,
+                              fontSize: 12,
+                              fontWeight: isFull ? 700 : 500,
+                              whiteSpace: "nowrap",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
+                              background: isFull ? "var(--color-success-bg)" : b.rooms_booked > 0 ? "var(--color-warning-bg)" : "var(--color-surface-alt)",
+                              color: isFull ? "var(--color-success-fg)" : b.rooms_booked > 0 ? "var(--color-warning-fg)" : "var(--color-text-faint)",
+                            }}
+                          >
+                            {isFull ? <BadgeCheck size={12} /> : <BedDouble size={12} />}
+                            {filled}/{b.rooms_booked}
+                          </span>
+                          {link && (
+                            <a
+                              href={link}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="btn-anim"
+                              style={{ ...btnGhost, padding: "5px 10px", fontSize: 12, textDecoration: "none" }}
+                              title="Open this hotel on Google Maps"
                             >
-                              {b.payment_status}
-                            </span>
-                          </td>
-                          <td style={td}>
-                            {b.total_cost ? (
-                              <>
-                                <div>{formatINR(b.total_cost)} total</div>
-                                <div style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>
-                                  {formatINR(b.amount_paid || 0)} paid · {formatINR(Math.max(bRemaining, 0))} left
-                                </div>
-                              </>
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td style={td}>
-                            {vendor ? (
-                              <>
-                                <div>
-                                  {vendor.name}
-                                  {vendor.platform ? ` (${vendor.platform})` : ""}
-                                </div>
-                                {vendor.booking_link && (
+                              <Navigation size={12} /> Map
+                            </a>
+                          )}
+                          <button type="button" className="btn-anim" style={{ ...btn, padding: "5px 10px", fontSize: 12 }} onClick={() => openRoomSlots(b.id)}>
+                            <DoorOpen size={12} /> Manage
+                          </button>
+                        </div>
+
+                        {b.rooms_booked === 0 ? (
+                          <p style={{ margin: "12px 0 0", fontSize: 12.5, color: "var(--color-text-faint)" }}>No rooms on this booking yet.</p>
+                        ) : (
+                          <div className="room-map-grid">
+                            {slotNumbers.map((n) => {
+                              const a = slotMap[n];
+                              const party = a ? partyById[a.party_id || ""] : undefined;
+                              const head = party ? partyContactGuest(party) : undefined;
+                              const inRoom = a ? assignmentHeadcount(a) : 0;
+                              return (
+                                <button
+                                  key={n}
+                                  type="button"
+                                  className={"room-map-tile btn-anim" + (party ? " filled" : "")}
+                                  onClick={() => openRoomSlots(b.id)}
+                                  title={party ? `Room ${n} — ${party.name}, ${inRoom} of ${cap} bed${cap === 1 ? "" : "s"} used` : `Room ${n} — empty, ${cap} bed${cap === 1 ? "" : "s"}, click to assign a party`}
+                                >
+                                  <span className="room-map-num">
+                                    <Hash size={9} />
+                                    {n}
+                                  </span>
+                                  {party ? (
+                                    <>
+                                      <Avatar name={party.name} seed={party.name + (head?.contact || "")} size={34} />
+                                      <span className="room-map-name">{party.name}</span>
+                                      <span className="room-map-sub">
+                                        <Users2 size={10} /> {inRoom}/{cap}
+                                        {head && <Crown size={10} />}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <DoorOpen size={26} color="var(--color-text-faint)" />
+                                      <span className="room-map-sub">
+                                        <BedDouble size={10} /> {cap} free
+                                      </span>
+                                    </>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <>
+                  <div className="scroll-x" style={{ marginTop: 14 }}>
+                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 620 }}>
+                      <thead>
+                        <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
+                          <th style={th}>Hotel</th>
+                          <th style={th}>Where</th>
+                          <th style={th}>Nights</th>
+                          <th style={th}>Rooms</th>
+                          <th style={th}>Rooms filled</th>
+                          <th style={th}>Who&rsquo;s staying</th>
+                          <th style={th}></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pagedRoomBookings.pageItems.map((b) => {
+                          const hotel = hotelById[b.hotel_id];
+                          const slotMap = slotsByBooking[b.id] || {};
+                          const filled = Object.keys(slotMap).length;
+                          const isFull = b.rooms_booked > 0 && filled >= b.rooms_booked;
+                          const nights = dateRangeISO(b.start_date, b.end_date);
+                          const partyNames = Object.values(slotMap)
+                            .map((a) => partyById[a.party_id || ""]?.name)
+                            .filter(Boolean);
+                          return (
+                            <tr key={b.id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
+                              <td style={td}>
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                  <HotelIcon size={14} color="var(--color-primary)" />
+                                  {hotel?.name || "—"}
+                                </span>
+                              </td>
+                              <td style={td}>
+                                {hotel?.location ? (
                                   <a
-                                    href={vendor.booking_link}
+                                    href={mapsUrl(hotel.location)}
                                     target="_blank"
                                     rel="noreferrer"
-                                    style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 3 }}
+                                    style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 4 }}
                                   >
-                                    check status <ExternalLink size={11} />
+                                    <MapPin size={12} />
+                                    {hotel.location}
                                   </a>
+                                ) : (
+                                  <span style={{ color: "var(--color-text-faint)" }}>no address set</span>
                                 )}
-                                {(vendor.contact_name || vendor.contact_phone) && (
-                                  <div style={{ color: "var(--color-text-faint)" }}>
-                                    {[vendor.contact_name, vendor.contact_phone].filter(Boolean).join(" · ")}
-                                  </div>
+                              </td>
+                              <td style={td}>
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                                  <CalendarRange size={13} color="var(--color-text-faint)" />
+                                  {b.start_date === b.end_date ? b.start_date : `${b.start_date} → ${b.end_date} (${nights.length})`}
+                                </span>
+                              </td>
+                              <td style={td}>{b.rooms_booked}</td>
+                              <td style={td}>
+                                <span
+                                  style={{
+                                    padding: "2px 8px",
+                                    borderRadius: 12,
+                                    fontSize: 12,
+                                    fontWeight: isFull ? 700 : 400,
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: 4,
+                                    background: isFull ? "var(--color-success-bg)" : b.rooms_booked > 0 ? "var(--color-warning-bg)" : "var(--color-surface-alt)",
+                                    color: isFull ? "var(--color-success-fg)" : b.rooms_booked > 0 ? "var(--color-warning-fg)" : "var(--color-text-faint)",
+                                  }}
+                                >
+                                  {isFull && <CheckCircle2 size={12} />}
+                                  {filled}/{b.rooms_booked} {isFull ? "· Full" : ""}
+                                </span>
+                              </td>
+                              <td style={td}>
+                                {partyNames.length > 0 ? (
+                                  <span style={{ display: "inline-flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+                                    <Users2 size={12} color="var(--color-text-faint)" />
+                                    {partyNames.join(", ")}
+                                  </span>
+                                ) : (
+                                  <span style={{ color: "var(--color-text-faint)" }}>nobody yet</span>
                                 )}
-                              </>
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td style={td}>
-                            <span
-                              style={{
-                                padding: "2px 8px",
-                                borderRadius: 12,
-                                fontSize: 12,
-                                fontWeight: isFull ? 700 : 400,
-                                background: isFull ? "var(--color-success-bg)" : b.rooms_booked > 0 ? "var(--color-warning-bg)" : "var(--color-surface-alt)",
-                                color: isFull ? "var(--color-success-fg)" : b.rooms_booked > 0 ? "var(--color-warning-fg)" : "var(--color-text-faint)",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: 4,
-                              }}
-                            >
-                              {isFull && <CheckCircle2 size={12} />}
-                              {filled}/{b.rooms_booked} {isFull ? "· Full" : ""}
-                            </span>
-                            {legacyGuestAssignments.length > 0 && (
-                              <div style={{ fontSize: 11, color: "var(--color-text-faint)", marginTop: 4 }}>
-                                +{legacyGuestAssignments.length} individual guest assignment{legacyGuestAssignments.length === 1 ? "" : "s"}
-                              </div>
-                            )}
-                          </td>
-                          <td style={td}>
-                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                              <button className="btn-anim" style={btnGhost} onClick={() => startEdit(b)} title="Edit booking">
-                                <Pencil size={13} />
-                              </button>
-                              <button className="btn-anim" style={btn} onClick={() => openRoomSlots(b.id)}>
-                                <DoorOpen size={13} /> Rooms
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                    {bookings.length === 0 && (
-                      <tr>
-                        <td style={td} colSpan={bookingSelectMode ? 10 : 9}>
-                          No bookings yet — add your first hotel booking above.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              <Pager page={pagedBookings.page} totalPages={pagedBookings.totalPages} totalItems={pagedBookings.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedBookings.setPage} />
+                              </td>
+                              <td style={td}>
+                                <button className="btn-anim" style={btn} onClick={() => openRoomSlots(b.id)}>
+                                  <DoorOpen size={13} /> Rooms
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <Pager page={pagedRoomBookings.page} totalPages={pagedRoomBookings.totalPages} totalItems={pagedRoomBookings.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedRoomBookings.setPage} />
+                </>
+              )}
             </div>
 
             {(() => {
@@ -2523,7 +2780,7 @@ export default function Home() {
               const filled = Object.keys(slotMap).length;
               const isFull = slotsBooking.rooms_booked > 0 && filled >= slotsBooking.rooms_booked;
               const slotNumbers = Array.from({ length: slotsBooking.rooms_booked }, (_, i) => i + 1);
-              const usedPartyIds = new Set(Object.values(slotMap).map((a) => a.party_id).filter(Boolean) as string[]);
+              const capacity = bookingCapacity(slotsBooking);
               return (
                 <Modal
                   open={!!slotsModalBookingId}
@@ -2533,7 +2790,7 @@ export default function Home() {
                   maxWidth={720}
                 >
                   <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", marginTop: 0, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    {slotsBooking.start_date} → {slotsBooking.end_date} · one party per room, for the whole stay.
+                    {slotsBooking.start_date} → {slotsBooking.end_date} · {capacity} bed{capacity === 1 ? "" : "s"} per room, for the whole stay. A party bigger than one room spills into the next free rooms.
                     <span
                       style={{
                         padding: "2px 8px",
@@ -2556,7 +2813,6 @@ export default function Home() {
                     {slotNumbers.map((slotNumber) => {
                       const a = slotMap[slotNumber];
                       const party = a ? partyById[a.party_id || ""] : undefined;
-                      const members = party ? membersByParty[party.id] || [] : [];
                       const waUrl = a ? partyWhatsAppUrl(a) : null;
                       const picking = slotPickerOpenFor === slotNumber;
                       return (
@@ -2572,7 +2828,7 @@ export default function Home() {
                                 <div style={{ minWidth: 0 }}>
                                   <div style={{ fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis" }}>{party.name}</div>
                                   <div style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>
-                                    {members.length} guest{members.length === 1 ? "" : "s"}
+                                    {assignmentHeadcount(a!)} of {partyHeadcount(party.id)} in this room · {capacity} bed{capacity === 1 ? "" : "s"}
                                   </div>
                                 </div>
                               </div>
@@ -2591,17 +2847,25 @@ export default function Home() {
                               </div>
                             </>
                           ) : (
-                            <div style={{ marginTop: 8, fontSize: 12.5, color: "var(--color-text-faint)" }}>Empty</div>
+                            <div style={{ marginTop: 8, fontSize: 12.5, color: "var(--color-text-faint)" }}>
+                              Empty · {capacity} bed{capacity === 1 ? "" : "s"}
+                            </div>
                           )}
                           {picking ? (
                             <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
                               <select style={{ ...input, fontSize: 12, padding: "5px 8px" }} value={slotPickerPartyId} onChange={(e) => setSlotPickerPartyId(e.target.value)}>
                                 <option value="">— choose party —</option>
-                                {parties.map((p) => (
-                                  <option key={p.id} value={p.id} disabled={usedPartyIds.has(p.id) && p.id !== a?.party_id}>
-                                    {p.name} ({(membersByParty[p.id] || []).length}){usedPartyIds.has(p.id) && p.id !== a?.party_id ? " — already in a room" : ""}
-                                  </option>
-                                ))}
+                                {parties.map((p) => {
+                                  const size = partyHeadcount(p.id);
+                                  const placed = partyPlaced(p.id, a?.id);
+                                  const left = size - placed;
+                                  return (
+                                    <option key={p.id} value={p.id} disabled={left <= 0}>
+                                      {p.name} — {size} {size === 1 ? "person" : "people"}
+                                      {placed > 0 ? (left > 0 ? ` · ${left} still need a bed` : " · fully placed") : ""}
+                                    </option>
+                                  );
+                                })}
                               </select>
                               <button type="button" className="btn-anim" style={{ ...btn, padding: "5px 10px", fontSize: 12 }} disabled={!slotPickerPartyId || savingSlot} onClick={() => assignPartyToSlot(slotsBooking.id, slotNumber, slotPickerPartyId)}>
                                 {savingSlot ? <Loader2 size={12} className="spin" /> : <CheckCircle2 size={12} />} Save
@@ -2662,39 +2926,6 @@ export default function Home() {
               <Tile label="Confirmed" value={guestTotals.byStatus.confirmed || 0} />
               <Tile label="Pending" value={guestTotals.byStatus.pending || 0} />
               <Tile label="Need accommodation" value={guestTotals.accommodationNeeded} />
-            </div>
-
-            <div style={{ ...card, marginBottom: 20 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
-                <SectionHeader icon={Users2} title="Parties" help="Group guests who'll share one room — assign a whole party to a numbered room from the Rooms tab." />
-                <button className="btn-anim" style={btn} onClick={() => startNewParty()}>
-                  <Plus size={14} /> New party
-                </button>
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 14 }}>
-                {parties.length === 0 && (
-                  <span style={{ fontSize: 13, color: "var(--color-text-muted)" }}>
-                    No parties yet — select guests below and bulk-set their Party, or start one here.
-                  </span>
-                )}
-                {parties.map((p) => {
-                  const members = membersByParty[p.id] || [];
-                  const roomAssignment = assignments.find((a) => a.party_id === p.id && a.slot_number != null);
-                  const roomBooking = roomAssignment ? bookingById[roomAssignment.room_booking_id] : undefined;
-                  return (
-                    <button key={p.id} type="button" className="party-chip btn-anim" onClick={() => startEditParty(p)}>
-                      <Users2 size={12} />
-                      {p.name}
-                      <span style={{ color: "var(--color-text-faint)" }}>· {members.length} guest{members.length === 1 ? "" : "s"}</span>
-                      {roomAssignment && roomBooking ? (
-                        <span title={`${hotelById[roomBooking.hotel_id]?.name || "Hotel"} — Room ${roomAssignment.slot_number}`} style={{ color: "var(--color-success-fg)", display: "inline-flex", alignItems: "center" }}>
-                          <CheckCircle2 size={12} />
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
             </div>
 
             <Modal
@@ -2772,8 +3003,13 @@ export default function Home() {
                 </select>
                 <input style={input} placeholder="notes" value={pNotes} onChange={(e) => setPNotes(e.target.value)} />
                 <div>
-                  <div style={{ fontSize: 12.5, color: "var(--color-text-muted)", marginBottom: 6 }}>
-                    Members ({pMemberIds.size})
+                  <div style={{ fontSize: 12.5, color: "var(--color-text-muted)", marginBottom: 6, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <Users2 size={13} />
+                    Members: {pMemberIds.size} invite{pMemberIds.size === 1 ? "" : "s"} ·{" "}
+                    <strong>{pMemberHeadcount} {pMemberHeadcount === 1 ? "person" : "people"}</strong>
+                    <span style={{ color: "var(--color-text-faint)" }}>
+                      — this is what rooms are sized against
+                    </span>
                   </div>
                   <div style={{ maxHeight: 220, overflowY: "auto", border: "1px solid var(--color-border)", borderRadius: "var(--radius-sm)", padding: 8 }}>
                     {guests.map((g) => {
@@ -2798,6 +3034,9 @@ export default function Home() {
                           />
                           <Avatar name={g.name} seed={g.name + (g.contact || "")} size={22} />
                           {g.name}
+                          {(g.invited_count || 1) > 1 && (
+                            <span style={{ fontSize: 11, color: "var(--color-text-muted)" }}>+{(g.invited_count || 1) - 1}</span>
+                          )}
                           {inOtherParty && (
                             <span style={{ fontSize: 11, color: "var(--color-text-faint)" }}>
                               (currently in {partyById[g.party_id!]?.name || "another party"})
@@ -2837,7 +3076,8 @@ export default function Home() {
             <div style={card}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
                 <SectionHeader icon={Users} title="Guests" help="Select rows (via Actions) to bulk-edit RSVP, accommodation, side, category, or Party." />
-                <div style={{ display: "flex", gap: 8 }}>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  <SearchInput value={guestQuery} onChange={setGuestQuery} placeholder="Search guests, party, phone…" width={240} />
                   <button className="btn-anim" style={btn} onClick={startNewGuest}>
                     <Plus size={14} /> Add guest
                   </button>
@@ -2855,6 +3095,33 @@ export default function Home() {
                   />
                 </div>
               </div>
+              {guestsNeedingParty.length > 0 && (
+                <div
+                  className="fade-slide-down"
+                  style={{
+                    ...card,
+                    marginTop: 14,
+                    marginBottom: 0,
+                    borderColor: "var(--color-primary)",
+                    background: "var(--color-accent-light)",
+                    display: "flex",
+                    gap: 10,
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <Users2 size={16} color="var(--color-primary)" style={{ flexShrink: 0 }} />
+                  <span style={{ fontSize: 13, flex: 1, minWidth: 240 }}>
+                    {guestsNeedingParty.length} guest{guestsNeedingParty.length === 1 ? " is" : "s are"} invited with more than one person
+                    but {guestsNeedingParty.length === 1 ? "isn't" : "aren't"} in a party yet, so
+                    {guestsNeedingParty.length === 1 ? " their room" : " their rooms"} can't be sized to the headcount.
+                  </span>
+                  <button className="btn-anim" style={btn} disabled={creatingParties} onClick={createPartiesForLargeInvites}>
+                    {creatingParties ? <Loader2 size={14} className="spin" /> : <Users2 size={14} />}
+                    {creatingParties ? "Creating…" : `Create ${guestsNeedingParty.length} part${guestsNeedingParty.length === 1 ? "y" : "ies"}`}
+                  </button>
+                </div>
+              )}
               <div style={{ marginTop: 14 }}>
                 <BulkEditBar
                   count={selectedGuestIds.size}
@@ -2879,7 +3146,7 @@ export default function Home() {
                           <input
                             className="checkbox-input"
                             type="checkbox"
-                            checked={guests.length > 0 && selectedGuestIds.size === guests.length}
+                            checked={filteredGuests.length > 0 && selectedGuestIds.size === filteredGuests.length}
                             onChange={toggleAllGuestsSelect}
                           />
                         </th>
@@ -2946,9 +3213,24 @@ export default function Home() {
                             </td>
                             <td style={td}>
                               {party ? (
-                                <button type="button" className="party-chip btn-anim" style={{ fontSize: 11.5 }} onClick={() => startEditParty(party)}>
-                                  <Users2 size={11} /> {party.name}
-                                </button>
+                                (() => {
+                                  const size = partyHeadcount(party.id);
+                                  const placed = partyPlaced(party.id);
+                                  return (
+                                    <button type="button" className="party-chip btn-anim" style={{ fontSize: 11.5 }} onClick={() => startEditParty(party)}>
+                                      <Users2 size={11} /> {party.name}
+                                      <span style={{ color: "var(--color-text-faint)" }}>· {size}</span>
+                                      {placed > 0 && placed < size && (
+                                        <span style={{ color: "var(--color-warning-fg)" }} title={`${placed} of ${size} have a bed`}>
+                                          {placed}/{size}
+                                        </span>
+                                      )}
+                                      {size > 0 && placed >= size && (
+                                        <CheckCircle2 size={11} color="var(--color-success-fg)" />
+                                      )}
+                                    </button>
+                                  );
+                                })()
                               ) : (
                                 <button
                                   type="button"
@@ -3158,6 +3440,9 @@ export default function Home() {
                         </React.Fragment>
                       );
                     })}
+                    {guests.length > 0 && filteredGuests.length === 0 && (
+                      <NoMatches colSpan={guestSelectMode ? 12 : 11} query={guestQuery} />
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -3247,12 +3532,15 @@ export default function Home() {
               </div>
             </Modal>
 
-            <div style={card}>
+            <div style={{ ...card, marginBottom: 20 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-                <SectionHeader icon={Store} title="Vendors" help="Wedding hall, catering and other bookings live here too (category: venue / food). Link a vendor to a booking from the Rooms tab to get a “check status” link there. Tick rows to bulk-edit category, platform, total cost or amount paid." />
-                <button className="btn-anim" style={btn} onClick={startNewVendor}>
-                  <Plus size={14} /> Add vendor
-                </button>
+                <SectionHeader icon={Store} title="Vendors" help="Wedding hall, catering, photography and the rest — with what each costs and what's been paid. Link an accommodation vendor to a booking below to carry its “check status” link across. Tick rows to bulk-edit category, platform, total cost or amount paid." />
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  <SearchInput value={vendorQuery} onChange={setVendorQuery} placeholder="Search vendors, category…" width={230} />
+                  <button className="btn-anim" style={btn} onClick={startNewVendor}>
+                    <Plus size={14} /> Add vendor
+                  </button>
+                </div>
               </div>
               <div style={{ marginTop: 14 }}>
                 <BulkEditBar
@@ -3277,7 +3565,7 @@ export default function Home() {
                         <input
                           className="checkbox-input"
                           type="checkbox"
-                          checked={vendors.length > 0 && selectedVendorIds.size === vendors.length}
+                          checked={filteredVendors.length > 0 && selectedVendorIds.size === filteredVendors.length}
                           onChange={toggleAllVendorsSelect}
                         />
                       </th>
@@ -3305,10 +3593,41 @@ export default function Home() {
                               onChange={() => toggleVendorSelect(v.id)}
                             />
                           </td>
-                          <td style={td}>{v.name}</td>
-                          <td style={td}>{VENDOR_CATEGORY_LABELS[v.category] || v.category}</td>
-                          <td style={td}>{v.platform || "—"}</td>
-                          <td style={td}>{[v.contact_name, v.contact_phone].filter(Boolean).join(" · ") || "—"}</td>
+                          <td style={td}>
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                              <Avatar name={v.name} seed={"vendor:" + v.name} size={26} />
+                              {v.name}
+                            </span>
+                          </td>
+                          <td style={td}>
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                              {(() => {
+                                const CatIcon = VENDOR_CATEGORY_ICONS[v.category] || Store;
+                                return <CatIcon size={14} color="var(--color-primary)" />;
+                              })()}
+                              {VENDOR_CATEGORY_LABELS[v.category] || v.category}
+                            </span>
+                          </td>
+                          <td style={td}>
+                            {v.platform ? (
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                                <Link2 size={12} color="var(--color-text-faint)" />
+                                {v.platform}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td style={td}>
+                            {v.contact_name || v.contact_phone ? (
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                                <Phone size={12} color="var(--color-text-faint)" />
+                                {[v.contact_name, v.contact_phone].filter(Boolean).join(" · ")}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
                           <td style={td}>
                             {v.booking_link ? (
                               <a
@@ -3361,11 +3680,532 @@ export default function Home() {
                         </td>
                       </tr>
                     )}
+                    {vendors.length > 0 && filteredVendors.length === 0 && <NoMatches colSpan={9} query={vendorQuery} />}
                   </tbody>
                 </table>
               </div>
               <Pager page={pagedVendors.page} totalPages={pagedVendors.totalPages} totalItems={pagedVendors.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedVendors.setPage} />
             </div>
+
+            <Modal
+              open={bookingModalOpen}
+              onClose={resetForm}
+              title={fEditingBookingId ? "Edit booking" : "Add a booking"}
+              icon={fEditingBookingId ? Pencil : Plus}
+            >
+              <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", marginTop: 0 }}>
+                One row per accommodation booking, spanning a start–end date range. A hotel can have more than one booking (e.g. extra rooms added later).
+              </p>
+              <form id="booking-form" onSubmit={saveBooking} className="form-grid">
+                <select
+                  style={input}
+                  value={fHotelId}
+                  onChange={(e) => {
+                    setFHotelId(e.target.value);
+                    if (e.target.value) setFNewHotel("");
+                  }}
+                >
+                  <option value="">— choose hotel —</option>
+                  {hotels.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  style={input}
+                  placeholder="…or new hotel name"
+                  value={fNewHotel}
+                  onChange={(e) => {
+                    setFNewHotel(e.target.value);
+                    if (e.target.value) setFHotelId("");
+                  }}
+                />
+                {fNewHotel.trim() && (
+                  <input
+                    style={input}
+                    placeholder="new hotel location"
+                    value={fNewHotelLocation}
+                    onChange={(e) => setFNewHotelLocation(e.target.value)}
+                  />
+                )}
+                <select style={input} required value={fVendorId} onChange={(e) => setFVendorId(e.target.value)}>
+                  <option value="">— choose vendor (required) —</option>
+                  {accommodationVendors.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+                <label style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", flexDirection: "column", gap: 4 }}>
+                  From
+                  <input style={input} type="date" required value={fStart} onChange={(e) => setFStart(e.target.value)} />
+                </label>
+                <label style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", flexDirection: "column", gap: 4 }}>
+                  To
+                  <input style={input} type="date" required value={fEnd} onChange={(e) => setFEnd(e.target.value)} />
+                </label>
+                <input
+                  style={input}
+                  type="number"
+                  min={0}
+                  required
+                  placeholder="rooms booked"
+                  value={fRooms}
+                  onChange={(e) => setFRooms(e.target.value)}
+                />
+                <label style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", flexDirection: "column", gap: 4 }}>
+                  Beds per room
+                  <input
+                    style={input}
+                    type="number"
+                    min={1}
+                    required
+                    value={fCapacity}
+                    onChange={(e) => setFCapacity(e.target.value)}
+                  />
+                </label>
+                <input
+                  style={input}
+                  placeholder="notes"
+                  value={fNotes}
+                  onChange={(e) => setFNotes(e.target.value)}
+                />
+              </form>
+              <p style={{ fontSize: 12, color: "var(--color-text-muted)", margin: "12px 0 0", display: "flex", gap: 7, alignItems: "flex-start" }}>
+                <Info size={14} style={{ marginTop: 1, flexShrink: 0 }} />
+                {accommodationVendors.length === 0
+                  ? "There are no accommodation vendors yet — add one in the Vendors table above first, then link this booking to it."
+                  : "Every booking is linked to a vendor, and costs and payment live on that vendor — edit them in the Vendors table above."}
+              </p>
+              <div className="modal-actions-row">
+                <button className="btn-anim" style={btn} type="submit" form="booking-form" disabled={saving}>
+                  {saving ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
+                  {saving ? "Saving…" : fEditingBookingId ? "Update" : "Add"}
+                </button>
+                <button type="button" className="btn-anim" style={btnGhost} onClick={resetForm}>
+                  Cancel
+                </button>
+              </div>
+            </Modal>
+
+            <div style={{ ...card, marginBottom: 20 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
+                <SectionHeader icon={CalendarRange} title="Accommodation bookings" help="Confirmation numbers, costs and payment status for every hotel booking. Who sleeps where is on the Rooms tab." />
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  <SearchInput value={bookingQuery} onChange={setBookingQuery} placeholder="Search hotel, vendor, date…" width={230} />
+                  <button className="btn-anim" style={btn} onClick={startNewBooking}>
+                    <Plus size={14} /> Add booking
+                  </button>
+                  <DropdownMenu
+                    align="right"
+                    trigger={(open, toggle) => (
+                      <button type="button" className="btn-anim" style={btnGhost} onClick={toggle}>
+                        Actions <ChevronDown size={13} style={{ transform: open ? "rotate(180deg)" : undefined, transition: "transform 140ms" }} />
+                      </button>
+                    )}
+                    items={[
+                      { label: bookingSelectMode ? "Hide select boxes" : "Select rows", icon: ListChecks, active: bookingSelectMode, onClick: toggleBookingSelectMode },
+                      { label: "Export bookings (CSV)", icon: Download, onClick: exportBookingsCSV },
+                    ]}
+                  />
+                </div>
+              </div>
+              {bookingsWithoutVendor.length > 0 && (
+                <div
+                  className="fade-slide-down"
+                  style={{
+                    ...card,
+                    marginTop: 14,
+                    marginBottom: 0,
+                    borderColor: "var(--color-warning-fg)",
+                    background: "var(--color-warning-bg)",
+                    display: "flex",
+                    gap: 10,
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <AlertCircle size={16} color="var(--color-warning-fg)" style={{ flexShrink: 0 }} />
+                  <span style={{ fontSize: 13, color: "var(--color-warning-fg)", flex: 1, minWidth: 220 }}>
+                    {bookingsWithoutVendor.length} booking{bookingsWithoutVendor.length === 1 ? " isn't" : "s aren't"} linked to a vendor,
+                    so {bookingsWithoutVendor.length === 1 ? "its" : "their"} cost isn't counted in the Overview totals.
+                  </span>
+                  <button
+                    className="btn-anim"
+                    style={btn}
+                    disabled={linkingVendorFor !== null}
+                    onClick={linkAllMissingVendors}
+                  >
+                    {linkingVendorFor === "__all__" ? <Loader2 size={14} className="spin" /> : <Link2 size={14} />}
+                    {linkingVendorFor === "__all__" ? "Linking…" : "Link all from hotel names"}
+                  </button>
+                </div>
+              )}
+              <div style={{ marginTop: 14 }}>
+                <BulkEditBar
+                  count={selectedBookingIds.size}
+                  columns={bookingBulkColumns}
+                  column={bulkBookingColumn}
+                  setColumn={setBulkBookingColumn}
+                  value={bulkBookingValue}
+                  setValue={setBulkBookingValue}
+                  confirming={bulkBookingConfirming}
+                  setConfirming={setBulkBookingConfirming}
+                  saving={bulkBookingSaving}
+                  onApply={applyBulkBookings}
+                  onClear={() => setSelectedBookingIds(new Set())}
+                />
+              </div>
+              <div className="scroll-x">
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 760 }}>
+                  <thead>
+                    <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
+                      {bookingSelectMode && (
+                        <th style={th}>
+                          <input
+                            className="checkbox-input"
+                            type="checkbox"
+                            checked={filteredBookings.length > 0 && selectedBookingIds.size === filteredBookings.length}
+                            onChange={toggleAllBookingsSelect}
+                          />
+                        </th>
+                      )}
+                      <th style={th}>Hotel</th>
+                      <th style={th}>Dates</th>
+                      <th style={th}>Rooms</th>
+                      <th style={th}>Vendor / booking</th>
+                      <th style={th}>Rooms filled</th>
+                      <th style={th}></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pagedBookings.pageItems.map((b) => {
+                      const bAssignments = assignmentsByBooking[b.id] || [];
+                      const legacyGuestAssignments = bAssignments.filter((a) => a.slot_number === null || a.slot_number === undefined);
+                      const vendor = vendorById[b.vendor_id || ""];
+                      const nights = dateRangeISO(b.start_date, b.end_date);
+                      const hotel = hotelById[b.hotel_id];
+                      const filled = slotsFilledCount(b.id);
+                      const isFull = b.rooms_booked > 0 && filled >= b.rooms_booked;
+                      return (
+                        <tr key={b.id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
+                          {bookingSelectMode && (
+                            <td style={td}>
+                              <input
+                                className="checkbox-input"
+                                type="checkbox"
+                                checked={selectedBookingIds.has(b.id)}
+                                onChange={() => toggleBookingSelect(b.id)}
+                              />
+                            </td>
+                          )}
+                          <td style={td}>
+                            {hotel?.name || "—"}
+                            {hotel?.location && (
+                              <div style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>{hotel.location}</div>
+                            )}
+                          </td>
+                          <td style={td}>
+                            {b.start_date === b.end_date
+                              ? b.start_date
+                              : `${b.start_date} → ${b.end_date} (${nights.length} nights)`}
+                          </td>
+                          <td style={td}>
+                            {b.rooms_booked}
+                            <div style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>
+                              {bookingCapacity(b)} bed{bookingCapacity(b) === 1 ? "" : "s"} each
+                            </div>
+                          </td>
+                          <td style={td}>
+                            {vendor ? (
+                              <>
+                                <div>
+                                  {vendor.name}
+                                  {vendor.platform ? ` (${vendor.platform})` : ""}
+                                </div>
+                                {vendor.booking_link && (
+                                  <a
+                                    href={vendor.booking_link}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 3 }}
+                                  >
+                                    check status <ExternalLink size={11} />
+                                  </a>
+                                )}
+                                {(vendor.contact_name || vendor.contact_phone) && (
+                                  <div style={{ color: "var(--color-text-faint)" }}>
+                                    {[vendor.contact_name, vendor.contact_phone].filter(Boolean).join(" · ")}
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start" }}>
+                                <span
+                                  style={{
+                                    padding: "2px 8px",
+                                    borderRadius: 12,
+                                    fontSize: 11.5,
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: 4,
+                                    background: "var(--color-warning-bg)",
+                                    color: "var(--color-warning-fg)",
+                                  }}
+                                >
+                                  <AlertCircle size={11} /> vendor needed
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn-anim"
+                                  style={{ ...btnGhost, padding: "4px 8px", fontSize: 11.5 }}
+                                  disabled={linkingVendorFor !== null}
+                                  onClick={() => linkVendor(b)}
+                                  title="Create an accommodation vendor from this hotel's name and link it"
+                                >
+                                  {linkingVendorFor === b.id ? <Loader2 size={11} className="spin" /> : <Link2 size={11} />}
+                                  Link vendor
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                          <td style={td}>
+                            <span
+                              style={{
+                                padding: "2px 8px",
+                                borderRadius: 12,
+                                fontSize: 12,
+                                fontWeight: isFull ? 700 : 400,
+                                background: isFull ? "var(--color-success-bg)" : b.rooms_booked > 0 ? "var(--color-warning-bg)" : "var(--color-surface-alt)",
+                                color: isFull ? "var(--color-success-fg)" : b.rooms_booked > 0 ? "var(--color-warning-fg)" : "var(--color-text-faint)",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                              }}
+                            >
+                              {isFull && <CheckCircle2 size={12} />}
+                              {filled}/{b.rooms_booked} {isFull ? "· Full" : ""}
+                            </span>
+                            {legacyGuestAssignments.length > 0 && (
+                              <div style={{ fontSize: 11, color: "var(--color-text-faint)", marginTop: 4 }}>
+                                +{legacyGuestAssignments.length} individual guest assignment{legacyGuestAssignments.length === 1 ? "" : "s"}
+                              </div>
+                            )}
+                          </td>
+                          <td style={td}>
+                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                              <button className="btn-anim" style={btnGhost} onClick={() => startEdit(b)} title="Edit booking">
+                                <Pencil size={13} />
+                              </button>
+                              <button
+                                className="btn-anim"
+                                style={btn}
+                                onClick={() => {
+                                  setTab("rooms");
+                                  openRoomSlots(b.id);
+                                }}
+                                title="Open this booking's room map"
+                              >
+                                <DoorOpen size={13} /> Rooms
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {bookings.length === 0 && (
+                      <tr>
+                        <td style={td} colSpan={bookingSelectMode ? 7 : 6}>
+                          No bookings yet — add your first hotel booking above.
+                        </td>
+                      </tr>
+                    )}
+                    {bookings.length > 0 && filteredBookings.length === 0 && (
+                      <NoMatches colSpan={bookingSelectMode ? 7 : 6} query={bookingQuery} />
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <Pager page={pagedBookings.page} totalPages={pagedBookings.totalPages} totalItems={pagedBookings.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedBookings.setPage} />
+            </div>
+
+            <div style={card}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
+                <SectionHeader
+                  icon={MapPin}
+                  title="Hotels, addresses & maps"
+                  help="The address here is what guests get in their WhatsApp room message, and what the Map link opens. Paste a plain address or a map URL — either works."
+                />
+                <SearchInput value={hotelQuery} onChange={setHotelQuery} placeholder="Search hotels…" width={200} />
+              </div>
+              <div className="scroll-x" style={{ marginTop: 14 }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 560 }}>
+                  <thead>
+                    <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
+                      <th style={th}>Hotel</th>
+                      <th style={th}>Location / address</th>
+                      <th style={th}>Map</th>
+                      <th style={th}>Contact</th>
+                      <th style={th}></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredHotels.map((h) => {
+                      const draft = hotelLocationEdits[h.id];
+                      const value = draft === undefined ? h.location || "" : draft;
+                      const dirty = draft !== undefined && draft !== (h.location || "");
+                      return (
+                        <tr key={h.id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
+                          <td style={td}>
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                              <Avatar name={h.name} seed={"hotel:" + h.name} size={26} />
+                              {h.name}
+                            </span>
+                          </td>
+                          <td style={td}>
+                            <input
+                              style={{ ...input, minWidth: 260 }}
+                              placeholder="address / area / map link"
+                              value={value}
+                              onChange={(e) => setHotelLocationEdits((prev) => ({ ...prev, [h.id]: e.target.value }))}
+                            />
+                          </td>
+                          <td style={td}>
+                            {value.trim() ? (
+                              <a
+                                href={mapsUrl(value)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="btn-anim"
+                                style={{ ...btnGhost, padding: "5px 10px", fontSize: 12, textDecoration: "none" }}
+                                title="Open on Google Maps"
+                              >
+                                <Navigation size={12} /> Open
+                              </a>
+                            ) : (
+                              <span style={{ color: "var(--color-text-faint)" }}>—</span>
+                            )}
+                          </td>
+                          <td style={td}>
+                            {h.contact_name || h.contact_phone ? (
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                                <Phone size={12} color="var(--color-text-faint)" />
+                                {[h.contact_name, h.contact_phone].filter(Boolean).join(" · ")}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td style={td}>
+                            {dirty && (
+                              <button
+                                className="btn-anim"
+                                style={btn}
+                                disabled={savingHotelId === h.id}
+                                onClick={() => saveHotelLocation(h.id)}
+                              >
+                                {savingHotelId === h.id ? <Loader2 size={13} className="spin" /> : <CheckCircle2 size={13} />}
+                                Save
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {hotels.length === 0 && (
+                      <tr>
+                        <td style={td} colSpan={5}>
+                          No hotels yet — a hotel is created the first time you add a booking above.
+                        </td>
+                      </tr>
+                    )}
+                    {hotels.length > 0 && filteredHotels.length === 0 && <NoMatches colSpan={5} query={hotelQuery} />}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === "profile" && (
+          <div key="profile" className="fade-slide-up">
+            <div style={{ ...card, marginBottom: 20, display: "flex", gap: 18, alignItems: "center", flexWrap: "wrap" }}>
+              <Avatar name={displayName} seed={accountEmail} email={accountEmail} size={84} ring />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 20, fontFamily: "var(--font-heading)", fontWeight: 700 }}>{displayName}</div>
+                <div style={{ fontSize: 13, color: "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 6, marginTop: 4, wordBreak: "break-all" }}>
+                  <Mail size={13} /> {accountEmail}
+                </div>
+                <div style={{ fontSize: 12.5, color: "var(--color-success-fg)", display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
+                  <BadgeCheck size={14} /> Signed in — full edit access
+                </div>
+              </div>
+            </div>
+
+            <div style={{ ...card, marginBottom: 20 }}>
+              <SectionHeader
+                icon={UserCircle}
+                title="Display name"
+                help="Shown in the sidebar and anywhere this deck needs to name you. Stored on your account, so it follows you across devices."
+              />
+              <form onSubmit={saveProfile} style={{ display: "flex", gap: 10, marginTop: 14, flexWrap: "wrap", alignItems: "center" }}>
+                <input
+                  style={{ ...input, minWidth: 240, flex: 1 }}
+                  placeholder="e.g. Subhadip Dutta"
+                  value={profileName}
+                  onChange={(e) => {
+                    setProfileName(e.target.value);
+                    setProfileSaved(false);
+                  }}
+                />
+                <button className="btn-anim" style={btn} type="submit" disabled={profileSaving}>
+                  {profileSaving ? <Loader2 size={14} className="spin" /> : <Save size={14} />}
+                  {profileSaving ? "Saving…" : "Save"}
+                </button>
+                {profileSaved && (
+                  <span style={{ fontSize: 12.5, color: "var(--color-success-fg)", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                    <CheckCircle2 size={14} /> Saved
+                  </span>
+                )}
+              </form>
+            </div>
+
+            <div style={{ ...card, marginBottom: 20 }}>
+              <SectionHeader
+                icon={Sparkles}
+                title="Your Gravatar"
+                help="The picture above comes from Gravatar, matched to your sign-in email. Guests and parties elsewhere in the deck use generated identicons instead — no email needed."
+              />
+              <div style={{ display: "flex", gap: 16, alignItems: "center", marginTop: 14, flexWrap: "wrap" }}>
+                <Avatar name={displayName} seed={accountEmail} email={accountEmail} size={56} />
+                <div style={{ fontSize: 13, color: "var(--color-text-muted)", maxWidth: 460 }}>
+                  Set or change the photo at{" "}
+                  <a
+                    href="https://gravatar.com"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 3 }}
+                  >
+                    gravatar.com <ExternalLink size={11} />
+                  </a>{" "}
+                  using <strong>{accountEmail}</strong>, then reload this page.
+                </div>
+              </div>
+            </div>
+
+            {dataLoaded && (
+              <div style={card}>
+                <SectionHeader icon={ListChecks} title="What you're looking after" help="A quick count of everything currently in the deck." />
+                <div className="stat-grid stat-grid-5" style={{ marginTop: 14, marginBottom: 0 }}>
+                  <Tile label="Guests" value={guests.length} />
+                  <Tile label="Parties" value={parties.length} />
+                  <Tile label="Bookings" value={bookings.length} />
+                  <Tile label="Rooms booked" value={totals.roomsBooked} />
+                  <Tile label="Vendors" value={vendors.length} />
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -3450,7 +4290,7 @@ export default function Home() {
               <SectionHeader
                 icon={IndianRupee}
                 title="Payments — everything booked, paid, and left"
-                help="Rooms (Rooms tab) plus every vendor booking — wedding hall, catering, photography, decor, transport, other (Vendors tab)."
+                help="Every cost is tracked on its vendor (Vendors tab) — accommodation, wedding hall, catering, photography, decor, transport, other. Room bookings inherit their cost from the vendor they're linked to, so nothing is counted twice."
               />
               <div className="stat-grid stat-grid-3" style={{ marginTop: 14, marginBottom: 16 }}>
                 <Tile label="Total cost" value={formatINR(paymentTotals.totalCost)} />
@@ -3460,7 +4300,7 @@ export default function Home() {
               {paymentTotals.totalCost === 0 ? (
                 <p style={{ margin: 0, fontSize: 13, color: "var(--color-text-muted)", display: "flex", gap: 8, alignItems: "flex-start" }}>
                   <Info size={15} style={{ marginTop: 1, flexShrink: 0 }} />
-                  No costs entered yet — add total cost / amount paid on a room booking (Rooms tab) or a vendor (Vendors tab).
+                  No costs entered yet — add total cost / amount paid on a vendor in the Vendors tab.
                 </p>
               ) : (
                 <div className="scroll-x">
@@ -3478,12 +4318,20 @@ export default function Home() {
                       {Object.entries(paymentTotals.byCategory)
                         .filter(([, v]) => v.cost > 0 || v.paid > 0)
                         .map(([key, v]) => {
-                          const label = key === "rooms" ? "Rooms / accommodation" : VENDOR_CATEGORY_LABELS[key] || key;
+                          const label = VENDOR_CATEGORY_LABELS[key] || key;
                           const status = derivePaymentStatus(v.cost, v.paid);
                           const catRemaining = v.cost - v.paid;
                           return (
                             <tr key={key} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                              <td style={td}>{label}</td>
+                              <td style={td}>
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                  {(() => {
+                                    const CatIcon = VENDOR_CATEGORY_ICONS[key] || Store;
+                                    return <CatIcon size={14} color="var(--color-primary)" />;
+                                  })()}
+                                  {label}
+                                </span>
+                              </td>
                               <td style={td}>{formatINR(v.cost)}</td>
                               <td style={td}>{formatINR(v.paid)}</td>
                               <td style={td}>{formatINR(Math.max(catRemaining, 0))}</td>
