@@ -224,6 +224,19 @@ table {
   .app-sidebar .sidebar-footer {
     border-top: none !important;
     border-left: 1px solid var(--color-border);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .app-sidebar .sidebar-footer .account-chip {
+    width: auto;
+  }
+  .app-sidebar .sidebar-footer .account-chip span {
+    display: none;
+  }
+  .app-sidebar .sidebar-footer > button:last-child {
+    margin-top: 0 !important;
+    width: auto !important;
   }
   .app-main {
     padding: 18px 16px 40px;
@@ -405,6 +418,130 @@ table {
 .room-slot.filled {
   border-color: var(--color-success-fg);
   background: var(--color-success-bg);
+}
+
+/* ---- room map (Rooms tab): one panel per booking, one tile per room ---- */
+.floor-panel {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+  padding: 14px;
+}
+.floor-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px dashed var(--color-border);
+}
+.room-map-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.room-map-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 118px;
+  padding: 14px 8px 10px;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  cursor: pointer;
+  text-align: center;
+}
+.room-map-tile:hover {
+  border-color: var(--color-primary);
+}
+.room-map-tile.filled {
+  border-style: solid;
+  border-color: var(--color-success-fg);
+  background: var(--color-success-bg);
+}
+.room-map-num {
+  position: absolute;
+  top: 6px;
+  left: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--color-text-faint);
+  letter-spacing: 0.2px;
+}
+.room-map-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.room-map-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--color-text-faint);
+}
+
+/* ---- segmented map/list switch ---- */
+.view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  padding: 2px;
+  background: var(--color-surface-alt);
+}
+.view-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 13px;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  font-family: var(--font-body);
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.view-toggle-btn.active {
+  background: var(--color-primary);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* ---- sidebar account chip (opens the Profile tab) ---- */
+.account-chip {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-alt);
+  cursor: pointer;
+  font-family: var(--font-body);
+  color: var(--color-text);
+  min-width: 0;
+}
+.account-chip:hover {
+  border-color: var(--color-primary);
 }
 
 /* ---- responsive tables: card-mode isn't worth the complexity here — the
