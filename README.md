@@ -6,7 +6,9 @@ The source of truth is the GitHub repo `SubhadipGitHub/Wedding-Command-Center`, 
 
 ## Live app
 
-https://wedding-command-deck.vercel.app
+https://wedding-command-center-orcin.vercel.app
+
+(The `*-subhadipgithubs-projects.vercel.app` alias sits behind Vercel deployment protection and 302s for anyone not signed in to the team, so guest RSVP links must use the `-orcin` domain above.)
 
 ## Stack
 
@@ -42,7 +44,7 @@ npm run dev
 Each guest row has an unguessable `rsvp_token` (uuid). Their personal link is:
 
 ```
-https://wedding-command-deck.vercel.app/rsvp/<rsvp_token>
+https://wedding-command-center-orcin.vercel.app/rsvp/<rsvp_token>
 ```
 
 From the Guests tab, the row menu offers **Copy RSVP link**, **Send RSVP link on WhatsApp** (pre-written invite message), and **Preview their RSVP page**. Once a guest replies, the RSVP cell shows `self-replied <date>` with their headcount and stay dates.
