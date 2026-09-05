@@ -88,6 +88,9 @@ type TimelineEvent = {
   dress_code: string | null;
   guest_note: string | null;
   sort_order: number | null;
+  // A link to a hosted photo. Blank is fine — the guest page draws the
+  // ceremony's own illustration instead.
+  hero_image_url: string | null;
 };
 type RoomBooking = {
   id: string;
@@ -1244,6 +1247,7 @@ export default function Home() {
   const [eVenueMapUrl, setEVenueMapUrl] = useState("");
   const [eDressCode, setEDressCode] = useState("");
   const [eGuestNote, setEGuestNote] = useState("");
+  const [eHeroImage, setEHeroImage] = useState("");
   const [eNotes, setENotes] = useState("");
   const [eSortOrder, setESortOrder] = useState("");
   const [syncingInvited, setSyncingInvited] = useState(false);
@@ -1660,6 +1664,7 @@ export default function Home() {
     setEVenueMapUrl("");
     setEDressCode("");
     setEGuestNote("");
+    setEHeroImage("");
     setENotes("");
     setESortOrder("");
   }
@@ -1677,6 +1682,7 @@ export default function Home() {
     setEVenueMapUrl(ev.venue_map_url || "");
     setEDressCode(ev.dress_code || "");
     setEGuestNote(ev.guest_note || "");
+    setEHeroImage(ev.hero_image_url || "");
     setENotes(ev.notes || "");
     setESortOrder(ev.sort_order == null ? "" : String(ev.sort_order));
   }
@@ -1709,6 +1715,7 @@ export default function Home() {
         venue_map_url: eVenueMapUrl.trim() || null,
         dress_code: eDressCode.trim() || null,
         guest_note: eGuestNote.trim() || null,
+        hero_image_url: eHeroImage.trim() || null,
         notes: eNotes.trim() || null,
         sort_order: eSortOrder === "" ? 0 : Number(eSortOrder),
       };
@@ -3501,6 +3508,35 @@ export default function Home() {
                       onChange={(e) => setEGuestNote(e.target.value)}
                     />
                   </Field>
+                  <Field
+                    label="Photo"
+                    full
+                    help="A link to a hosted image — it becomes the banner for this ceremony on every invited guest's page. Leave it blank and we draw an illustration for the ceremony instead."
+                  >
+                    <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                      <input
+                        style={{ ...input, width: "100%" }}
+                        placeholder="https://…/haldi.jpg"
+                        value={eHeroImage}
+                        onChange={(e) => setEHeroImage(e.target.value)}
+                      />
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      {/^https?:\/\//i.test(eHeroImage.trim()) && (
+                        <img
+                          src={eHeroImage.trim()}
+                          alt=""
+                          style={{
+                            width: 56,
+                            height: 40,
+                            flexShrink: 0,
+                            objectFit: "cover",
+                            borderRadius: "var(--radius-sm)",
+                            border: "1px solid var(--color-border)",
+                          }}
+                        />
+                      )}
+                    </div>
+                  </Field>
                 </FormSection>
 
                 <FormSection title="For us only" help="Never leaves the Command Deck — no guest can read this, whatever their link.">
@@ -3616,6 +3652,7 @@ export default function Home() {
                             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 760 }}>
                               <thead>
                                 <tr>
+                                  <th style={{ ...th, width: 64 }}>Photo</th>
                                   <th style={th}>Event</th>
                                   <th style={th}>Date</th>
                                   <th style={th}>Time</th>
@@ -3630,6 +3667,32 @@ export default function Home() {
                                   const invited = guests.filter((g) => (g.events_invited || []).includes(ev.event_id)).length;
                                   return (
                                     <tr key={ev.event_id} className="row-hover">
+                                      <td style={td}>
+                                        {/* A blank cell here means the guest page falls back to the
+                                            ceremony's illustration — fine, but visible at a glance. */}
+                                        {ev.hero_image_url ? (
+                                          // eslint-disable-next-line @next/next/no-img-element
+                                          <img
+                                            src={ev.hero_image_url}
+                                            alt=""
+                                            style={{
+                                              width: 52,
+                                              height: 36,
+                                              objectFit: "cover",
+                                              borderRadius: "var(--radius-sm)",
+                                              border: "1px solid var(--color-border)",
+                                              display: "block",
+                                            }}
+                                          />
+                                        ) : (
+                                          <span
+                                            title="No photo — guests see the illustration for this ceremony"
+                                            style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}
+                                          >
+                                            drawn
+                                          </span>
+                                        )}
+                                      </td>
                                       <td style={td}>
                                         <strong>{ev.name}</strong>
                                         <div style={{ fontSize: 11, color: "var(--color-text-faint)" }}>{ev.event_id}</div>

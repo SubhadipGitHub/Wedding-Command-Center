@@ -172,6 +172,32 @@ table {
   transition: box-shadow var(--transition-fast);
 }
 
+/* One ceremony on the guest's invitation. Lifts a little on hover so it reads
+   as something you can open. */
+.event-card {
+  transition: box-shadow var(--transition-base), border-color var(--transition-base);
+}
+.event-card:hover {
+  box-shadow: var(--shadow-md);
+}
+.event-hero {
+  height: 132px;
+}
+@media (max-width: 480px) {
+  .event-hero {
+    height: 112px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fade-in,
+  .fade-slide-up,
+  .fade-slide-down,
+  .scale-in,
+  .pulse-soft {
+    animation: none;
+  }
+}
+
 .checkbox-input {
   accent-color: var(--color-primary);
   cursor: pointer;

@@ -37,6 +37,7 @@ npm run dev
 ## Data model (Supabase)
 
 - `hotels`, `room_bookings` (one row per accommodation booking, date-range based), `room_assignments` (guest ↔ booking, whole-stay or per-night), `guests`, `vendors`, `timeline_events`
+- `timeline_events` is one row per ceremony, keyed by the same slug stored in `guests.events_invited`. Alongside the venue/date/dress-code detail it carries `hero_image_url` — a link to a hosted photo that becomes the banner for that ceremony on the guest's RSVP page. Leave it blank and the page draws its own illustration for the ceremony instead.
 - `room_blocks_archived_20260901` is a leftover archive table from an earlier per-date booking model — safe to drop once the range-booking model has been in use a while
 
 ## Guest RSVP portal
@@ -57,7 +58,20 @@ From the Guests tab, the row menu offers **Copy RSVP link**, **Send RSVP link on
   - `rsvp_submit(uuid, ...)` — writes only status, headcount, events, accommodation, arrival/departure, plate, message. Headcount is clamped to `invited_count`, events are intersected with what they were invited to (a guest can narrow, never widen), free text is length-capped, and status must be `confirmed` or `declined`.
 - `anon` is granted execute on those two functions and nothing else.
 
-Migration: `supabase/migrations/20260905_guest_rsvp_portal.sql` (applied to the live project on 2026-09-05).
+### Migrations
+
+Applied in filename order. There is no migration runner — paste the file into the Supabase SQL editor (Dashboard → SQL Editor → New query) and run it, then note the date here. Every file is idempotent, so re-running one is safe.
+
+| File | Applied |
+| --- | --- |
+| `20260905_guest_rsvp_portal.sql` | 2026-09-05 |
+| `20260906_guest_category_travel.sql` | unrecorded |
+| `20260907_event_details.sql` | unrecorded |
+| `20260908_event_media.sql` | not yet |
+
+`20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
+
+The guest page no longer depends on it to show something: if `rsvp_events` is missing or returns nothing, the RSVP page falls back to the slugs on the guest's own row and still lists every ceremony they're invited to, minus the venue detail.
 
 ## Deploying
 
