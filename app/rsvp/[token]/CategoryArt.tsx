@@ -1,13 +1,28 @@
-import React from "react";
+"use client";
 
-// One illustration per guest category. These are drawn inline rather than
-// loaded as files so the RSVP page stays a single request and the artwork
-// picks up the same palette as the rest of the page.
+import React, { useEffect, useRef, useState } from "react";
+
+// One illustration per guest category. The hand-drawn art is inline rather
+// than loaded as files so the RSVP page stays a single request and the
+// artwork picks up the same palette as the rest of the page. A real photo
+// per category is optional — set below — and falls back to that art if the
+// URL is missing or fails to load.
 export const CATEGORY_GREETING: Record<string, string> = {
   family: "It wouldn't be a wedding without family.",
   friends: "The friends who made us who we are.",
   colleagues: "The people we share our working days with.",
   others: "We'd love to celebrate with you.",
+};
+
+const CATEGORY_IMAGE_URL: Record<string, string> = {
+  friends:
+    "https://media.istockphoto.com/id/1173780314/vector/friends.jpg?s=612x612&w=0&k=20&c=PPBl_BRTqW3OyyBUzKO-tT3E6pONGZE0Xg1usLsrm18=",
+  family:
+    "https://static.vecteezy.com/system/resources/previews/014/939/382/non_2x/happy-family-portrait-with-kids-parent-love-modern-flat-illustration-vector.jpg",
+  colleagues:
+    "https://media.istockphoto.com/id/2170189462/vector/team-celebrates-business-success-happy-people-give-high-five-for-corporate-win-coworkers.jpg?s=612x612&w=0&k=20&c=E_e97f69-_BimdmScGMXA26dJZUMmO2aVY4WRukuOss=",
+  others:
+    "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQACs5V7NA1XH4eopeFVMnN8hQqzoFcEF-KxTWakGMyJDWp9uSHbCEhDnk&s=10",
 };
 
 const PRIMARY = "var(--color-primary)";
@@ -104,12 +119,47 @@ const ART: Record<string, () => React.ReactElement> = {
   others: OthersArt,
 };
 
+// A real photo when one is configured, the hand-drawn art otherwise — and the
+// art again if the photo fails, so a dead link never leaves a blank space on
+// someone's invitation.
+function CategoryPhoto({ url, fallback }: { url: string; fallback: React.ReactElement }) {
+  const [broken, setBroken] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  // An image that failed before hydration has already fired its error event
+  // by the time React attaches the handler, so check it on mount too.
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth === 0) setBroken(true);
+  }, [url]);
+
+  if (broken) return fallback;
+  return (
+    <img
+      ref={imgRef}
+      src={url}
+      alt=""
+      loading="lazy"
+      onError={() => setBroken(true)}
+      style={{
+        width: "100%",
+        maxWidth: 260,
+        aspectRatio: "220 / 120",
+        objectFit: "cover",
+        borderRadius: "var(--radius-md)",
+        display: "block",
+      }}
+    />
+  );
+}
+
 export default function CategoryArt({ category }: { category: string | null }) {
   const key = (category || "others").toLowerCase();
   const Art = ART[key] || OthersArt;
+  const imageUrl = CATEGORY_IMAGE_URL[key];
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
-      <Art />
+      {imageUrl ? <CategoryPhoto url={imageUrl} fallback={<Art />} /> : <Art />}
       <div style={{ fontSize: 13.5, color: "var(--color-text-muted)", fontStyle: "italic" }}>
         {CATEGORY_GREETING[key] || CATEGORY_GREETING.others}
       </div>
