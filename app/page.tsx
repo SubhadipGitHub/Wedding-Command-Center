@@ -56,6 +56,7 @@ import {
   Save,
   Search,
   BadgeCheck,
+  HelpCircle,
 } from "lucide-react";
 
 type Hotel = { id: string; name: string; location: string | null; contact_name: string | null; contact_phone: string | null };
@@ -71,7 +72,23 @@ type Vendor = {
   total_cost: number | null;
   amount_paid: number;
 };
-type TimelineEvent = { event_id: string; name: string; event_date: string | null; notes: string | null };
+type TimelineEvent = {
+  event_id: string;
+  name: string;
+  event_date: string | null;
+  notes: string | null;
+  // Added by the event-details migration. A child event points at its umbrella
+  // event; guests are only ever invited to children (the leaves).
+  parent_event_id: string | null;
+  venue_name: string | null;
+  venue_address: string | null;
+  venue_map_url: string | null;
+  start_time: string | null;
+  end_time: string | null;
+  dress_code: string | null;
+  guest_note: string | null;
+  sort_order: number | null;
+};
 type RoomBooking = {
   id: string;
   hotel_id: string;
@@ -93,6 +110,9 @@ type Guest = {
   invited_count: number | null;
   side: string | null;
   category: string | null;
+  // Set by us when the guest is created: only out-of-station guests are
+  // offered accommodation on their RSVP page.
+  out_of_station: boolean | null;
   events_invited: string[] | null;
   rsvp_status: "pending" | "confirmed" | "declined" | null;
   accommodation_needed: boolean | null;
@@ -133,6 +153,10 @@ const EVENTS = ["sangeet", "haldi", "wedding", "reception"] as const;
 // Beds per room when a booking doesn't say otherwise.
 const DEFAULT_ROOM_CAPACITY = 3;
 const VENDOR_CATEGORIES = ["accommodation", "food", "venue", "photography", "decor", "transport", "other"] as const;
+// The four guest categories. The RSVP page draws a matching illustration for
+// each, so this list and CategoryArt in app/rsvp/[token] move together.
+const GUEST_CATEGORIES = ["family", "friends", "colleagues", "others"] as const;
+
 const VENDOR_CATEGORY_LABELS: Record<string, string> = {
   accommodation: "Accommodation",
   food: "Catering",
@@ -174,6 +198,12 @@ const NAV_ITEMS = [
     label: "Rooms",
     icon: BedDouble,
     help: "A map of every booked room and who's staying in it. Costs, confirmations and hotel addresses live under Vendors.",
+  },
+  {
+    key: "events" as const,
+    label: "Events",
+    icon: CalendarRange,
+    help: "The ceremonies, their venues, dates and times. Everything here is what guests see on their invitation link, so an edit reaches them immediately.",
   },
   {
     key: "guests" as const,
@@ -651,6 +681,174 @@ function SectionHeader({ icon: Icon, title, help }: { icon: React.ComponentType<
   );
 }
 
+// ---- modal form building blocks ----
+// Every add/edit dialog is built from these three, so the same rules read the
+// same way everywhere: fields grouped into titled sections, each section
+// labelled Required or Optional, a red asterisk on any field the form won't
+// save without, and a ? icon carrying the explanation that used to be buried
+// in placeholder text.
+// Hover or focus to read it, tap to pin it open — a native `title` tooltip is
+// too slow to appear and never shows on touch.
+function FieldHelp({ text }: { text: string }) {
+  const [shown, setShown] = useState(false);
+  return (
+    <span style={{ position: "relative", display: "inline-flex", flexShrink: 0 }}>
+      <button
+        type="button"
+        aria-label={text}
+        onMouseEnter={() => setShown(true)}
+        onMouseLeave={() => setShown(false)}
+        onFocus={() => setShown(true)}
+        onBlur={() => setShown(false)}
+        onClick={(e) => {
+          e.preventDefault();
+          setShown((v) => !v);
+        }}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          padding: 0,
+          border: "none",
+          background: "none",
+          color: shown ? "var(--color-primary)" : "var(--color-text-faint)",
+          cursor: "help",
+        }}
+      >
+        <HelpCircle size={13} />
+      </button>
+      {shown && (
+        <span
+          role="tooltip"
+          style={{
+            position: "absolute",
+            top: "calc(100% + 6px)",
+            left: -8,
+            zIndex: 10,
+            width: 230,
+            padding: "8px 10px",
+            borderRadius: "var(--radius-sm)",
+            background: "var(--color-text)",
+            color: "var(--color-bg)",
+            fontSize: 12,
+            lineHeight: 1.45,
+            fontWeight: 400,
+            textTransform: "none",
+            letterSpacing: 0,
+            boxShadow: "var(--shadow-md)",
+            pointerEvents: "none",
+          }}
+        >
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function FormSection({
+  title,
+  help,
+  required,
+  children,
+}: {
+  title: string;
+  help?: string;
+  required?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <section style={{ marginBottom: 18 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+        <h3
+          style={{
+            margin: 0,
+            fontSize: 12,
+            fontWeight: 700,
+            letterSpacing: 0.5,
+            textTransform: "uppercase",
+            color: "var(--color-text-muted)",
+          }}
+        >
+          {title}
+        </h3>
+        <span
+          style={{
+            padding: "1px 7px",
+            borderRadius: 10,
+            fontSize: 10.5,
+            fontWeight: 600,
+            letterSpacing: 0.3,
+            textTransform: "uppercase",
+            background: required ? "var(--color-danger-bg)" : "var(--color-surface-alt)",
+            color: required ? "var(--color-danger-fg)" : "var(--color-text-faint)",
+            border: required ? "none" : "1px solid var(--color-border)",
+          }}
+        >
+          {required ? "Required" : "Optional"}
+        </span>
+        {help && <FieldHelp text={help} />}
+      </div>
+      <div style={{ height: 1, background: "var(--color-border)", margin: "7px 0 12px" }} />
+      <div className="form-grid" style={{ alignItems: "start" }}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
+// `group` renders a <div> instead of a <label> — for composite controls (a row
+// of checkboxes, a picker) where wrapping everything in one label would make
+// clicking the caption focus an arbitrary child.
+function Field({
+  label,
+  help,
+  required,
+  full,
+  group,
+  children,
+}: {
+  label: string;
+  help?: string;
+  required?: boolean;
+  full?: boolean;
+  group?: boolean;
+  children: React.ReactNode;
+}) {
+  const Tag: any = group ? "div" : "label";
+  return (
+    <Tag
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 5,
+        minWidth: 0,
+        gridColumn: full ? "1 / -1" : undefined,
+      }}
+    >
+      <span style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, color: "var(--color-text-muted)" }}>
+        {label}
+        {required && (
+          <span title="Required" style={{ color: "var(--color-danger-fg)", fontWeight: 700 }}>
+            *
+          </span>
+        )}
+        {help && <FieldHelp text={help} />}
+      </span>
+      {children}
+    </Tag>
+  );
+}
+
+// Sits at the top of every add/edit dialog so the asterisk needs no guessing.
+function FormLegend({ text }: { text?: string }) {
+  return (
+    <p style={{ fontSize: 12, color: "var(--color-text-muted)", margin: "0 0 16px" }}>
+      <span style={{ color: "var(--color-danger-fg)", fontWeight: 700 }}>*</span> marks a required field
+      {text ? ` — ${text}` : ". Hover any ? for more on what a field does."}
+    </p>
+  );
+}
+
 // Circular avatar: Gravatar identicon (seeded by name+contact, no email
 // needed) layered over a deterministic-color initials fallback so a slow or
 // blocked network never leaves a blank space.
@@ -914,7 +1112,7 @@ export default function Home() {
   const [gaNotes, setGaNotes] = useState("");
 
   // tabs
-  const [tab, setTab] = useState<"overview" | "calendar" | "rooms" | "guests" | "vendors" | "profile">("rooms");
+  const [tab, setTab] = useState<"overview" | "calendar" | "rooms" | "events" | "guests" | "vendors" | "profile">("rooms");
 
   // Rooms tab: floor-plan map (default) vs. compact occupancy list
   const [roomView, setRoomView] = useState<"map" | "list">("map");
@@ -949,6 +1147,7 @@ export default function Home() {
   const [gName, setGName] = useState("");
   const [gSide, setGSide] = useState("");
   const [gCategory, setGCategory] = useState("");
+  const [gOutOfStation, setGOutOfStation] = useState(false);
   const [gInvitedCount, setGInvitedCount] = useState("1");
   const [gRsvp, setGRsvp] = useState<"pending" | "confirmed" | "declined">("pending");
   const [gEvents, setGEvents] = useState<string[]>([...EVENTS]);
@@ -983,6 +1182,7 @@ export default function Home() {
   // "lakeside dec" narrows further rather than widening.
   const filteredGuests = useMemo(() => filterRows(guests, guestQuery, (g) => [
     g.name, g.contact, g.side, g.category, g.rsvp_status, g.plate_preference,
+    g.out_of_station ? "out of station" : "local",
     g.party_id ? parties.find((p) => p.id === g.party_id)?.name : null,
     ...(g.events_invited || []),
   ]), [guests, guestQuery, parties]);
@@ -1030,6 +1230,23 @@ export default function Home() {
   const [pMemberIds, setPMemberIds] = useState<Set<string>>(new Set());
   const [savingParty, setSavingParty] = useState(false);
   const [creatingParties, setCreatingParties] = useState(false);
+  // events form
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [savingEvent, setSavingEvent] = useState(false);
+  const [eSlug, setESlug] = useState("");
+  const [eName, setEName] = useState("");
+  const [eParent, setEParent] = useState("");
+  const [eDate, setEDate] = useState("");
+  const [eStart, setEStart] = useState("");
+  const [eEnd, setEEnd] = useState("");
+  const [eVenueName, setEVenueName] = useState("");
+  const [eVenueAddress, setEVenueAddress] = useState("");
+  const [eVenueMapUrl, setEVenueMapUrl] = useState("");
+  const [eDressCode, setEDressCode] = useState("");
+  const [eGuestNote, setEGuestNote] = useState("");
+  const [eNotes, setENotes] = useState("");
+  const [eSortOrder, setESortOrder] = useState("");
+  const [syncingInvited, setSyncingInvited] = useState(false);
 
   // room-slots modal (assign parties to numbered rooms within one booking)
   const [slotsModalBookingId, setSlotsModalBookingId] = useState<string | null>(null);
@@ -1400,6 +1617,149 @@ export default function Home() {
     return { totalInvited, byStatus, accommodationNeeded, count: guests.length };
   }, [guests]);
 
+  // ---- events: an umbrella event with its ceremonies underneath ----
+  // Parents are the events something else points at; leaves are everything
+  // else, and a guest is only ever invited to a leaf.
+  const parentEventIds = useMemo(
+    () => new Set(timelineEvents.map((e) => e.parent_event_id).filter((x): x is string => !!x)),
+    [timelineEvents]
+  );
+  const sortEvents = (a: TimelineEvent, b: TimelineEvent) =>
+    (a.sort_order ?? 0) - (b.sort_order ?? 0) ||
+    (a.event_date || "9999").localeCompare(b.event_date || "9999") ||
+    a.name.localeCompare(b.name);
+  const parentEvents = useMemo(
+    () => timelineEvents.filter((e) => parentEventIds.has(e.event_id)).sort(sortEvents),
+    [timelineEvents, parentEventIds]
+  );
+  const leafEvents = useMemo(
+    () => timelineEvents.filter((e) => !parentEventIds.has(e.event_id)).sort(sortEvents),
+    [timelineEvents, parentEventIds]
+  );
+  const eventById = useMemo(() => Object.fromEntries(timelineEvents.map((e) => [e.event_id, e])), [timelineEvents]);
+  // What the guest form and bulk-edit offer as invitable events. Falls back to
+  // the original four slugs while timeline_events is still empty.
+  const eventOptions = useMemo(
+    () =>
+      leafEvents.length > 0
+        ? leafEvents.map((e) => ({ value: e.event_id, label: e.name }))
+        : EVENTS.map((ev) => ({ value: ev as string, label: ev as string })),
+    [leafEvents]
+  );
+
+  function startNewEvent(parentId?: string) {
+    setEditingEventId("__new__");
+    setESlug("");
+    setEName("");
+    setEParent(parentId || "");
+    setEDate("");
+    setEStart("");
+    setEEnd("");
+    setEVenueName("");
+    setEVenueAddress("");
+    setEVenueMapUrl("");
+    setEDressCode("");
+    setEGuestNote("");
+    setENotes("");
+    setESortOrder("");
+  }
+
+  function startEditEvent(ev: TimelineEvent) {
+    setEditingEventId(ev.event_id);
+    setESlug(ev.event_id);
+    setEName(ev.name);
+    setEParent(ev.parent_event_id || "");
+    setEDate(ev.event_date || "");
+    setEStart((ev.start_time || "").slice(0, 5));
+    setEEnd((ev.end_time || "").slice(0, 5));
+    setEVenueName(ev.venue_name || "");
+    setEVenueAddress(ev.venue_address || "");
+    setEVenueMapUrl(ev.venue_map_url || "");
+    setEDressCode(ev.dress_code || "");
+    setEGuestNote(ev.guest_note || "");
+    setENotes(ev.notes || "");
+    setESortOrder(ev.sort_order == null ? "" : String(ev.sort_order));
+  }
+
+  function resetEventForm() {
+    setEditingEventId(null);
+  }
+
+  // The slug is the key guests.events_invited stores, so it is set once at
+  // creation and never edited afterwards.
+  function slugify(v: string) {
+    return v.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  }
+
+  async function saveEvent(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingEvent(true);
+    setLoadError(null);
+    try {
+      const name = eName.trim();
+      if (!name) throw new Error("Event name is required");
+      const payload = {
+        name,
+        parent_event_id: eParent || null,
+        event_date: eDate || null,
+        start_time: eStart || null,
+        end_time: eEnd || null,
+        venue_name: eVenueName.trim() || null,
+        venue_address: eVenueAddress.trim() || null,
+        venue_map_url: eVenueMapUrl.trim() || null,
+        dress_code: eDressCode.trim() || null,
+        guest_note: eGuestNote.trim() || null,
+        notes: eNotes.trim() || null,
+        sort_order: eSortOrder === "" ? 0 : Number(eSortOrder),
+      };
+      if (editingEventId === "__new__") {
+        const slug = slugify(eSlug || name);
+        if (!slug) throw new Error("Give the event a name made of letters or numbers");
+        if (eventById[slug]) throw new Error(`An event with the id "${slug}" already exists`);
+        const { error } = await supabase.from("timeline_events").insert({ event_id: slug, ...payload });
+        if (error) throw error;
+      } else if (editingEventId) {
+        const { error } = await supabase.from("timeline_events").update(payload).eq("event_id", editingEventId);
+        if (error) throw error;
+      }
+      resetEventForm();
+      await loadAll();
+    } catch (err: any) {
+      setLoadError(err.message || String(err));
+    } finally {
+      setSavingEvent(false);
+    }
+  }
+
+  // Deleting an event also takes it out of every guest's invite list, so no
+  // guest link is left pointing at an event that no longer exists.
+  async function deleteEvent(eventId: string) {
+    setLoadError(null);
+    const affected = guests.filter((g) => (g.events_invited || []).includes(eventId));
+    for (const g of affected) {
+      const { error } = await supabase
+        .from("guests")
+        .update({ events_invited: (g.events_invited || []).filter((x) => x !== eventId) })
+        .eq("id", g.id);
+      if (error) {
+        setLoadError(error.message);
+        return;
+      }
+    }
+    const { error } = await supabase.from("timeline_events").delete().eq("event_id", eventId);
+    if (error) {
+      setLoadError(error.message);
+      return;
+    }
+    setInfoMessage(
+      `${eventById[eventId]?.name || "Event"} deleted${
+        affected.length ? ` — removed from ${affected.length} guest invitation${affected.length === 1 ? "" : "s"}` : ""
+      }.`
+    );
+    resetEventForm();
+    await loadAll();
+  }
+
   // Each event's date, from timeline_events (set once via the Sept 2026 clarifying round).
   const eventDateById = useMemo(() => {
     const m: Record<string, string> = {};
@@ -1592,6 +1952,7 @@ export default function Home() {
     setGName(g.name);
     setGSide(g.side || "");
     setGCategory(g.category || "");
+    setGOutOfStation(!!g.out_of_station);
     setGInvitedCount(String(g.invited_count ?? 1));
     setGRsvp((g.rsvp_status as any) || "pending");
     setGEvents(g.events_invited || []);
@@ -1605,9 +1966,10 @@ export default function Home() {
     setGName("");
     setGSide("");
     setGCategory("");
+    setGOutOfStation(false);
     setGInvitedCount("1");
     setGRsvp("pending");
-    setGEvents([...EVENTS]);
+    setGEvents(eventOptions.length ? eventOptions.map((ev) => ev.value) : [...EVENTS]);
     setGAccommodation("");
     setGPlatePref("");
     setGContact("");
@@ -1630,6 +1992,7 @@ export default function Home() {
         name: gName.trim(),
         side: gSide || null,
         category: gCategory || null,
+        out_of_station: gOutOfStation,
         invited_count: Number(gInvitedCount) || 1,
         rsvp_status: gRsvp,
         events_invited: gEvents,
@@ -1686,6 +2049,42 @@ export default function Home() {
     }
     setCreatingParties(false);
     if (made > 0) setInfoMessage(`Created ${made} part${made === 1 ? "y" : "ies"} — each sized to that guest's invite count.`);
+    await loadAll();
+  }
+
+  // The RSVP page no longer shows a guest their invite size, so what they tell
+  // us can differ from the number we set aside. Positive = more people coming
+  // than we planned for; negative = fewer. Null when there is nothing to
+  // compare (no self-reply, no headcount given, or they declined).
+  function invitedDelta(g: Guest): number | null {
+    if (!g.rsvp_submitted_at || g.rsvp_status !== "confirmed") return null;
+    if (g.rsvp_attending_count == null) return null;
+    return g.rsvp_attending_count - (g.invited_count ?? 1);
+  }
+
+  // Only the over-count needs a decision from us — it's the one that breaks
+  // room sizing and plate counts, both of which are driven by invited_count.
+  const guestsOverInvited = useMemo(() => guests.filter((g) => (invitedDelta(g) ?? 0) > 0), [guests]);
+
+  // Take the guest at their word: raise our planning number to the headcount
+  // they replied with. Room and plate maths follow from invited_count.
+  async function syncInvitedToReplies() {
+    setSyncingInvited(true);
+    setLoadError(null);
+    let done = 0;
+    for (const g of guestsOverInvited) {
+      const { error } = await supabase
+        .from("guests")
+        .update({ invited_count: g.rsvp_attending_count })
+        .eq("id", g.id);
+      if (error) {
+        setLoadError(error.message);
+        break;
+      }
+      done++;
+    }
+    setSyncingInvited(false);
+    if (done > 0) setInfoMessage(`Updated ${done} guest${done === 1 ? "" : "s"} to the headcount they replied with.`);
     await loadAll();
   }
 
@@ -2203,7 +2602,7 @@ export default function Home() {
   }
   function exportGuestsCSV() {
     const header = [
-      "Name", "Party", "Side", "Category", "Invited", "RSVP", "Events", "Accommodation needed",
+      "Name", "Party", "Side", "Category", "Out of station", "Invited", "Replied headcount", "Headcount vs invited", "RSVP", "Events", "Accommodation needed",
       "Needed nights", "Room assignment", "Plate preference", "Contact",
     ];
     const rows = guests.map((g) => {
@@ -2219,7 +2618,13 @@ export default function Home() {
         party?.name || "",
         g.side || "",
         g.category || "",
+        g.out_of_station ? "yes" : "no",
         g.invited_count ?? 1,
+        g.rsvp_attending_count ?? "",
+        (() => {
+          const d = invitedDelta(g);
+          return d === null || d === 0 ? "" : d > 0 ? `+${d} over invited` : `${-d} fewer than invited`;
+        })(),
         g.rsvp_status || "pending",
         (g.events_invited || []).join(", "),
         g.accommodation_needed === null || g.accommodation_needed === undefined ? "" : g.accommodation_needed ? "yes" : "no",
@@ -2261,12 +2666,26 @@ export default function Home() {
         { value: "groom", label: "Groom's side" },
       ],
     },
-    { key: "category", label: "Category", type: "text" },
+    {
+      key: "category",
+      label: "Category",
+      type: "select",
+      options: GUEST_CATEGORIES.map((c) => ({ value: c, label: c })),
+    },
+    {
+      key: "out_of_station",
+      label: "Out of station",
+      type: "select",
+      options: [
+        { value: "true", label: "Travelling in" },
+        { value: "false", label: "Local" },
+      ],
+    },
     {
       key: "events_invited",
       label: "Events invited (replaces each guest's list)",
       type: "multiselect",
-      options: EVENTS.map((ev) => ({ value: ev, label: ev })),
+      options: eventOptions,
     },
     {
       key: "party_id",
@@ -2281,6 +2700,9 @@ export default function Home() {
     let value: any = bulkGuestValue;
     if (bulkGuestColumn === "accommodation_needed") {
       value = bulkGuestValue === "true" ? true : bulkGuestValue === "false" ? false : null;
+    }
+    if (bulkGuestColumn === "out_of_station") {
+      value = bulkGuestValue === "true";
     }
     if (bulkGuestColumn === "events_invited") {
       value = bulkGuestValue ? bulkGuestValue.split(",").filter(Boolean) : [];
@@ -2967,6 +3389,306 @@ export default function Home() {
           </div>
         )}
 
+        {dataLoaded && tab === "events" && (
+          <div key="events" className="fade-slide-up">
+            <Modal
+              open={!!editingEventId}
+              onClose={resetEventForm}
+              title={editingEventId === "__new__" ? "Add event" : "Edit event"}
+              icon={editingEventId === "__new__" ? Plus : Pencil}
+            >
+              <FormLegend />
+              <form id="event-form" onSubmit={saveEvent}>
+                <FormSection title="The event" required help="The name and where this event sits. Everything below this section can be filled in later.">
+                  <Field label="Event name" required help="Shown to guests exactly as typed — e.g. Sangeet, Haldi, Wedding (Lagna).">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      required
+                      placeholder="e.g. Sangeet"
+                      value={eName}
+                      onChange={(e) => setEName(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Sits inside" help="The umbrella event this ceremony belongs to. Leave as top-level for the celebration itself — guests are only ever invited to the events inside one.">
+                    <select style={{ ...input, width: "100%" }} value={eParent} onChange={(e) => setEParent(e.target.value)}>
+                      <option value="">no parent — this is a top-level event</option>
+                      {timelineEvents
+                        .filter((ev) => ev.event_id !== editingEventId)
+                        .map((ev) => (
+                          <option key={ev.event_id} value={ev.event_id}>
+                            inside: {ev.name}
+                          </option>
+                        ))}
+                    </select>
+                  </Field>
+                  <Field
+                    label="Event id"
+                    help={
+                      editingEventId === "__new__"
+                        ? "The key stored on each guest's invitation. Leave blank to build it from the name."
+                        : "Fixed once created — it is the key stored on every guest's invitation, so renaming it would orphan them. The event name above is free to change."
+                    }
+                  >
+                    {editingEventId === "__new__" ? (
+                      <input
+                        style={{ ...input, width: "100%" }}
+                        placeholder={slugify(eName) || "auto from the name"}
+                        value={eSlug}
+                        onChange={(e) => setESlug(e.target.value)}
+                      />
+                    ) : (
+                      <input
+                        style={{ ...input, width: "100%", color: "var(--color-text-faint)" }}
+                        value={eSlug}
+                        disabled
+                        readOnly
+                      />
+                    )}
+                  </Field>
+                </FormSection>
+
+                <FormSection title="When" help="Shown on the guest's invitation. Leave the times blank until they're settled — the date alone still shows.">
+                  <Field label="Date">
+                    <input style={{ ...input, width: "100%" }} type="date" value={eDate} onChange={(e) => setEDate(e.target.value)} />
+                  </Field>
+                  <Field label="Starts">
+                    <input style={{ ...input, width: "100%" }} type="time" value={eStart} onChange={(e) => setEStart(e.target.value)} />
+                  </Field>
+                  <Field label="Ends">
+                    <input style={{ ...input, width: "100%" }} type="time" value={eEnd} onChange={(e) => setEEnd(e.target.value)} />
+                  </Field>
+                </FormSection>
+
+                <FormSection title="Where">
+                  <Field label="Venue name">
+                    <input style={{ ...input, width: "100%" }} placeholder="e.g. Rajbari Bawali" value={eVenueName} onChange={(e) => setEVenueName(e.target.value)} />
+                  </Field>
+                  <Field label="Address" full>
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      placeholder="street, area, city, PIN"
+                      value={eVenueAddress}
+                      onChange={(e) => setEVenueAddress(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Map link" full help="A Google Maps URL. Guests get an “open map” link next to the address.">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      placeholder="https://maps.google.com/…"
+                      value={eVenueMapUrl}
+                      onChange={(e) => setEVenueMapUrl(e.target.value)}
+                    />
+                  </Field>
+                </FormSection>
+
+                <FormSection title="What guests see" help="These appear on the invitation link of every guest invited to this event.">
+                  <Field label="Dress code">
+                    <input style={{ ...input, width: "100%" }} placeholder="e.g. Traditional" value={eDressCode} onChange={(e) => setEDressCode(e.target.value)} />
+                  </Field>
+                  <Field label="Order on the guest page" help="Lower numbers come first. Leave at 0 to fall back to date order.">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      type="number"
+                      value={eSortOrder}
+                      onChange={(e) => setESortOrder(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Note for guests" full help="One line of context — arrival times, parking, anything they should know before they set off.">
+                    <textarea
+                      style={{ ...input, width: "100%", minHeight: 60, resize: "vertical" }}
+                      placeholder="e.g. Dinner is served from 8:30pm."
+                      value={eGuestNote}
+                      onChange={(e) => setEGuestNote(e.target.value)}
+                    />
+                  </Field>
+                </FormSection>
+
+                <FormSection title="For us only" help="Never leaves the Command Deck — no guest can read this, whatever their link.">
+                  <Field label="Private note" full>
+                    <textarea
+                      style={{ ...input, width: "100%", minHeight: 60, resize: "vertical" }}
+                      placeholder="vendor reminders, deposits, anything internal"
+                      value={eNotes}
+                      onChange={(e) => setENotes(e.target.value)}
+                    />
+                  </Field>
+                </FormSection>
+              </form>
+              <div className="modal-actions-row">
+                <button className="btn-anim" style={btn} type="submit" form="event-form" disabled={savingEvent}>
+                  {savingEvent ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
+                  {savingEvent ? "Saving…" : editingEventId === "__new__" ? "Add" : "Update"}
+                </button>
+                <button type="button" className="btn-anim" style={btnGhost} onClick={resetEventForm}>
+                  Cancel
+                </button>
+                {editingEventId && editingEventId !== "__new__" && (
+                  <button
+                    type="button"
+                    className="btn-anim"
+                    style={{ ...btnGhost, marginLeft: "auto", color: "var(--color-danger-fg)", borderColor: "var(--color-danger-fg)" }}
+                    onClick={() => {
+                      const invited = guests.filter((g) => (g.events_invited || []).includes(editingEventId)).length;
+                      const children = timelineEvents.filter((ev) => ev.parent_event_id === editingEventId).length;
+                      if (
+                        window.confirm(
+                          `Delete "${eName}"?` +
+                            (invited ? ` It will be removed from ${invited} guest invitation${invited === 1 ? "" : "s"}.` : "") +
+                            (children ? ` ${children} event${children === 1 ? "" : "s"} inside it will become top-level.` : "")
+                        )
+                      ) {
+                        deleteEvent(editingEventId);
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} /> Delete event
+                  </button>
+                )}
+              </div>
+            </Modal>
+
+            <div style={card}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
+                <SectionHeader
+                  icon={CalendarRange}
+                  title="Events"
+                  help="A parent event holds the ceremonies inside it. Venue, date, time, dress code and the guest note are exactly what each invited guest sees on their RSVP link — edit here and their page shows it on its next load."
+                />
+                <button className="btn-anim" style={btn} onClick={() => startNewEvent()}>
+                  <Plus size={14} /> Add event
+                </button>
+              </div>
+
+              {timelineEvents.length === 0 ? (
+                <p style={{ margin: "14px 0 0", fontSize: 13, color: "var(--color-text-muted)" }}>
+                  No events yet. Add a parent event (the celebration as a whole), then add each ceremony inside it.
+                </p>
+              ) : (
+                <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 16 }}>
+                  {[...parentEvents, ...leafEvents.filter((e) => !e.parent_event_id)].map((parent) => {
+                    const children = timelineEvents.filter((e) => e.parent_event_id === parent.event_id).sort(sortEvents);
+                    return (
+                      <div
+                        key={parent.event_id}
+                        style={{ border: "1px solid var(--color-border)", borderRadius: "var(--radius-md)", overflow: "hidden" }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 10,
+                            flexWrap: "wrap",
+                            padding: "12px 14px",
+                            background: "var(--color-surface-alt)",
+                            borderBottom: children.length ? "1px solid var(--color-border)" : "none",
+                          }}
+                        >
+                          <CalendarRange size={16} color="var(--color-primary)" />
+                          <span style={{ fontFamily: "var(--font-heading)", fontSize: 16 }}>{parent.name}</span>
+                          <span style={{ fontSize: 12, color: "var(--color-text-faint)" }}>
+                            {parent.event_id}
+                            {children.length ? ` · ${children.length} inside` : " · nothing inside it yet"}
+                          </span>
+                          {parent.event_date && (
+                            <span style={{ fontSize: 12, color: "var(--color-text-muted)" }}>{parent.event_date}</span>
+                          )}
+                          <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+                            <button
+                              type="button"
+                              className="btn-anim"
+                              style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }}
+                              onClick={() => startNewEvent(parent.event_id)}
+                            >
+                              <Plus size={12} /> Add inside
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-anim"
+                              style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }}
+                              onClick={() => startEditEvent(parent)}
+                            >
+                              <Pencil size={12} /> Edit
+                            </button>
+                          </div>
+                        </div>
+                        {children.length > 0 && (
+                          <div className="scroll-x">
+                            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 760 }}>
+                              <thead>
+                                <tr>
+                                  <th style={th}>Event</th>
+                                  <th style={th}>Date</th>
+                                  <th style={th}>Time</th>
+                                  <th style={th}>Venue</th>
+                                  <th style={th}>Dress code</th>
+                                  <th style={th}>Invited</th>
+                                  <th style={th}></th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {children.map((ev) => {
+                                  const invited = guests.filter((g) => (g.events_invited || []).includes(ev.event_id)).length;
+                                  return (
+                                    <tr key={ev.event_id} className="row-hover">
+                                      <td style={td}>
+                                        <strong>{ev.name}</strong>
+                                        <div style={{ fontSize: 11, color: "var(--color-text-faint)" }}>{ev.event_id}</div>
+                                        {ev.guest_note && (
+                                          <div style={{ fontSize: 11.5, color: "var(--color-text-muted)", marginTop: 3, maxWidth: 260 }}>
+                                            {ev.guest_note}
+                                          </div>
+                                        )}
+                                      </td>
+                                      <td style={td}>{ev.event_date || "—"}</td>
+                                      <td style={td}>
+                                        {ev.start_time
+                                          ? `${ev.start_time.slice(0, 5)}${ev.end_time ? `–${ev.end_time.slice(0, 5)}` : ""}`
+                                          : "—"}
+                                      </td>
+                                      <td style={td}>
+                                        {ev.venue_name || "—"}
+                                        {ev.venue_address && (
+                                          <div style={{ fontSize: 11.5, color: "var(--color-text-muted)", maxWidth: 240 }}>{ev.venue_address}</div>
+                                        )}
+                                        {ev.venue_map_url && (
+                                          <a
+                                            href={ev.venue_map_url}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            style={{ fontSize: 11.5, color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 3 }}
+                                          >
+                                            <MapPin size={11} /> map
+                                          </a>
+                                        )}
+                                      </td>
+                                      <td style={td}>{ev.dress_code || "—"}</td>
+                                      <td style={td}>{invited}</td>
+                                      <td style={td}>
+                                        <button
+                                          type="button"
+                                          className="btn-anim"
+                                          style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }}
+                                          onClick={() => startEditEvent(ev)}
+                                        >
+                                          <Pencil size={12} /> Edit
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {dataLoaded && tab === "guests" && (
           <div key="guests" className="fade-slide-up">
             <div className="stat-grid stat-grid-5">
@@ -2983,42 +3705,98 @@ export default function Home() {
               title={editingGuestId === "__new__" ? "Add guest" : "Edit guest"}
               icon={editingGuestId === "__new__" ? Plus : Pencil}
             >
-              <form id="guest-form" onSubmit={saveGuest} className="form-grid">
-                <input style={input} required placeholder="name" value={gName} onChange={(e) => setGName(e.target.value)} />
-                <select style={input} value={gSide} onChange={(e) => setGSide(e.target.value)}>
-                  <option value="">side: —</option>
-                  <option value="bride">bride's side</option>
-                  <option value="groom">groom's side</option>
-                </select>
-                <input style={input} placeholder="category (family/friend...)" value={gCategory} onChange={(e) => setGCategory(e.target.value)} />
-                <input style={input} type="number" min={1} placeholder="invited count" value={gInvitedCount} onChange={(e) => setGInvitedCount(e.target.value)} />
-                <select style={input} value={gRsvp} onChange={(e) => setGRsvp(e.target.value as any)}>
-                  <option value="pending">RSVP: pending</option>
-                  <option value="confirmed">RSVP: confirmed</option>
-                  <option value="declined">RSVP: declined</option>
-                </select>
-                <select style={input} value={gAccommodation} onChange={(e) => setGAccommodation(e.target.value)}>
-                  <option value="">accommodation: unknown</option>
-                  <option value="true">accommodation: needed</option>
-                  <option value="false">accommodation: not needed</option>
-                </select>
-                <input style={input} placeholder="plate preference" value={gPlatePref} onChange={(e) => setGPlatePref(e.target.value)} />
-                <input style={input} placeholder="contact (phone, for WhatsApp)" value={gContact} onChange={(e) => setGContact(e.target.value)} />
-                <div style={{ gridColumn: "1 / -1", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                  <span style={{ fontSize: 13, color: "var(--color-text-muted)" }}>Events:</span>
-                  {EVENTS.map((ev) => (
-                    <label key={ev} style={{ fontSize: 13, display: "flex", gap: 4, alignItems: "center" }}>
-                      <input className="checkbox-input" type="checkbox" checked={gEvents.includes(ev)} onChange={() => toggleGEvent(ev)} />
-                      {ev}
+              <FormLegend />
+              <form id="guest-form" onSubmit={saveGuest}>
+                <FormSection title="Who they are" required>
+                  <Field label="Name" required help="As you'd address them on the invitation — this is the name they see on their RSVP page.">
+                    <input style={{ ...input, width: "100%" }} required placeholder="e.g. Arun Sen" value={gName} onChange={(e) => setGName(e.target.value)} />
+                  </Field>
+                  <Field label="Contact" help="Phone number, used for the WhatsApp shortcuts in the guests table. Include the country code.">
+                    <input style={{ ...input, width: "100%" }} placeholder="+91…" value={gContact} onChange={(e) => setGContact(e.target.value)} />
+                  </Field>
+                  <Field label="Side">
+                    <select style={{ ...input, width: "100%" }} value={gSide} onChange={(e) => setGSide(e.target.value)}>
+                      <option value="">— not set —</option>
+                      <option value="bride">bride&apos;s side</option>
+                      <option value="groom">groom&apos;s side</option>
+                    </select>
+                  </Field>
+                  <Field label="Category" help="Picks the illustration on their RSVP page — family, friends, colleagues or others.">
+                    <select style={{ ...input, width: "100%" }} value={gCategory} onChange={(e) => setGCategory(e.target.value)}>
+                      <option value="">— not set —</option>
+                      {GUEST_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </FormSection>
+
+                <FormSection title="Their invitation">
+                  <Field label="Invited count" help="How many seats we're setting aside. Guests never see this number — rooms and plate counts are sized from it.">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      type="number"
+                      min={1}
+                      placeholder="1"
+                      value={gInvitedCount}
+                      onChange={(e) => setGInvitedCount(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="RSVP status" help="Set this yourself for a reply that came by phone or in person. Their own reply through the link overwrites it.">
+                    <select style={{ ...input, width: "100%" }} value={gRsvp} onChange={(e) => setGRsvp(e.target.value as any)}>
+                      <option value="pending">pending</option>
+                      <option value="confirmed">confirmed</option>
+                      <option value="declined">declined</option>
+                    </select>
+                  </Field>
+                  <Field label="Events invited to" full group help="Only these appear on their invitation link, with the venue and timing of each. Manage the events themselves on the Events tab.">
+                    <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                      {eventOptions.map((ev) => (
+                        <label key={ev.value} style={{ fontSize: 13, display: "flex", gap: 4, alignItems: "center" }}>
+                          <input
+                            className="checkbox-input"
+                            type="checkbox"
+                            checked={gEvents.includes(ev.value)}
+                            onChange={() => toggleGEvent(ev.value)}
+                          />
+                          {ev.label}
+                        </label>
+                      ))}
+                      <button type="button" className="btn-anim" style={btnGhost} onClick={() => setGEvents(eventOptions.map((ev) => ev.value))}>
+                        all
+                      </button>
+                      <button type="button" className="btn-anim" style={btnGhost} onClick={() => setGEvents([])}>
+                        none
+                      </button>
+                    </div>
+                  </Field>
+                </FormSection>
+
+                <FormSection title="Stay & catering">
+                  <Field label="Travelling in" full group help="Only guests marked here are offered accommodation on their RSVP page — local guests never see the question.">
+                    <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5 }}>
+                      <input
+                        className="checkbox-input"
+                        type="checkbox"
+                        checked={gOutOfStation}
+                        onChange={(e) => setGOutOfStation(e.target.checked)}
+                      />
+                      coming from out of station
                     </label>
-                  ))}
-                  <button type="button" className="btn-anim" style={btnGhost} onClick={() => setGEvents([...EVENTS])}>
-                    all
-                  </button>
-                  <button type="button" className="btn-anim" style={btnGhost} onClick={() => setGEvents([])}>
-                    none
-                  </button>
-                </div>
+                  </Field>
+                  <Field label="Accommodation" help="Leave unknown until they tell us. Their own RSVP fills this in when they ask for a room.">
+                    <select style={{ ...input, width: "100%" }} value={gAccommodation} onChange={(e) => setGAccommodation(e.target.value)}>
+                      <option value="">unknown</option>
+                      <option value="true">needed</option>
+                      <option value="false">not needed</option>
+                    </select>
+                  </Field>
+                  <Field label="Plate preference" help="veg, non-veg, jain — whatever the caterer needs to know.">
+                    <input style={{ ...input, width: "100%" }} placeholder="e.g. veg" value={gPlatePref} onChange={(e) => setGPlatePref(e.target.value)} />
+                  </Field>
+                </FormSection>
               </form>
               <div className="modal-actions-row">
                 <button className="btn-anim" style={btn} type="submit" form="guest-form" disabled={savingGuest}>
@@ -3038,20 +3816,31 @@ export default function Home() {
               icon={Users2}
               maxWidth={560}
             >
-              <form id="party-form" onSubmit={saveParty} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                <input style={input} required placeholder="party name (e.g. Sharma family)" value={pName} onChange={(e) => setPName(e.target.value)} />
-                <select style={input} value={pHeadGuestId} onChange={(e) => setPHeadGuestId(e.target.value)}>
-                  <option value="">Head of party (for WhatsApp) — none</option>
-                  {guests
-                    .filter((g) => pMemberIds.has(g.id))
-                    .map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name}
-                      </option>
-                    ))}
-                </select>
-                <input style={input} placeholder="notes" value={pNotes} onChange={(e) => setPNotes(e.target.value)} />
-                <div>
+              <FormLegend />
+              <form id="party-form" onSubmit={saveParty}>
+                <FormSection title="The party" required help="A party is a group who share one room allocation — usually a family travelling together.">
+                  <Field label="Party name" required help="How this group appears on the Rooms map — e.g. Sharma family.">
+                    <input style={{ ...input, width: "100%" }} required placeholder="e.g. Sharma family" value={pName} onChange={(e) => setPName(e.target.value)} />
+                  </Field>
+                  <Field label="Head of party" help="The one person we message about this group's rooms. Only members of the party can be picked.">
+                    <select style={{ ...input, width: "100%" }} value={pHeadGuestId} onChange={(e) => setPHeadGuestId(e.target.value)}>
+                      <option value="">— none —</option>
+                      {guests
+                        .filter((g) => pMemberIds.has(g.id))
+                        .map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.name}
+                          </option>
+                        ))}
+                    </select>
+                  </Field>
+                  <Field label="Notes" full>
+                    <input style={{ ...input, width: "100%" }} placeholder="anything worth remembering about this group" value={pNotes} onChange={(e) => setPNotes(e.target.value)} />
+                  </Field>
+                </FormSection>
+
+                <FormSection title="Members" required help="Rooms are sized against the total headcount, not the number of invitations.">
+                <Field label="Guests in this party" full group>
                   <div style={{ fontSize: 12.5, color: "var(--color-text-muted)", marginBottom: 6, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                     <Users2 size={13} />
                     Members: {pMemberIds.size} invite{pMemberIds.size === 1 ? "" : "s"} ·{" "}
@@ -3095,7 +3884,8 @@ export default function Home() {
                       );
                     })}
                   </div>
-                </div>
+                </Field>
+                </FormSection>
               </form>
               <div className="modal-actions-row">
                 <button className="btn-anim" style={btn} type="submit" form="party-form" disabled={savingParty}>
@@ -3124,7 +3914,7 @@ export default function Home() {
 
             <div style={card}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
-                <SectionHeader icon={Users} title="Guests" help="Select rows (via Actions) to bulk-edit RSVP, accommodation, side, category, or Party." />
+                <SectionHeader icon={Users} title="Guests" help="Select rows (via Actions) to bulk-edit RSVP, accommodation, side, category, out-of-station or Party." />
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <SearchInput value={guestQuery} onChange={setGuestQuery} placeholder="Search guests, party, phone…" width={240} />
                   <button className="btn-anim" style={btn} onClick={startNewGuest}>
@@ -3171,6 +3961,33 @@ export default function Home() {
                   </button>
                 </div>
               )}
+              {guestsOverInvited.length > 0 && (
+                <div
+                  className="fade-slide-down"
+                  style={{
+                    ...card,
+                    marginTop: 14,
+                    marginBottom: 0,
+                    borderColor: "var(--color-warning-fg)",
+                    background: "var(--color-warning-bg)",
+                    display: "flex",
+                    gap: 10,
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <AlertCircle size={16} color="var(--color-warning-fg)" style={{ flexShrink: 0 }} />
+                  <span style={{ fontSize: 13, flex: 1, minWidth: 240 }}>
+                    {guestsOverInvited.length} guest{guestsOverInvited.length === 1 ? " has" : "s have"} replied with more people
+                    than we set aside ({guestsOverInvited.map((g) => `${g.name} ${g.rsvp_attending_count}/${g.invited_count ?? 1}`).join(", ")}).
+                    Rooms and plate counts are sized from Invited, so they&apos;ll be short until this is settled.
+                  </span>
+                  <button className="btn-anim" style={btn} disabled={syncingInvited} onClick={syncInvitedToReplies}>
+                    {syncingInvited ? <Loader2 size={14} className="spin" /> : <Users2 size={14} />}
+                    {syncingInvited ? "Updating…" : "Raise Invited to match"}
+                  </button>
+                </div>
+              )}
               <div style={{ marginTop: 14 }}>
                 <BulkEditBar
                   count={selectedGuestIds.size}
@@ -3204,6 +4021,7 @@ export default function Home() {
                       <th style={th}>Party</th>
                       <th style={th}>Side</th>
                       <th style={th}>Category</th>
+                      <th style={th}>Out of station</th>
                       <th style={th}>Invited</th>
                       <th style={th}>RSVP</th>
                       <th style={th}>Events</th>
@@ -3293,6 +4111,7 @@ export default function Home() {
                             </td>
                             <td style={td}>{g.side || "—"}</td>
                             <td style={td}>{g.category || "—"}</td>
+                            <td style={td}>{g.out_of_station ? "yes" : "no"}</td>
                             <td style={td}>{g.invited_count ?? 1}</td>
                             <td style={td}>
                               <span
@@ -3323,8 +4142,41 @@ export default function Home() {
                                   {g.arrival_date ? ` · ${g.arrival_date}→${g.departure_date || "?"}` : ""}
                                 </div>
                               )}
+                              {(() => {
+                                const delta = invitedDelta(g);
+                                if (delta === null || delta === 0) return null;
+                                const over = delta > 0;
+                                return (
+                                  <div
+                                    title={
+                                      over
+                                        ? `They replied with ${g.rsvp_attending_count}, but only ${g.invited_count ?? 1} ${
+                                            (g.invited_count ?? 1) === 1 ? "seat is" : "seats are"
+                                          } set aside. Rooms and plates are sized from Invited, so raise it if you're happy to host them.`
+                                        : `They replied with ${g.rsvp_attending_count} of the ${g.invited_count ?? 1} seats set aside — ${-delta} spare.`
+                                    }
+                                    style={{
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 4,
+                                      marginTop: 4,
+                                      padding: "1px 7px",
+                                      borderRadius: 12,
+                                      fontSize: 11,
+                                      background: over ? "var(--color-warning-bg)" : "var(--color-surface-alt)",
+                                      color: over ? "var(--color-warning-fg)" : "var(--color-text-muted)",
+                                      border: over ? "none" : "1px solid var(--color-border)",
+                                    }}
+                                  >
+                                    {over && <AlertCircle size={11} />}
+                                    {over ? `+${delta} over invited` : `${-delta} fewer than invited`}
+                                  </div>
+                                );
+                              })()}
                             </td>
-                            <td style={td}>{(g.events_invited || []).join(", ") || "—"}</td>
+                            <td style={td}>
+                              {(g.events_invited || []).map((ev) => eventById[ev]?.name || ev).join(", ") || "—"}
+                            </td>
                             <td style={td}>
                               {g.accommodation_needed === null || g.accommodation_needed === undefined
                                 ? "—"
@@ -3534,67 +4386,94 @@ export default function Home() {
               title={editingVendorId === "__new__" ? "Add vendor" : "Edit vendor"}
               icon={editingVendorId === "__new__" ? Plus : Pencil}
             >
-              <form id="vendor-form" onSubmit={saveVendor} className="form-grid">
-                <input
-                  style={input}
-                  required
-                  placeholder="name (e.g. Airbnb — host Rina)"
-                  value={vName}
-                  onChange={(e) => setVName(e.target.value)}
-                />
-                <select style={input} value={vCategory} onChange={(e) => setVCategory(e.target.value as any)}>
-                  {VENDOR_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {VENDOR_CATEGORY_LABELS[c]}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  style={input}
-                  placeholder="platform (Airbnb, direct, Booking.com...)"
-                  value={vPlatform}
-                  onChange={(e) => setVPlatform(e.target.value)}
-                />
-                <input
-                  style={input}
-                  placeholder="contact name"
-                  value={vContactName}
-                  onChange={(e) => setVContactName(e.target.value)}
-                />
-                <input
-                  style={input}
-                  placeholder="contact phone"
-                  value={vContactPhone}
-                  onChange={(e) => setVContactPhone(e.target.value)}
-                />
-                <input
-                  style={input}
-                  placeholder="booking link (URL to check status)"
-                  value={vBookingLink}
-                  onChange={(e) => setVBookingLink(e.target.value)}
-                />
-                <input
-                  style={input}
-                  type="number"
-                  min={0}
-                  placeholder="total cost ₹"
-                  value={vTotalCost}
-                  onChange={(e) => setVTotalCost(e.target.value)}
-                />
-                <input
-                  style={input}
-                  type="number"
-                  min={0}
-                  placeholder="amount paid ₹"
-                  value={vAmountPaid}
-                  onChange={(e) => setVAmountPaid(e.target.value)}
-                />
-                <input
-                  style={input}
-                  placeholder="notes"
-                  value={vNotes}
-                  onChange={(e) => setVNotes(e.target.value)}
-                />
+              <FormLegend />
+              <form id="vendor-form" onSubmit={saveVendor}>
+                <FormSection title="The vendor" required>
+                  <Field label="Name" required help="Name it the way you'd recognise it on a bank statement — e.g. “Airbnb — host Rina”.">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      required
+                      placeholder="e.g. Airbnb — host Rina"
+                      value={vName}
+                      onChange={(e) => setVName(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Category" required help="Accommodation vendors are the ones a room booking can be linked to.">
+                    <select style={{ ...input, width: "100%" }} value={vCategory} onChange={(e) => setVCategory(e.target.value as any)}>
+                      {VENDOR_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {VENDOR_CATEGORY_LABELS[c]}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Platform" help="Where the booking was made — Airbnb, Booking.com, or direct with the vendor.">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      placeholder="e.g. Airbnb"
+                      value={vPlatform}
+                      onChange={(e) => setVPlatform(e.target.value)}
+                    />
+                  </Field>
+                </FormSection>
+
+                <FormSection title="Who to reach">
+                  <Field label="Contact name">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      placeholder="person we deal with"
+                      value={vContactName}
+                      onChange={(e) => setVContactName(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Contact phone">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      placeholder="+91…"
+                      value={vContactPhone}
+                      onChange={(e) => setVContactPhone(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Booking link" full help="The URL that shows this booking's live status. It's carried across to any room booking linked to this vendor.">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      placeholder="https://…"
+                      value={vBookingLink}
+                      onChange={(e) => setVBookingLink(e.target.value)}
+                    />
+                  </Field>
+                </FormSection>
+
+                <FormSection title="Money" help="Payment status across the whole build is worked out from these two numbers.">
+                  <Field label="Total cost (₹)">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      type="number"
+                      min={0}
+                      placeholder="0"
+                      value={vTotalCost}
+                      onChange={(e) => setVTotalCost(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Amount paid (₹)" help="Leave at 0 until something is actually paid — partial payments show as amber.">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      type="number"
+                      min={0}
+                      placeholder="0"
+                      value={vAmountPaid}
+                      onChange={(e) => setVAmountPaid(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Notes" full>
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      placeholder="deposit terms, cancellation window, anything to remember"
+                      value={vNotes}
+                      onChange={(e) => setVNotes(e.target.value)}
+                    />
+                  </Field>
+                </FormSection>
               </form>
               <div className="modal-actions-row">
                 <button className="btn-anim" style={btn} type="submit" form="vendor-form" disabled={savingVendor}>
@@ -3771,81 +4650,99 @@ export default function Home() {
               <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", marginTop: 0 }}>
                 One row per accommodation booking, spanning a start–end date range. A hotel can have more than one booking (e.g. extra rooms added later).
               </p>
-              <form id="booking-form" onSubmit={saveBooking} className="form-grid">
-                <select
-                  style={input}
-                  value={fHotelId}
-                  onChange={(e) => {
-                    setFHotelId(e.target.value);
-                    if (e.target.value) setFNewHotel("");
-                  }}
-                >
-                  <option value="">— choose hotel —</option>
-                  {hotels.map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {h.name}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  style={input}
-                  placeholder="…or new hotel name"
-                  value={fNewHotel}
-                  onChange={(e) => {
-                    setFNewHotel(e.target.value);
-                    if (e.target.value) setFHotelId("");
-                  }}
-                />
-                {fNewHotel.trim() && (
-                  <input
-                    style={input}
-                    placeholder="new hotel location"
-                    value={fNewHotelLocation}
-                    onChange={(e) => setFNewHotelLocation(e.target.value)}
-                  />
-                )}
-                <select style={input} required value={fVendorId} onChange={(e) => setFVendorId(e.target.value)}>
-                  <option value="">— choose vendor (required) —</option>
-                  {accommodationVendors.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
-                  ))}
-                </select>
-                <label style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", flexDirection: "column", gap: 4 }}>
-                  From
-                  <input style={input} type="date" required value={fStart} onChange={(e) => setFStart(e.target.value)} />
-                </label>
-                <label style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", flexDirection: "column", gap: 4 }}>
-                  To
-                  <input style={input} type="date" required value={fEnd} onChange={(e) => setFEnd(e.target.value)} />
-                </label>
-                <input
-                  style={input}
-                  type="number"
-                  min={0}
-                  required
-                  placeholder="rooms booked"
-                  value={fRooms}
-                  onChange={(e) => setFRooms(e.target.value)}
-                />
-                <label style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", flexDirection: "column", gap: 4 }}>
-                  Beds per room
-                  <input
-                    style={input}
-                    type="number"
-                    min={1}
-                    required
-                    value={fCapacity}
-                    onChange={(e) => setFCapacity(e.target.value)}
-                  />
-                </label>
-                <input
-                  style={input}
-                  placeholder="notes"
-                  value={fNotes}
-                  onChange={(e) => setFNotes(e.target.value)}
-                />
+              <FormLegend />
+              <form id="booking-form" onSubmit={saveBooking}>
+                <FormSection title="Hotel & vendor" required help="Pick an existing hotel or name a new one — one of the two, plus the vendor the booking is with.">
+                  <Field label="Hotel" help="Leave blank if you're naming a new hotel in the next field.">
+                    <select
+                      style={{ ...input, width: "100%" }}
+                      value={fHotelId}
+                      onChange={(e) => {
+                        setFHotelId(e.target.value);
+                        if (e.target.value) setFNewHotel("");
+                      }}
+                    >
+                      <option value="">— choose hotel —</option>
+                      {hotels.map((h) => (
+                        <option key={h.id} value={h.id}>
+                          {h.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="…or a new hotel" help="Typing here creates the hotel and clears the picker above.">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      placeholder="new hotel name"
+                      value={fNewHotel}
+                      onChange={(e) => {
+                        setFNewHotel(e.target.value);
+                        if (e.target.value) setFHotelId("");
+                      }}
+                    />
+                  </Field>
+                  {fNewHotel.trim() && (
+                    <Field label="New hotel location">
+                      <input
+                        style={{ ...input, width: "100%" }}
+                        placeholder="area or address"
+                        value={fNewHotelLocation}
+                        onChange={(e) => setFNewHotelLocation(e.target.value)}
+                      />
+                    </Field>
+                  )}
+                  <Field label="Vendor" required help="Costs and payment live on the vendor, not the booking — add an accommodation vendor first if the list is empty.">
+                    <select style={{ ...input, width: "100%" }} required value={fVendorId} onChange={(e) => setFVendorId(e.target.value)}>
+                      <option value="">— choose vendor —</option>
+                      {accommodationVendors.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </FormSection>
+
+                <FormSection title="Dates & rooms" required help="These drive the Calendar and the Rooms map, so every field here has to be filled in.">
+                  <Field label="From" required>
+                    <input style={{ ...input, width: "100%" }} type="date" required value={fStart} onChange={(e) => setFStart(e.target.value)} />
+                  </Field>
+                  <Field label="To" required help="The last night covered by the booking.">
+                    <input style={{ ...input, width: "100%" }} type="date" required value={fEnd} onChange={(e) => setFEnd(e.target.value)} />
+                  </Field>
+                  <Field label="Rooms booked" required help="How many rooms this booking covers. Each becomes a numbered slot on the Rooms map.">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      type="number"
+                      min={0}
+                      required
+                      placeholder="0"
+                      value={fRooms}
+                      onChange={(e) => setFRooms(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Beds per room" required help="Used to work out how many rooms a party needs — a party of 5 against rooms of 3 spills into a second room.">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      type="number"
+                      min={1}
+                      required
+                      value={fCapacity}
+                      onChange={(e) => setFCapacity(e.target.value)}
+                    />
+                  </Field>
+                </FormSection>
+
+                <FormSection title="Notes">
+                  <Field label="Notes" full>
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      placeholder="confirmation number, check-in details, anything to remember"
+                      value={fNotes}
+                      onChange={(e) => setFNotes(e.target.value)}
+                    />
+                  </Field>
+                </FormSection>
               </form>
               <p style={{ fontSize: 12, color: "var(--color-text-muted)", margin: "12px 0 0", display: "flex", gap: 7, alignItems: "flex-start" }}>
                 <Info size={14} style={{ marginTop: 1, flexShrink: 0 }} />
