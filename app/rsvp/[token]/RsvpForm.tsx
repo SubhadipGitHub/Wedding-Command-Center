@@ -2,8 +2,9 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
-import { CheckCircle2, Loader2, AlertCircle, HeartHandshake, MapPin, Clock3, Shirt } from "lucide-react";
+import { CheckCircle2, Loader2, AlertCircle, HeartHandshake } from "lucide-react";
 import CategoryArt from "./CategoryArt";
+import EventCards, { type EventRow } from "./EventCards";
 
 // The only data this page can ever see is the single row behind the token in
 // the URL — it goes through the rsvp_lookup / rsvp_submit SECURITY DEFINER
@@ -23,33 +24,40 @@ type RsvpRow = {
   rsvp_submitted_at: string | null;
 };
 
-// Every detail below is read live from the events table on each load, so an
-// edit we make in the Command Deck shows up here without re-sending any link.
-type EventRow = {
-  event_id: string;
-  name: string;
-  parent_name: string | null;
-  event_date: string | null;
-  start_time: string | null;
-  end_time: string | null;
-  venue_name: string | null;
-  venue_address: string | null;
-  venue_map_url: string | null;
-  dress_code: string | null;
-  guest_note: string | null;
-};
+// Every event detail is read live from the events table on each load (see
+// EventRow in EventCards), so an edit we make in the Command Deck shows up here
+// without re-sending any link.
 
-function formatEventDate(iso: string | null) {
-  if (!iso) return null;
-  const d = new Date(iso + "T00:00:00");
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+// An invitation is never shown empty. If the events lookup fails — the RPC not
+// deployed yet — or comes back with nothing because no event row matches the
+// slugs on this guest, we build a card per slug from the slug itself. The guest
+// still sees what they're invited to and can still tell us which ones they'll
+// make; only the venue detail is missing, and the card says so.
+function titleFromSlug(slug: string) {
+  return slug
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
 }
 
-function formatTimeRange(start: string | null, end: string | null) {
-  if (!start) return null;
-  return end ? `${start.slice(0, 5)} – ${end.slice(0, 5)}` : `from ${start.slice(0, 5)}`;
+function eventsFromSlugs(slugs: string[]): EventRow[] {
+  return slugs.map((slug) => ({
+    event_id: slug,
+    name: titleFromSlug(slug),
+    parent_name: null,
+    event_date: null,
+    start_time: null,
+    end_time: null,
+    venue_name: null,
+    venue_address: null,
+    venue_map_url: null,
+    dress_code: null,
+    guest_note: null,
+    hero_image_url: null,
+  }));
 }
+
 const PLATE_OPTIONS = ["veg", "non-veg", "jain", "no preference"];
 // We never tell the guest how many seats we set aside — they know who was
 // invited. They may optionally tell us the headcount, up to this ceiling.
@@ -66,7 +74,7 @@ const shell: React.CSSProperties = {
 };
 const card: React.CSSProperties = {
   width: "100%",
-  maxWidth: 620,
+  maxWidth: 680,
   background: "var(--color-surface)",
   border: "1px solid var(--color-border)",
   borderRadius: "var(--radius-lg)",
@@ -132,7 +140,7 @@ export default function RsvpForm({ token }: { token: string }) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [{ data, error: rpcError }, { data: evData }] = await Promise.all([
+      const [{ data, error: rpcError }, { data: evData, error: evError }] = await Promise.all([
         supabase.rpc("rsvp_lookup", { p_token: token }),
         supabase.rpc("rsvp_events", { p_token: token }),
       ]);
@@ -149,7 +157,12 @@ export default function RsvpForm({ token }: { token: string }) {
         return;
       }
       setRow(r);
-      setEventRows((evData as EventRow[]) || []);
+      // A missing rsvp_events function used to fail silently and leave the
+      // invitation blank — say so in the console, and fall back to the slugs.
+      if (evError) console.warn("rsvp_events unavailable, falling back to invited slugs:", evError.message);
+      const rows = (evData as EventRow[]) || [];
+      const invited = r.events_invited || [];
+      setEventRows(rows.length > 0 ? rows : eventsFromSlugs(invited));
       setStatus(r.rsvp_status === "declined" ? "declined" : "confirmed");
       setAttending(r.rsvp_attending_count ? String(r.rsvp_attending_count) : "");
       setEvents(r.events_invited || []);
@@ -165,13 +178,21 @@ export default function RsvpForm({ token }: { token: string }) {
     };
   }, [token]);
 
-  const invitedEvents = useMemo(() => row?.events_invited || [], [row]);
-  const eventNameById = useMemo(
-    () => Object.fromEntries(eventRows.map((e) => [e.event_id, e.name])),
-    [eventRows]
-  );
   const celebrationName = eventRows.find((e) => e.parent_name)?.parent_name || null;
   const outOfStation = !!row?.out_of_station;
+
+  // Days until the first ceremony, from the events themselves so it stays right
+  // if a date moves. Falls back to nothing rather than showing a wrong number.
+  const daysToGo = useMemo(() => {
+    const first = eventRows.map((e) => e.event_date).filter(Boolean).sort()[0];
+    if (!first) return null;
+    const then = new Date(first + "T00:00:00").getTime();
+    if (Number.isNaN(then)) return null;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const days = Math.round((then - today.getTime()) / 86400000);
+    return days > 0 ? days : null;
+  }, [eventRows]);
 
   function toggleEvent(e: string) {
     setEvents((prev) => (prev.includes(e) ? prev.filter((x) => x !== e) : [...prev, e]));
@@ -273,6 +294,24 @@ export default function RsvpForm({ token }: { token: string }) {
           <div style={{ color: "var(--color-text-muted)", fontSize: 14.5 }}>
             10–13 December 2026 · Kolkata
           </div>
+          {daysToGo !== null && (
+            <div
+              className="fade-in"
+              style={{
+                display: "inline-block",
+                marginTop: 10,
+                background: "var(--color-accent-light)",
+                color: "var(--color-primary)",
+                borderRadius: 999,
+                padding: "4px 13px",
+                fontSize: 12.5,
+                fontWeight: 600,
+                letterSpacing: 0.3,
+              }}
+            >
+              {daysToGo} {daysToGo === 1 ? "day" : "days"} to go
+            </div>
+          )}
         </div>
 
         <div
@@ -297,65 +336,13 @@ export default function RsvpForm({ token }: { token: string }) {
           )}
         </div>
 
-        {eventRows.length > 0 && (
-          <div style={{ marginBottom: 22 }}>
-            <span style={label}>{celebrationName ? `${celebrationName} — your invitation` : "Your invitation"}</span>
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {eventRows.map((e) => {
-                const when = formatEventDate(e.event_date);
-                const time = formatTimeRange(e.start_time, e.end_time);
-                return (
-                  <div
-                    key={e.event_id}
-                    style={{
-                      border: "1px solid var(--color-border)",
-                      borderLeft: "3px solid var(--color-primary)",
-                      borderRadius: "var(--radius-md)",
-                      padding: "12px 14px",
-                    }}
-                  >
-                    <div style={{ fontFamily: "var(--font-heading)", fontSize: 17 }}>{e.name}</div>
-                    {(when || time) && (
-                      <div style={{ fontSize: 14, color: "var(--color-text)", marginTop: 3 }}>
-                        {when}
-                        {when && time ? " · " : ""}
-                        {time}
-                      </div>
-                    )}
-                    {(e.venue_name || e.venue_address) && (
-                      <div style={{ display: "flex", gap: 6, marginTop: 6, fontSize: 13.5, color: "var(--color-text-muted)" }}>
-                        <MapPin size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                        <span>
-                          {e.venue_name && <strong style={{ color: "var(--color-text)", fontWeight: 600 }}>{e.venue_name}</strong>}
-                          {e.venue_name && e.venue_address ? <br /> : null}
-                          {e.venue_address}
-                          {e.venue_map_url && (
-                            <>
-                              {" "}
-                              <a href={e.venue_map_url} target="_blank" rel="noreferrer" style={{ color: "var(--color-primary)" }}>
-                                open map
-                              </a>
-                            </>
-                          )}
-                        </span>
-                      </div>
-                    )}
-                    {e.dress_code && (
-                      <div style={{ display: "flex", gap: 6, marginTop: 5, fontSize: 13.5, color: "var(--color-text-muted)" }}>
-                        <Shirt size={14} style={{ flexShrink: 0, marginTop: 2 }} /> {e.dress_code}
-                      </div>
-                    )}
-                    {e.guest_note && (
-                      <div style={{ display: "flex", gap: 6, marginTop: 5, fontSize: 13.5, color: "var(--color-text-muted)" }}>
-                        <Clock3 size={14} style={{ flexShrink: 0, marginTop: 2 }} /> {e.guest_note}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        <EventCards
+          events={eventRows}
+          celebrationName={celebrationName}
+          selectable={status === "confirmed"}
+          selected={events}
+          onToggle={toggleEvent}
+        />
 
         <div style={field}>
           <span style={label}>Will you be joining us?</span>
@@ -403,38 +390,6 @@ export default function RsvpForm({ token }: { token: string }) {
                 Up to {MAX_PARTY} people per invitation.
               </div>
             </div>
-
-            {invitedEvents.length > 0 && (
-              <div style={field}>
-                <span style={label}>Which events will you attend?</span>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                  {invitedEvents.map((e) => {
-                    const on = events.includes(e);
-                    return (
-                      <button
-                        key={e}
-                        type="button"
-                        className="btn-anim"
-                        onClick={() => toggleEvent(e)}
-                        style={{
-                          padding: "8px 14px",
-                          borderRadius: 999,
-                          fontSize: 14,
-                          cursor: "pointer",
-                          fontFamily: "var(--font-body)",
-                          border: `1px solid ${on ? "var(--color-primary)" : "var(--color-border)"}`,
-                          background: on ? "var(--color-accent-light)" : "var(--color-surface)",
-                          color: on ? "var(--color-primary)" : "var(--color-text-muted)",
-                          fontWeight: on ? 600 : 400,
-                        }}
-                      >
-                        {eventNameById[e] || e}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
 
             {/* Only guests we know are travelling in are offered a room. */}
             {outOfStation && (
