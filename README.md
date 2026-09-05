@@ -71,6 +71,7 @@ Applied in filename order. There is no migration runner — paste the file into 
 | `20260907_event_details.sql` | superseded by 20260908 — never applied on its own |
 | `20260908_event_media.sql` | 2026-09-05 |
 | `20260909_guest_room_view.sql` | 2026-09-05 |
+| `20260910_message_templates.sql` | 2026-09-05 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -79,6 +80,10 @@ Applied in filename order. There is no migration runner — paste the file into 
 The guest page no longer depends on it to show something: if `rsvp_events` is missing or returns nothing, the RSVP page falls back to the slugs on the guest's own row and still lists every ceremony they're invited to, minus the venue detail.
 
 `20260909_guest_room_view.sql` adds `rsvp_room(token)`, the third guest-safe read. Once a party is assigned to a room in the Rooms tab, everyone in that party sees the hotel, room number and check-in/out dates on their own RSVP link. It deliberately returns no cost, no internal notes, and none of the other occupants' names.
+
+`20260910_message_templates.sql` moves the invite wording out of the code. `message_templates` holds as many versions as you like; a partial unique index (`is_active` where `is_active`) means the database itself allows only one active row, and `set_active_message_template(id)` switches it in one call. Manage them under **Profile → Invite messages**. Templates substitute `{{name}}`, `{{rsvp_link}}` and `{{video}}`; a line containing only `{{video}}` is dropped when the template has no video. With no templates at all the app falls back to the wording it always used, so this is safe to ship ahead of the migration.
+
+**On sending a video:** a WhatsApp click-to-chat link (`wa.me/…?text=`) can only carry text — there is no parameter that attaches a file, and no amount of code changes that. So `{{video}}` puts a *link* in the message, which WhatsApp renders as a preview card. For a real attachment the Guests row menu offers **Send with video** on phones, which hands the actual file to the OS share sheet; that path needs a direct, CORS-readable file URL (a public Supabase Storage `.mp4`, say — a YouTube or Drive page can't be fetched), and it can't pre-address the guest the way the text link does.
 
 ## Deploying
 

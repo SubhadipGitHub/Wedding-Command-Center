@@ -25,6 +25,7 @@ import {
   Sparkles,
   ListChecks,
   MessageCircle,
+  Video,
   IndianRupee,
   Users2,
   MoreVertical,
@@ -92,6 +93,17 @@ type TimelineEvent = {
   // ceremony's own illustration instead.
   hero_image_url: string | null;
 };
+// One saved invite message. Several may exist; exactly one is active (a
+// partial unique index in the database enforces that), and the active one is
+// what the Guests tab sends.
+type MessageTemplate = {
+  id: string;
+  name: string;
+  body: string;
+  video_url: string | null;
+  is_active: boolean;
+};
+
 type RoomBooking = {
   id: string;
   hotel_id: string;
@@ -283,6 +295,18 @@ function toWhatsAppDigits(raw: string | null | undefined): string | null {
 
 function whatsappUrl(digits: string, message: string) {
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
+// Fills a saved template for one guest. A template written for a video is
+// still usable without one: a line that holds nothing but {{video}} is dropped
+// rather than left as a blank gap in the message.
+function renderTemplate(body: string, vars: { name: string; rsvp_link: string; video: string }) {
+  const lines = body.split("\n").filter((line) => !(line.trim() === "{{video}}" && !vars.video));
+  return lines
+    .join("\n")
+    .replace(/\{\{name\}\}/g, vars.name)
+    .replace(/\{\{rsvp_link\}\}/g, vars.rsvp_link)
+    .replace(/\{\{video\}\}/g, vars.video);
 }
 
 // ---- tiny dependency-free MD5, used only to seed Gravatar's identicon
@@ -1085,6 +1109,7 @@ export default function Home() {
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [parties, setParties] = useState<Party[]>([]);
   const [timelineEvents, setTimelineEvents] = useState<TimelineEvent[]>([]);
+  const [messageTemplates, setMessageTemplates] = useState<MessageTemplate[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [dataLoaded, setDataLoaded] = useState(false);
@@ -1126,6 +1151,16 @@ export default function Home() {
   const [vendorQuery, setVendorQuery] = useState("");
   const [bookingQuery, setBookingQuery] = useState("");
   const [hotelQuery, setHotelQuery] = useState("");
+
+  // invite message templates
+  const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
+  const [tName, setTName] = useState("");
+  const [tBody, setTBody] = useState("");
+  const [tVideo, setTVideo] = useState("");
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  // Whether this browser can hand a file to another app at all; checked once
+  // because it decides if the "share with video" action is offered.
+  const [canShareFiles, setCanShareFiles] = useState(false);
 
   // profile
   const [profileName, setProfileName] = useState("");
@@ -1275,6 +1310,16 @@ export default function Home() {
 
   // Display name lives in Supabase auth user_metadata, so it survives across
   // devices without needing a profiles table.
+  // Feature-detected once on the client: navigator doesn't exist during SSR,
+  // and desktop browsers report false here.
+  useEffect(() => {
+    try {
+      setCanShareFiles(!!navigator.canShare?.({ files: [new File([""], "probe.mp4", { type: "video/mp4" })] }));
+    } catch {
+      setCanShareFiles(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (session?.user) setProfileName(session.user.user_metadata?.display_name || "");
   }, [session]);
@@ -1290,6 +1335,12 @@ export default function Home() {
       supabase.from("timeline_events").select("*").order("event_date"),
       supabase.from("parties").select("*").order("name"),
     ]);
+    // Templates are loaded on their own: on a project that hasn't had the
+    // message-templates migration this 404s, and an invite that falls back to
+    // the built-in wording is much better than a deck that won't load at all.
+    const tpl = await supabase.from("message_templates").select("*").order("name");
+    if (tpl.error) console.warn("message_templates unavailable, using the built-in invite:", tpl.error.message);
+    setMessageTemplates((tpl.data as MessageTemplate[]) || []);
     if (h.error || b.error || g.error || a.error || v.error || t.error || p.error) {
       setLoadError(
         h.error?.message ||
@@ -1334,6 +1385,7 @@ export default function Home() {
     setVendors([]);
     setParties([]);
     setTimelineEvents([]);
+    setMessageTemplates([]);
   }
 
   const hotelById = useMemo(() => {
@@ -1518,11 +1570,21 @@ export default function Home() {
     return `${origin}/rsvp/${g.rsvp_token}`;
   }
 
-  function rsvpWhatsAppUrl(g: Guest): string | null {
+  const activeTemplate = messageTemplates.find((t) => t.is_active) || null;
+
+  // The message we'd send this guest. The active template wins; with no
+  // template (or no migration) this is the wording the app has always used.
+  function rsvpMessage(g: Guest): string | null {
     const link = rsvpLink(g);
-    const digits = toWhatsAppDigits(g.contact);
-    if (!link || !digits) return null;
-    const message = [
+    if (!link) return null;
+    if (activeTemplate) {
+      return renderTemplate(activeTemplate.body, {
+        name: g.name,
+        rsvp_link: link,
+        video: activeTemplate.video_url?.trim() || "",
+      });
+    }
+    return [
       `Hi ${g.name}! We're getting married on 10–13 December 2026 in Kolkata, and we'd love to have you there.`,
       "",
       "Please confirm your RSVP here (this link is just for you):",
@@ -1530,6 +1592,12 @@ export default function Home() {
       "",
       "— Subhadip & Sneha",
     ].join("\n");
+  }
+
+  function rsvpWhatsAppUrl(g: Guest): string | null {
+    const message = rsvpMessage(g);
+    const digits = toWhatsAppDigits(g.contact);
+    if (!message || !digits) return null;
     return whatsappUrl(digits, message);
   }
 
@@ -1925,6 +1993,107 @@ export default function Home() {
     }
     if (data?.user) setSession((prev: any) => (prev ? { ...prev, user: data.user } : prev));
     setProfileSaved(true);
+  }
+
+  // ---- invite message templates ----
+  function startNewTemplate() {
+    setEditingTemplateId("__new__");
+    setTName("");
+    setTBody("Hi {{name}}!\n\n{{rsvp_link}}\n\n— Subhadip & Sneha");
+    setTVideo("");
+  }
+
+  function startEditTemplate(t: MessageTemplate) {
+    setEditingTemplateId(t.id);
+    setTName(t.name);
+    setTBody(t.body);
+    setTVideo(t.video_url || "");
+  }
+
+  function resetTemplateForm() {
+    setEditingTemplateId(null);
+  }
+
+  async function saveTemplate(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingTemplate(true);
+    setLoadError(null);
+    try {
+      const name = tName.trim();
+      const body = tBody.trim();
+      if (!name) throw new Error("Give the template a name");
+      if (!body) throw new Error("The message can't be empty");
+      const payload = { name, body, video_url: tVideo.trim() || null, updated_at: new Date().toISOString() };
+      if (editingTemplateId === "__new__") {
+        // The very first template becomes the active one, so a fresh project
+        // never ends up with templates that nothing uses.
+        const { error } = await supabase
+          .from("message_templates")
+          .insert({ ...payload, is_active: messageTemplates.length === 0 });
+        if (error) throw error;
+      } else if (editingTemplateId) {
+        const { error } = await supabase.from("message_templates").update(payload).eq("id", editingTemplateId);
+        if (error) throw error;
+      }
+      resetTemplateForm();
+      await loadAll();
+    } catch (err: any) {
+      setLoadError(err.message || String(err));
+    } finally {
+      setSavingTemplate(false);
+    }
+  }
+
+  // Goes through the database function so the two writes happen together and
+  // the "exactly one active" index is never tripped by ordering.
+  async function activateTemplate(id: string) {
+    setLoadError(null);
+    const { error } = await supabase.rpc("set_active_message_template", { p_id: id });
+    if (error) {
+      setLoadError(error.message);
+      return;
+    }
+    await loadAll();
+  }
+
+  async function deleteTemplate(id: string) {
+    setLoadError(null);
+    const { error } = await supabase.from("message_templates").delete().eq("id", id);
+    if (error) {
+      setLoadError(error.message);
+      return;
+    }
+    await loadAll();
+  }
+
+  // WhatsApp links carry text only, so this is the one route that attaches the
+  // real file: hand it to the phone's share sheet and let them pick WhatsApp.
+  // Needs a direct, CORS-readable file — a YouTube or Drive page can't be
+  // fetched — so every failure falls back to the ordinary addressed link.
+  async function shareRsvpWithVideo(g: Guest) {
+    const message = rsvpMessage(g);
+    const url = activeTemplate?.video_url?.trim();
+    if (!message || !url) return;
+    setLoadError(null);
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`the video URL returned ${res.status}`);
+      const blob = await res.blob();
+      const file = new File([blob], url.split("/").pop()?.split("?")[0] || "invite.mp4", {
+        type: blob.type || "video/mp4",
+      });
+      if (!navigator.canShare?.({ files: [file] })) throw new Error("this browser can't share files");
+      await navigator.share({ files: [file], text: message });
+      setInfoMessage(`Invite video shared for ${g.name}.`);
+    } catch (err: any) {
+      // A cancelled share sheet is not a failure worth shouting about.
+      if (err?.name === "AbortError") return;
+      const link = rsvpWhatsAppUrl(g);
+      if (link) window.open(link, "_blank", "noreferrer");
+      setLoadError(
+        `Couldn't attach the video (${err?.message || err}). Opened the normal WhatsApp message instead — the video link is inside it.`
+      );
+    }
   }
 
   async function saveHotelLocation(hotelId: string) {
@@ -4332,6 +4501,17 @@ export default function Home() {
                                         },
                                       ]
                                     : []),
+                                  // Only worth offering where the phone can actually
+                                  // hand a file to WhatsApp, and only with a video set.
+                                  ...(canShareFiles && activeTemplate?.video_url && rsvpMessage(g)
+                                    ? [
+                                        {
+                                          label: "Send with video",
+                                          icon: Video,
+                                          onClick: () => shareRsvpWithVideo(g),
+                                        },
+                                      ]
+                                    : []),
                                   ...(rsvpLink(g)
                                     ? [
                                         {
@@ -5165,6 +5345,108 @@ export default function Home() {
 
         {tab === "profile" && (
           <div key="profile" className="fade-slide-up">
+            <Modal
+              open={!!editingTemplateId}
+              onClose={resetTemplateForm}
+              title={editingTemplateId === "__new__" ? "New invite message" : "Edit invite message"}
+              icon={editingTemplateId === "__new__" ? Plus : Pencil}
+            >
+              <form id="template-form" onSubmit={saveTemplate}>
+                <FormSection title="The message" required>
+                  <Field label="Name" required help="Just for you — how this version shows up in the list.">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      required
+                      placeholder="e.g. Invite — close family"
+                      value={tName}
+                      onChange={(e) => setTName(e.target.value)}
+                    />
+                  </Field>
+                  <Field
+                    label="Message"
+                    full
+                    required
+                    help="Use {{name}} for the guest's name, {{rsvp_link}} for their personal link, and {{video}} for the video below. A line holding only {{video}} disappears when there's no video."
+                  >
+                    <textarea
+                      style={{ ...input, width: "100%", minHeight: 170, resize: "vertical", lineHeight: 1.55 }}
+                      required
+                      value={tBody}
+                      onChange={(e) => setTBody(e.target.value)}
+                    />
+                  </Field>
+                  <Field
+                    label="Video link"
+                    full
+                    help="Optional. A YouTube or Drive link shows as a preview inside the message. Only a direct file link (…/invite.mp4) can also be attached as a real video from your phone."
+                  >
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      placeholder="https://…/our-invite.mp4"
+                      value={tVideo}
+                      onChange={(e) => setTVideo(e.target.value)}
+                    />
+                  </Field>
+                </FormSection>
+              </form>
+
+              <div style={{ marginTop: 4 }}>
+                <span style={{ fontSize: 12, fontWeight: 600, letterSpacing: 0.3, textTransform: "uppercase", color: "var(--color-text-muted)" }}>
+                  What {guests[0]?.name || "a guest"} will get
+                </span>
+                <pre
+                  style={{
+                    marginTop: 8,
+                    background: "var(--color-accent-light)",
+                    borderRadius: "var(--radius-md)",
+                    padding: "12px 14px",
+                    fontFamily: "var(--font-body)",
+                    fontSize: 13.5,
+                    lineHeight: 1.55,
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    color: "var(--color-text)",
+                  }}
+                >
+                  {renderTemplate(tBody, {
+                    name: guests[0]?.name || "Arnab",
+                    rsvp_link: `${typeof window !== "undefined" ? window.location.origin : ""}/rsvp/…`,
+                    video: tVideo.trim(),
+                  })}
+                </pre>
+              </div>
+
+              <div className="modal-actions-row">
+                <button className="btn-anim" style={btn} type="submit" form="template-form" disabled={savingTemplate}>
+                  {savingTemplate ? <Loader2 size={14} className="spin" /> : <Save size={14} />}
+                  {savingTemplate ? "Saving…" : editingTemplateId === "__new__" ? "Add" : "Update"}
+                </button>
+                <button type="button" className="btn-anim" style={btnGhost} onClick={resetTemplateForm}>
+                  Cancel
+                </button>
+                {editingTemplateId && editingTemplateId !== "__new__" && (
+                  <button
+                    type="button"
+                    className="btn-anim"
+                    style={{ ...btnGhost, marginLeft: "auto", color: "var(--color-danger-fg)", borderColor: "var(--color-danger-fg)" }}
+                    onClick={() => {
+                      const t = messageTemplates.find((x) => x.id === editingTemplateId);
+                      if (t?.is_active) {
+                        setLoadError("That's the active message. Make another one active first, then delete this.");
+                        return;
+                      }
+                      if (window.confirm(`Delete "${t?.name}"?`)) {
+                        deleteTemplate(editingTemplateId);
+                        resetTemplateForm();
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} /> Delete
+                  </button>
+                )}
+              </div>
+            </Modal>
+
             <div style={{ ...card, marginBottom: 20, display: "flex", gap: 18, alignItems: "center", flexWrap: "wrap" }}>
               <Avatar name={displayName} seed={accountEmail} email={accountEmail} size={84} ring />
               <div style={{ minWidth: 0 }}>
@@ -5204,6 +5486,90 @@ export default function Home() {
                   </span>
                 )}
               </form>
+            </div>
+
+            <div style={{ ...card, marginBottom: 20 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
+                <SectionHeader
+                  icon={MessageCircle}
+                  title="Invite messages"
+                  help="What the Guests tab sends when you share someone's RSVP link on WhatsApp. Keep as many versions as you like — the active one is the one that goes out."
+                />
+                <button className="btn-anim" style={btn} onClick={startNewTemplate}>
+                  <Plus size={14} /> New message
+                </button>
+              </div>
+
+              {messageTemplates.length === 0 ? (
+                <div style={{ marginTop: 14, fontSize: 13.5, color: "var(--color-text-muted)", lineHeight: 1.6 }}>
+                  No saved messages yet, so invites use the wording built into the app. Add one to take over.
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 14 }}>
+                  {messageTemplates.map((t) => {
+                    const preview = renderTemplate(t.body, {
+                      name: guests[0]?.name || "Arnab",
+                      rsvp_link: "https://…/rsvp/…",
+                      video: t.video_url?.trim() || "",
+                    });
+                    return (
+                      <div
+                        key={t.id}
+                        style={{
+                          border: `1px solid ${t.is_active ? "var(--color-primary)" : "var(--color-border)"}`,
+                          background: t.is_active ? "var(--color-accent-light)" : "var(--color-surface)",
+                          borderRadius: "var(--radius-md)",
+                          padding: "12px 14px",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <span style={{ fontWeight: 600, fontSize: 14.5 }}>{t.name}</span>
+                          {t.is_active && (
+                            <span style={{ fontSize: 11.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.4, background: "var(--color-primary)", color: "#fff", borderRadius: 999, padding: "2px 9px" }}>
+                              Active
+                            </span>
+                          )}
+                          {t.video_url && (
+                            <span style={{ fontSize: 12, color: "var(--color-text-muted)", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                              <Video size={13} /> video
+                            </span>
+                          )}
+                          <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+                            {!t.is_active && (
+                              <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }} onClick={() => activateTemplate(t.id)}>
+                                <CheckCircle2 size={12} /> Make active
+                              </button>
+                            )}
+                            <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }} onClick={() => startEditTemplate(t)}>
+                              <Pencil size={12} /> Edit
+                            </button>
+                          </div>
+                        </div>
+                        <pre
+                          style={{
+                            margin: "8px 0 0",
+                            fontFamily: "var(--font-body)",
+                            fontSize: 13,
+                            color: "var(--color-text-muted)",
+                            whiteSpace: "pre-wrap",
+                            wordBreak: "break-word",
+                            lineHeight: 1.5,
+                          }}
+                        >
+                          {preview}
+                        </pre>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div style={{ marginTop: 14, fontSize: 12.5, color: "var(--color-text-faint)", lineHeight: 1.6 }}>
+                A WhatsApp link can only carry text, so a video travels as a link in the message — WhatsApp shows it as a
+                preview. {canShareFiles
+                  ? "This device can also attach the file itself: the Guests row menu offers “Send with video” when the active message has one."
+                  : "Attaching the actual file needs a phone — open this deck on your phone and the Guests row menu will offer “Send with video”."}
+              </div>
             </div>
 
             <div style={{ ...card, marginBottom: 20 }}>
