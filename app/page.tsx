@@ -48,6 +48,7 @@ import {
   Landmark,
   Palette,
   Phone,
+  Copy,
   Link2,
   Hash,
   CalendarRange,
@@ -97,6 +98,14 @@ type Guest = {
   accommodation_needed: boolean | null;
   plate_preference: string | null;
   party_id: string | null;
+  // Guest-facing RSVP portal (/rsvp/<rsvp_token>) — the guest fills these in
+  // themselves; rsvp_token is their personal, unguessable link.
+  rsvp_token: string | null;
+  rsvp_attending_count: number | null;
+  arrival_date: string | null;
+  departure_date: string | null;
+  rsvp_message: string | null;
+  rsvp_submitted_at: string | null;
 };
 type Party = {
   id: string;
@@ -1275,6 +1284,46 @@ export default function Home() {
     if (!digits) return null;
     const message = `Hi ${g.name}! This is regarding the Dutta wedding (Dec 10–13, 2026) — `;
     return whatsappUrl(digits, message);
+  }
+
+  // ---- guest-facing RSVP portal links ----
+  // Each guest's rsvp_token is their private link. It only ever reaches the
+  // rsvp_lookup / rsvp_submit database functions, which resolve exactly that
+  // one guest row — no other guest, room, vendor or cost data is reachable
+  // from it.
+  function rsvpLink(g: Guest): string | null {
+    if (!g.rsvp_token) return null;
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    return `${origin}/rsvp/${g.rsvp_token}`;
+  }
+
+  function rsvpWhatsAppUrl(g: Guest): string | null {
+    const link = rsvpLink(g);
+    const digits = toWhatsAppDigits(g.contact);
+    if (!link || !digits) return null;
+    const message = [
+      `Hi ${g.name}! We're getting married on 10–13 December 2026 in Kolkata, and we'd love to have you there.`,
+      "",
+      "Please confirm your RSVP here (this link is just for you):",
+      link,
+      "",
+      "— Subhadip & Sneha",
+    ].join("\n");
+    return whatsappUrl(digits, message);
+  }
+
+  async function copyRsvpLink(g: Guest) {
+    const link = rsvpLink(g);
+    if (!link) {
+      setLoadError(`No RSVP link for ${g.name} yet — run the RSVP portal migration so every guest gets a token.`);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(link);
+      setInfoMessage(`RSVP link for ${g.name} copied to the clipboard.`);
+    } catch {
+      setLoadError(`Couldn't copy automatically. The link is: ${link}`);
+    }
   }
 
   // Builds the guest-facing WhatsApp message for one room assignment: hotel,
@@ -3267,6 +3316,13 @@ export default function Home() {
                               >
                                 {g.rsvp_status || "pending"}
                               </span>
+                              {g.rsvp_submitted_at && (
+                                <div style={{ fontSize: 11, color: "var(--color-text-faint)", marginTop: 3 }} title={g.rsvp_message || undefined}>
+                                  self-replied {new Date(g.rsvp_submitted_at).toLocaleDateString()}
+                                  {g.rsvp_attending_count != null ? ` · ${g.rsvp_attending_count} coming` : ""}
+                                  {g.arrival_date ? ` · ${g.arrival_date}→${g.departure_date || "?"}` : ""}
+                                </div>
+                              )}
                             </td>
                             <td style={td}>{(g.events_invited || []).join(", ") || "—"}</td>
                             <td style={td}>
@@ -3351,6 +3407,25 @@ export default function Home() {
                                     icon: UserPlus,
                                     onClick: () => openGuestAssign(g.id),
                                   },
+                                  { label: "Copy RSVP link", icon: Copy, onClick: () => copyRsvpLink(g) },
+                                  ...(rsvpWhatsAppUrl(g)
+                                    ? [
+                                        {
+                                          label: "Send RSVP link on WhatsApp",
+                                          icon: MessageCircle,
+                                          onClick: () => window.open(rsvpWhatsAppUrl(g)!, "_blank", "noreferrer"),
+                                        },
+                                      ]
+                                    : []),
+                                  ...(rsvpLink(g)
+                                    ? [
+                                        {
+                                          label: "Preview their RSVP page",
+                                          icon: Link2,
+                                          onClick: () => window.open(rsvpLink(g)!, "_blank", "noreferrer"),
+                                        },
+                                      ]
+                                    : []),
                                 ]}
                               />
                             </td>

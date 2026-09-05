@@ -2,7 +2,7 @@
 
 Multi-user Rooms / Guests / Vendors / Overview / Calendar tracker for the Dutta wedding (Dec 10–13, 2026). Next.js 16 (App Router) + Supabase (Postgres + Auth), deployed to Vercel.
 
-This is a local copy of the source for backup / editing outside the Cowork session. It was built and deployed from a Cowork cloud session directly to Vercel (no GitHub repo involved), so this folder has no git history yet — see "Putting this under git" below if you want one.
+The source of truth is the GitHub repo `SubhadipGitHub/Wedding-Command-Center`, which Vercel builds from on every push to `main`.
 
 ## Live app
 
@@ -26,7 +26,8 @@ npm run dev
 
 ## Structure
 
-- `app/page.tsx` — the entire application (all five tabs: Overview, Calendar, Rooms, Guests, Vendors)
+- `app/page.tsx` — the family-facing application (all five tabs: Overview, Calendar, Rooms, Guests, Vendors)
+- `app/rsvp/[token]/` — the public, per-guest RSVP form (no sign-in; see "Guest RSVP portal" below)
 - `app/layout.tsx` — root layout, font loading
 - `app/globals.css` — design tokens, animations, layout shell
 - `lib/supabaseClient.ts` — Supabase client setup
@@ -36,14 +37,30 @@ npm run dev
 - `hotels`, `room_bookings` (one row per accommodation booking, date-range based), `room_assignments` (guest ↔ booking, whole-stay or per-night), `guests`, `vendors`, `timeline_events`
 - `room_blocks_archived_20260901` is a leftover archive table from an earlier per-date booking model — safe to drop once the range-booking model has been in use a while
 
-## Deploying
+## Guest RSVP portal
 
-Deployed directly from a Cowork session via the Vercel MCP tool (file-tree deploy, no git push required). If you'd rather deploy from git going forward, connect this folder as a GitHub repo and link it to the existing Vercel project (`wedding-command-deck`) — Vercel will then build from pushes instead.
-
-## Putting this under git
+Each guest row has an unguessable `rsvp_token` (uuid). Their personal link is:
 
 ```
-git init
-git add .
-git commit -m "Initial commit: wedding-command-deck"
+https://wedding-command-deck.vercel.app/rsvp/<rsvp_token>
+```
+
+From the Guests tab, the row menu offers **Copy RSVP link**, **Send RSVP link on WhatsApp** (pre-written invite message), and **Preview their RSVP page**. Once a guest replies, the RSVP cell shows `self-replied <date>` with their headcount and stay dates.
+
+### Why a guest link cannot see the rest of the app
+
+- `guests` (and every other table) stays behind the existing RLS policy `is_family_member()`, so the anon key reads **zero** rows directly — verified: as `anon`, `select * from guests` returns 0 rows.
+- The RSVP page never queries a table. It calls two `SECURITY DEFINER` functions that take the token, resolve exactly one row, and return/update a fixed guest-safe column list:
+  - `rsvp_lookup(uuid)` — name, invited count, invited events, and their own previous answers. No id, no contact, no room/vendor/cost data.
+  - `rsvp_submit(uuid, ...)` — writes only status, headcount, events, accommodation, arrival/departure, plate, message. Headcount is clamped to `invited_count`, events are intersected with what they were invited to (a guest can narrow, never widen), free text is length-capped, and status must be `confirmed` or `declined`.
+- `anon` is granted execute on those two functions and nothing else.
+
+Migration: `supabase/migrations/20260905_guest_rsvp_portal.sql` (applied to the live project on 2026-09-05).
+
+## Deploying
+
+This repo is connected to GitHub (`SubhadipGitHub/Wedding-Command-Center`) and linked to the Vercel project **`wedding-command-center`** (team `subhadipgithubs-projects`). Pushing to `main` builds and deploys production automatically — no manual deploy step:
+
+```
+git push origin main
 ```
