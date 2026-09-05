@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
-import { CheckCircle2, Loader2, AlertCircle, HeartHandshake } from "lucide-react";
+import { CheckCircle2, Loader2, AlertCircle, HeartHandshake, Pencil, Users, Utensils } from "lucide-react";
 import CategoryArt from "./CategoryArt";
 import EventCards, { type EventRow } from "./EventCards";
+import StayCard, { type RoomRow } from "./StayCard";
 
 // The only data this page can ever see is the single row behind the token in
 // the URL — it goes through the rsvp_lookup / rsvp_submit SECURITY DEFINER
@@ -123,9 +124,13 @@ export default function RsvpForm({ token }: { token: string }) {
   const [notFound, setNotFound] = useState(false);
   const [row, setRow] = useState<RsvpRow | null>(null);
   const [eventRows, setEventRows] = useState<EventRow[]>([]);
+  const [roomRows, setRoomRows] = useState<RoomRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState(false);
+  // A guest who has already replied lands on their summary; this flips them
+  // back to the form when they want to change something.
+  const [editing, setEditing] = useState(false);
 
   // form state
   const [status, setStatus] = useState<"confirmed" | "declined">("confirmed");
@@ -137,46 +142,53 @@ export default function RsvpForm({ token }: { token: string }) {
   const [plate, setPlate] = useState("");
   const [message, setMessage] = useState("");
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const [{ data, error: rpcError }, { data: evData, error: evError }] = await Promise.all([
+  // Also re-run after a submit: the server narrows the events to what the guest
+  // picked and decides the accommodation outcome itself, so re-reading is the
+  // only way the summary shows what was actually recorded rather than what we
+  // hoped we sent.
+  const load = useCallback(async () => {
+    const [{ data, error: rpcError }, { data: evData, error: evError }, { data: roomData, error: roomError }] =
+      await Promise.all([
         supabase.rpc("rsvp_lookup", { p_token: token }),
         supabase.rpc("rsvp_events", { p_token: token }),
+        supabase.rpc("rsvp_room", { p_token: token }),
       ]);
-      if (cancelled) return;
-      if (rpcError) {
-        setError("We couldn't load your invitation right now. Please try again in a moment.");
-        setLoading(false);
-        return;
-      }
-      const r: RsvpRow | undefined = Array.isArray(data) ? data[0] : data;
-      if (!r) {
-        setNotFound(true);
-        setLoading(false);
-        return;
-      }
-      setRow(r);
-      // A missing rsvp_events function used to fail silently and leave the
-      // invitation blank — say so in the console, and fall back to the slugs.
-      if (evError) console.warn("rsvp_events unavailable, falling back to invited slugs:", evError.message);
-      const rows = (evData as EventRow[]) || [];
-      const invited = r.events_invited || [];
-      setEventRows(rows.length > 0 ? rows : eventsFromSlugs(invited));
-      setStatus(r.rsvp_status === "declined" ? "declined" : "confirmed");
-      setAttending(r.rsvp_attending_count ? String(r.rsvp_attending_count) : "");
-      setEvents(r.events_invited || []);
-      setAccommodation(!!r.accommodation_needed);
-      setArrival(r.arrival_date || "");
-      setDeparture(r.departure_date || "");
-      setPlate(r.plate_preference || "");
-      setMessage(r.rsvp_message || "");
+    if (rpcError) {
+      setError("We couldn't load your invitation right now. Please try again in a moment.");
       setLoading(false);
-    })();
-    return () => {
-      cancelled = true;
-    };
+      return;
+    }
+    const r: RsvpRow | undefined = Array.isArray(data) ? data[0] : data;
+    if (!r) {
+      setNotFound(true);
+      setLoading(false);
+      return;
+    }
+    setRow(r);
+    // A missing rsvp_events function used to fail silently and leave the
+    // invitation blank — say so in the console, and fall back to the slugs.
+    if (evError) console.warn("rsvp_events unavailable, falling back to invited slugs:", evError.message);
+    const rows = (evData as EventRow[]) || [];
+    const invited = r.events_invited || [];
+    setEventRows(rows.length > 0 ? rows : eventsFromSlugs(invited));
+    // Same posture for rooms: no room news is not an error, it just means we
+    // haven't put them anywhere yet.
+    if (roomError) console.warn("rsvp_room unavailable:", roomError.message);
+    setRoomRows((roomData as RoomRow[]) || []);
+    setStatus(r.rsvp_status === "declined" ? "declined" : "confirmed");
+    setAttending(r.rsvp_attending_count ? String(r.rsvp_attending_count) : "");
+    setEvents(r.events_invited || []);
+    setAccommodation(!!r.accommodation_needed);
+    setArrival(r.arrival_date || "");
+    setDeparture(r.departure_date || "");
+    setPlate(r.plate_preference || "");
+    setMessage(r.rsvp_message || "");
+    setLoading(false);
   }, [token]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const celebrationName = eventRows.find((e) => e.parent_name)?.parent_name || null;
   const outOfStation = !!row?.out_of_station;
@@ -213,15 +225,19 @@ export default function RsvpForm({ token }: { token: string }) {
       p_plate: status === "confirmed" ? plate : null,
       p_message: message,
     });
-    setSaving(false);
     if (rpcError) {
+      setSaving(false);
       setError(rpcError.message || "Something went wrong saving your RSVP.");
       return;
     }
     if (data === false) {
+      setSaving(false);
       setNotFound(true);
       return;
     }
+    await load();
+    setSaving(false);
+    setEditing(false);
     setDone(true);
   }
 
@@ -252,19 +268,143 @@ export default function RsvpForm({ token }: { token: string }) {
     );
   }
 
-  if (done) {
+  const replied = !!row?.rsvp_submitted_at;
+  const coming = row?.rsvp_status === "confirmed";
+
+  // Header and the "invitation for" card are the same in both views, so the
+  // page never appears to jump when a guest switches between them.
+  const header = (
+    <div style={{ textAlign: "center", marginBottom: 22 }}>
+      <HeartHandshake size={26} style={{ color: "var(--color-primary)" }} />
+      <h1 style={{ fontFamily: "var(--font-heading)", fontSize: 26, margin: "10px 0 4px" }}>Subhadip &amp; Sneha</h1>
+      <div style={{ color: "var(--color-text-muted)", fontSize: 14.5 }}>10–13 December 2026 · Kolkata</div>
+      {daysToGo !== null && (
+        <div
+          className="fade-in"
+          style={{
+            display: "inline-block",
+            marginTop: 10,
+            background: "var(--color-accent-light)",
+            color: "var(--color-primary)",
+            borderRadius: 999,
+            padding: "4px 13px",
+            fontSize: 12.5,
+            fontWeight: 600,
+            letterSpacing: 0.3,
+          }}
+        >
+          {daysToGo} {daysToGo === 1 ? "day" : "days"} to go
+        </div>
+      )}
+    </div>
+  );
+
+  const guestCard = (
+    <div
+      style={{
+        background: "var(--color-surface-alt)",
+        border: "1px solid var(--color-border)",
+        borderRadius: "var(--radius-md)",
+        padding: "16px 16px 14px",
+        marginBottom: 22,
+        textAlign: "center",
+      }}
+    >
+      <div style={{ marginBottom: 12 }}>
+        <CategoryArt category={row?.category ?? null} />
+      </div>
+      <div style={{ fontSize: 13, color: "var(--color-text-muted)" }}>Invitation for</div>
+      <div style={{ fontFamily: "var(--font-heading)", fontSize: 20 }}>{row?.name}</div>
+    </div>
+  );
+
+  // Once a guest has replied they get their own details back, not the form
+  // again: what they said, where to be and when, and their room if we have
+  // given them one. Anything that does not apply to them is simply not here.
+  if (replied && !editing) {
     return (
       <div style={shell}>
-        <div style={{ ...card, textAlign: "center" }}>
-          <CheckCircle2 size={30} style={{ color: "var(--color-success-fg)" }} />
-          <h1 style={{ fontFamily: "var(--font-heading)", fontSize: 24, margin: "12px 0 8px" }}>
-            {status === "confirmed" ? "Thank you — we can't wait to see you!" : "Thank you for letting us know"}
-          </h1>
-          <p style={{ color: "var(--color-text-muted)", fontSize: 15, marginBottom: 18 }}>
-            {status === "confirmed"
-              ? "Your RSVP is recorded. We'll be in touch with room and travel details closer to the date."
-              : "We'll miss you at the celebrations, and we're grateful you told us."}
-          </p>
+        <div style={card}>
+          {header}
+          {guestCard}
+
+          <div
+            className="fade-slide-up"
+            style={{
+              display: "flex",
+              gap: 11,
+              alignItems: "flex-start",
+              background: coming ? "var(--color-success-bg)" : "var(--color-surface-alt)",
+              color: coming ? "var(--color-success-fg)" : "var(--color-text-muted)",
+              border: `1px solid ${coming ? "transparent" : "var(--color-border)"}`,
+              borderRadius: "var(--radius-md)",
+              padding: "14px 16px",
+              marginBottom: 24,
+              fontSize: 14.5,
+              lineHeight: 1.5,
+            }}
+          >
+            <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>
+              <strong style={{ fontWeight: 600 }}>
+                {done ? (coming ? "Thank you — you're on the list!" : "Thank you for letting us know.") : coming ? "You're coming." : "You've let us know you can't make it."}
+              </strong>
+              {coming
+                ? " Everything you need for the days themselves is below."
+                : " We'll miss you, and we're grateful you told us."}
+            </span>
+          </div>
+
+          {coming && (
+            <>
+              <EventCards
+                events={eventRows}
+                celebrationName={celebrationName}
+                selectable={false}
+                selected={events}
+                onToggle={toggleEvent}
+              />
+
+              {(row?.rsvp_attending_count || row?.plate_preference) && (
+                <div style={{ marginBottom: 24 }}>
+                  <span style={label}>What you told us</span>
+                  <div
+                    style={{
+                      border: "1px solid var(--color-border)",
+                      borderRadius: "var(--radius-md)",
+                      padding: "12px 16px",
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: "10px 22px",
+                      fontSize: 14,
+                      color: "var(--color-text-muted)",
+                    }}
+                  >
+                    {row?.rsvp_attending_count ? (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                        <Users size={15} style={{ color: "var(--color-accent)" }} />
+                        {row.rsvp_attending_count} {row.rsvp_attending_count === 1 ? "person" : "people"}
+                      </span>
+                    ) : null}
+                    {row?.plate_preference ? (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                        <Utensils size={15} style={{ color: "var(--color-accent)" }} />
+                        {row.plate_preference}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              )}
+
+              <StayCard
+                rooms={roomRows}
+                requested={!!row?.accommodation_needed}
+                arrival={row?.arrival_date ?? null}
+                departure={row?.departure_date ?? null}
+              />
+            </>
+          )}
+
           <button
             type="button"
             className="btn-anim"
@@ -274,10 +414,28 @@ export default function RsvpForm({ token }: { token: string }) {
               color: "var(--color-primary)",
               border: "1px solid var(--color-primary)",
             }}
-            onClick={() => setDone(false)}
+            onClick={() => {
+              setDone(false);
+              setEditing(true);
+            }}
           >
-            Change my answer
+            <Pencil size={15} /> Update my reply
           </button>
+
+          {row?.rsvp_submitted_at && (
+            <p
+              style={{
+                fontSize: 12.5,
+                color: "var(--color-text-faint)",
+                textAlign: "center",
+                marginTop: 14,
+                marginBottom: 0,
+              }}
+            >
+              You replied on {new Date(row.rsvp_submitted_at).toLocaleDateString()}. Keep this link — we&apos;ll add
+              details here as they&apos;re confirmed.
+            </p>
+          )}
         </div>
       </div>
     );
@@ -286,55 +444,13 @@ export default function RsvpForm({ token }: { token: string }) {
   return (
     <div style={shell}>
       <form style={card} onSubmit={submit}>
-        <div style={{ textAlign: "center", marginBottom: 22 }}>
-          <HeartHandshake size={26} style={{ color: "var(--color-primary)" }} />
-          <h1 style={{ fontFamily: "var(--font-heading)", fontSize: 26, margin: "10px 0 4px" }}>
-            Subhadip &amp; Sneha
-          </h1>
-          <div style={{ color: "var(--color-text-muted)", fontSize: 14.5 }}>
-            10–13 December 2026 · Kolkata
+        {header}
+        {guestCard}
+        {row?.rsvp_submitted_at && (
+          <div style={{ fontSize: 13, color: "var(--color-text-faint)", textAlign: "center", marginTop: -12, marginBottom: 20 }}>
+            Updating the reply you sent on {new Date(row.rsvp_submitted_at).toLocaleDateString()}.
           </div>
-          {daysToGo !== null && (
-            <div
-              className="fade-in"
-              style={{
-                display: "inline-block",
-                marginTop: 10,
-                background: "var(--color-accent-light)",
-                color: "var(--color-primary)",
-                borderRadius: 999,
-                padding: "4px 13px",
-                fontSize: 12.5,
-                fontWeight: 600,
-                letterSpacing: 0.3,
-              }}
-            >
-              {daysToGo} {daysToGo === 1 ? "day" : "days"} to go
-            </div>
-          )}
-        </div>
-
-        <div
-          style={{
-            background: "var(--color-surface-alt)",
-            border: "1px solid var(--color-border)",
-            borderRadius: "var(--radius-md)",
-            padding: "16px 16px 14px",
-            marginBottom: 22,
-            textAlign: "center",
-          }}
-        >
-          <div style={{ marginBottom: 12 }}>
-            <CategoryArt category={row?.category ?? null} />
-          </div>
-          <div style={{ fontSize: 13, color: "var(--color-text-muted)" }}>Invitation for</div>
-          <div style={{ fontFamily: "var(--font-heading)", fontSize: 20 }}>{row?.name}</div>
-          {row?.rsvp_submitted_at && (
-            <div style={{ fontSize: 12.5, color: "var(--color-text-faint)", marginTop: 6 }}>
-              You already replied on {new Date(row.rsvp_submitted_at).toLocaleDateString()} — you can update it below.
-            </div>
-          )}
-        </div>
+        )}
 
         <EventCards
           events={eventRows}
@@ -391,51 +507,69 @@ export default function RsvpForm({ token }: { token: string }) {
               </div>
             </div>
 
-            {/* Only guests we know are travelling in are offered a room. */}
+            {/* Only guests we know are travelling in are offered a room. Given
+                its own block so it reads as a real question rather than a
+                stray tickbox halfway down the form. */}
             {outOfStation && (
-              <div style={field}>
-                <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 15, cursor: "pointer" }}>
+              <div
+                style={{
+                  ...field,
+                  border: `1px solid ${accommodation ? "var(--color-primary)" : "var(--color-border)"}`,
+                  background: accommodation ? "var(--color-accent-light)" : "var(--color-surface-alt)",
+                  borderRadius: "var(--radius-md)",
+                  padding: "14px 16px",
+                  transition: "background var(--transition-base), border-color var(--transition-base)",
+                }}
+              >
+                <span style={label}>Somewhere to stay</span>
+                <label style={{ display: "flex", alignItems: "flex-start", gap: 10, fontSize: 15, cursor: "pointer" }}>
                   <input
                     className="checkbox-input"
                     type="checkbox"
                     checked={accommodation}
                     onChange={(e) => setAccommodation(e.target.checked)}
+                    style={{ marginTop: 3 }}
                   />
-                  I&apos;d like the family to arrange accommodation for me
+                  <span>
+                    Yes, please arrange a room for me
+                    <span style={{ display: "block", fontSize: 13, color: "var(--color-text-muted)", marginTop: 3 }}>
+                      We&apos;ll book it and show you the hotel and room number on this page once it&apos;s confirmed.
+                    </span>
+                  </span>
                 </label>
-              </div>
-            )}
 
-            {outOfStation && accommodation && (
-              <div style={{ ...field, display: "flex", gap: 12 }}>
-                <div style={{ flex: 1 }}>
-                  <label style={label} htmlFor="arrival">
-                    Arriving on
-                  </label>
-                  <input
-                    id="arrival"
-                    type="date"
-                    style={input}
-                    min={WINDOW_START}
-                    max={WINDOW_END}
-                    value={arrival}
-                    onChange={(e) => setArrival(e.target.value)}
-                  />
-                </div>
-                <div style={{ flex: 1 }}>
-                  <label style={label} htmlFor="departure">
-                    Leaving on
-                  </label>
-                  <input
-                    id="departure"
-                    type="date"
-                    style={input}
-                    min={arrival || WINDOW_START}
-                    max={WINDOW_END}
-                    value={departure}
-                    onChange={(e) => setDeparture(e.target.value)}
-                  />
-                </div>
+                {accommodation && (
+                  <div style={{ display: "flex", gap: 12, marginTop: 14 }}>
+                    <div style={{ flex: 1 }}>
+                      <label style={label} htmlFor="arrival">
+                        Arriving on
+                      </label>
+                      <input
+                        id="arrival"
+                        type="date"
+                        style={input}
+                        min={WINDOW_START}
+                        max={WINDOW_END}
+                        value={arrival}
+                        onChange={(e) => setArrival(e.target.value)}
+                      />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <label style={label} htmlFor="departure">
+                        Leaving on
+                      </label>
+                      <input
+                        id="departure"
+                        type="date"
+                        style={input}
+                        min={arrival || WINDOW_START}
+                        max={WINDOW_END}
+                        value={departure}
+                        onChange={(e) => setDeparture(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -491,6 +625,23 @@ export default function RsvpForm({ token }: { token: string }) {
           {saving ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />}
           {saving ? "Sending…" : row?.rsvp_submitted_at ? "Update my RSVP" : "Send my RSVP"}
         </button>
+
+        {editing && (
+          <button
+            type="button"
+            className="btn-anim"
+            style={{
+              ...btnPrimary,
+              marginTop: 10,
+              background: "transparent",
+              color: "var(--color-text-muted)",
+              border: "1px solid var(--color-border)",
+            }}
+            onClick={() => setEditing(false)}
+          >
+            Back without changing anything
+          </button>
+        )}
 
         <p
           style={{

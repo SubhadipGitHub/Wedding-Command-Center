@@ -38,6 +38,7 @@ npm run dev
 
 - `hotels`, `room_bookings` (one row per accommodation booking, date-range based), `room_assignments` (guest ↔ booking, whole-stay or per-night), `guests`, `vendors`, `timeline_events`
 - `timeline_events` is one row per ceremony, keyed by the same slug stored in `guests.events_invited`. Alongside the venue/date/dress-code detail it carries `hero_image_url` — a link to a hosted photo that becomes the banner for that ceremony on the guest's RSVP page. Leave it blank and the page draws its own illustration for the ceremony instead.
+- A guest is linked to a room through their **party**: the Rooms tab assigns `parties` to numbered slots in `room_assignments`, and `guests.party_id` is what ties a person to that. (An older per-guest path sets `room_assignments.guest_id` directly; both are honoured.) `hotels.location` is free text — either an address or a pasted map link — and both the admin and the guest page turn it into a Maps URL at render time.
 - `room_blocks_archived_20260901` is a leftover archive table from an earlier per-date booking model — safe to drop once the range-booking model has been in use a while
 
 ## Guest RSVP portal
@@ -64,14 +65,20 @@ Applied in filename order. There is no migration runner — paste the file into 
 
 | File | Applied |
 | --- | --- |
+| `001_room_capacity.sql` | 2026-09-05 |
 | `20260905_guest_rsvp_portal.sql` | 2026-09-05 |
-| `20260906_guest_category_travel.sql` | unrecorded |
-| `20260907_event_details.sql` | unrecorded |
-| `20260908_event_media.sql` | not yet |
+| `20260906_guest_category_travel.sql` | 2026-09-05 |
+| `20260907_event_details.sql` | superseded by 20260908 — never applied on its own |
+| `20260908_event_media.sql` | 2026-09-05 |
+| `20260909_guest_room_view.sql` | 2026-09-05 |
 
-`20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
+`20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
+
+`001_room_capacity.sql` lives one directory up (`supabase/`) rather than in `migrations/`, and had never been applied — which silently broke assigning a party to a room slot, because the app writes `room_assignments.headcount` and `room_bookings.room_capacity` and neither column existed.
 
 The guest page no longer depends on it to show something: if `rsvp_events` is missing or returns nothing, the RSVP page falls back to the slugs on the guest's own row and still lists every ceremony they're invited to, minus the venue detail.
+
+`20260909_guest_room_view.sql` adds `rsvp_room(token)`, the third guest-safe read. Once a party is assigned to a room in the Rooms tab, everyone in that party sees the hotel, room number and check-in/out dates on their own RSVP link. It deliberately returns no cost, no internal notes, and none of the other occupants' names.
 
 ## Deploying
 
