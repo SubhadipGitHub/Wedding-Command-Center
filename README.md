@@ -13,7 +13,7 @@ https://wedding-command-center-orcin.vercel.app
 ## Stack
 
 - Next.js 16.3.4, App Router, single client component (`app/page.tsx`)
-- Supabase Postgres + Auth (magic-link sign-in), Row Level Security via a `family_members` allowlist
+- Supabase Postgres + Auth — Google sign-in, email + password, or a magic link. Row Level Security is keyed on event membership (see "Events, sharing and permissions")
 - lucide-react icons, self-hosted Fraunces + Inter fonts, CSS-custom-property design tokens in `app/globals.css`
 - Deployed on Vercel, team `subhadipgithubs-projects`, project `wedding-command-deck`
 
@@ -24,15 +24,25 @@ npm install
 npm run dev
 ```
 
-`.env.local` already has the Supabase project URL and *publishable* (anon) key — safe to keep in this file since real access control is enforced server-side by Postgres RLS, not by keeping this key secret. Sign-in uses Supabase magic links; only emails on the `family_members` allowlist (currently Subhadip and Sadananda Dutta) can read or write data.
+`.env.local` already has the Supabase project URL and *publishable* (anon) key — safe to keep in this file since real access control is enforced server-side by Postgres RLS, not by keeping this key secret.
+
+Sign-in offers three routes, all landing on the same Supabase session: **Google**, **email + password**, and a **magic link** (kept so accounts created before passwords existed still work). What an account can see is decided by which events it is a member of, not by an allowlist.
+
+Google sign-in needs the provider switched on once per Supabase project: Dashboard → Authentication → Providers → Google, with the client id/secret from the Google Cloud console and this app's origins in the redirect allowlist. Until that is done the button reports it isn't enabled and the other two routes still work.
 
 ## Structure
 
-- `app/page.tsx` — the family-facing application (all five tabs: Overview, Calendar, Rooms, Guests, Vendors)
+- `app/page.tsx` — the signed-in application (Overview, Calendar, Rooms, Events, Guests, Vendors, Sharing, Profile)
+- `app/AuthScreen.tsx` — sign in / create account: Google, email + password, magic link, password reset
+- `app/reset-password/page.tsx` — where the "set a new password" email lands
+- `app/EventPicker.tsx` — choose which event to open, or start a new one
+- `app/MembersPanel.tsx` — the Sharing tab: who can reach this event and what they may do
 - `app/rsvp/[token]/` — the public, per-guest RSVP form (no sign-in; see "Guest RSVP portal" below)
 - `app/layout.tsx` — root layout, font loading
 - `app/globals.css` — design tokens, animations, layout shell
 - `lib/supabaseClient.ts` — Supabase client setup
+- `lib/eventAccess.ts` — the role vocabulary and the capability checks the UI uses
+- `lib/ui.ts` — the inline styles shared between `page.tsx` and the components above
 
 ## Data model (Supabase)
 
@@ -40,6 +50,37 @@ npm run dev
 - `timeline_events` is one row per ceremony, keyed by the same slug stored in `guests.events_invited`. Alongside the venue/date/dress-code detail it carries `hero_image_url` — a link to a hosted photo that becomes the banner for that ceremony on the guest's RSVP page. Leave it blank and the page draws its own illustration for the ceremony instead.
 - A guest is linked to a room through their **party**: the Rooms tab assigns `parties` to numbered slots in `room_assignments`, and `guests.party_id` is what ties a person to that. (An older per-guest path sets `room_assignments.guest_id` directly; both are honoured.) `hotels.location` is free text — either an address or a pasted map link — and both the admin and the guest page turn it into a Maps URL at render time.
 - `room_blocks_archived_20260901` is a leftover archive table from an earlier per-date booking model — safe to drop once the range-booking model has been in use a while
+
+## Events, sharing and permissions
+
+Everything in the deck belongs to an **event** — one wedding. An event is created by a user, who becomes its owner, and it is the unit of sharing: invite someone to an event and they see every guest, vendor, hotel, booking, room assignment and ceremony in it, and nothing from any other event.
+
+| Table | What it holds |
+| --- | --- |
+| `events` | One wedding. `created_by`, name, date, location. |
+| `event_members` | `(event_id, user_id, role)` — who can reach it and how. One owner per event, enforced by a partial unique index. |
+| `event_invitations` | Someone invited by email who has no account yet. Turned into a membership by `claim_my_invitations()` on their first sign-in. |
+
+Roles, from most to least:
+
+| Role | Can |
+| --- | --- |
+| **Owner** | Everything, plus renaming or deleting the event and handing it to someone else. Exactly one per event. |
+| **Admin** | All the wedding data, plus inviting people, changing their role and removing them. |
+| **Editor** | Create, update and delete guests, vendors, hotels, bookings, rooms and ceremonies. No control over people. |
+| **Viewer** | Read everything in the event. Nothing else. |
+
+Every data table carries the id of the event it belongs to — `event_id`, except `timeline_events`, whose own `event_id` is already its ceremony slug, so it uses `owner_event_id`. Each table has four policies (select / insert / update / delete) that call `can_read_event()` or `can_write_event()` on that column. Those two, plus `can_admin_event()` and `is_event_owner()`, are `SECURITY DEFINER` and read `event_members` for `auth.uid()`, which is also why a policy *on* `event_members` can consult `event_members` without recursion.
+
+The database is the gate; `lib/eventAccess.ts` is only there so the UI agrees with it. A viewer never sees an "Add guest" button, but the reason they can't add a guest is that Postgres refuses the insert.
+
+Three things RLS can't express on its own are functions instead:
+
+- `create_event(name, date, location)` — writes the event and its owner membership together. An event with no owner row would be unreachable by everyone, so there is deliberately no insert policy on `events`.
+- `invite_to_event(event, email, role)` — resolving an email to an account means reading `auth.users`, which clients cannot. Adds the membership straight away if the account exists, otherwise records an invitation.
+- `transfer_event_ownership(event, new_owner)` — demote-then-promote, in that order, so the one-owner index is never tripped.
+
+A member can always remove themselves (Sharing → Leave). The owner cannot be removed, demoted, or have their role edited by anyone, including an admin — handing the event over is the only way out of being the owner.
 
 ## Guest RSVP portal
 
@@ -53,7 +94,7 @@ From the Guests tab, the row menu offers **Copy RSVP link**, **Send RSVP link on
 
 ### Why a guest link cannot see the rest of the app
 
-- `guests` (and every other table) stays behind the existing RLS policy `is_family_member()`, so the anon key reads **zero** rows directly — verified: as `anon`, `select * from guests` returns 0 rows.
+- `guests` (and every other table) stays behind RLS — now keyed on event membership rather than the old `family_members` allowlist — and every policy is `to authenticated`, so the anon key reads **zero** rows directly. Verified against a scratch Postgres running the full migration chain: as `anon`, `select * from guests` is refused outright.
 - The RSVP page never queries a table. It calls two `SECURITY DEFINER` functions that take the token, resolve exactly one row, and return/update a fixed guest-safe column list:
   - `rsvp_lookup(uuid)` — name, invited count, invited events, and their own previous answers. No id, no contact, no room/vendor/cost data.
   - `rsvp_submit(uuid, ...)` — writes only status, headcount, events, accommodation, arrival/departure, plate, message. Headcount is clamped to `invited_count`, events are intersected with what they were invited to (a guest can narrow, never widen), free text is length-capped, and status must be `confirmed` or `declined`.
@@ -72,6 +113,7 @@ Applied in filename order. There is no migration runner — paste the file into 
 | `20260908_event_media.sql` | 2026-09-05 |
 | `20260909_guest_room_view.sql` | 2026-09-05 |
 | `20260910_message_templates.sql` | 2026-09-05 |
+| `20260911_events_auth_permissions.sql` | not yet — see below |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -84,6 +126,17 @@ The guest page no longer depends on it to show something: if `rsvp_events` is mi
 `20260910_message_templates.sql` moves the invite wording out of the code. `message_templates` holds as many versions as you like; a partial unique index (`is_active` where `is_active`) means the database itself allows only one active row, and `set_active_message_template(id)` switches it in one call. Manage them under **Profile → Invite messages**. Templates substitute `{{name}}`, `{{rsvp_link}}` and `{{video}}`; a line containing only `{{video}}` is dropped when the template has no video. With no templates at all the app falls back to the wording it always used, so this is safe to ship ahead of the migration.
 
 **On sending a video:** a WhatsApp click-to-chat link (`wa.me/…?text=`) can only carry text — there is no parameter that attaches a file, and no amount of code changes that. So `{{video}}` puts a *link* in the message, which WhatsApp renders as a preview card. For a real attachment the Guests row menu offers **Send with video** on phones, which hands the actual file to the OS share sheet; that path needs a direct, CORS-readable file URL (a public Supabase Storage `.mp4`, say — a YouTube or Drive page can't be fetched), and it can't pre-address the guest the way the text link does.
+
+`20260911_events_auth_permissions.sql` is the one behind the section above, and it is the only migration so far that **must** be applied before deploying the matching code — the app reads `events`, `event_members` and `my_events()` immediately after sign-in.
+
+What it does, in order: creates `events` / `event_members` / `event_invitations`; adds the tenant column to every data table; moves the wedding already in the project into an event called *Dutta Wedding*, owned by the earliest `family_members` account that has signed in, with every other allowlisted account joining as an admin, so nobody loses access on the day it runs; makes the tenant columns `NOT NULL`; replaces every `is_family_member()` policy with the four per-role policies; and rescopes `rsvp_events()` and `rsvp_room()` so a guest link only ever reaches its own wedding's ceremonies and rooms.
+
+It stops with a clear error rather than doing half the job in two cases: if there is wedding data but no accounts at all (nothing could own it), and — as before — anywhere a statement fails, because the whole file is one transaction.
+
+Two things worth knowing afterwards:
+
+- **Guest ids are now generated.** They used to be counted off whatever the browser had loaded (`g001`, `g002`), which two events would both collide on. New rows get a uuid, existing rows keep the id they have, and nothing in the app displays one.
+- **Ceremony slugs are still globally unique**, because `timeline_events.event_id` is the primary key and `guests.events_invited` stores it directly. Two weddings therefore cannot both own `sangeet`; when a slug is taken the Events tab saves the next free suffix (`sangeet-2`) and says so. Changing this properly means a composite key and a rewrite of `events_invited`, which is not worth it for the number of weddings this project will ever hold.
 
 ## Deploying
 

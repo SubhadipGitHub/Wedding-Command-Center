@@ -2,6 +2,17 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
+import { card, input, btn, btnGhost, th, td } from "../lib/ui";
+import AuthScreen from "./AuthScreen";
+import EventPicker from "./EventPicker";
+import MembersPanel from "./MembersPanel";
+import {
+  EventRole,
+  EventSummary,
+  ROLE_LABELS,
+  canWrite,
+  describeAccessError,
+} from "../lib/eventAccess";
 import {
   LayoutDashboard,
   CalendarDays,
@@ -58,6 +69,9 @@ import {
   Search,
   BadgeCheck,
   HelpCircle,
+  Share2,
+  ChevronsUpDown,
+  Eye,
 } from "lucide-react";
 
 type Hotel = { id: string; name: string; location: string | null; contact_name: string | null; contact_phone: string | null };
@@ -231,6 +245,12 @@ const NAV_ITEMS = [
     label: "Vendors",
     icon: Store,
     help: "Vendors, accommodation bookings and their costs, plus every hotel address and map link.",
+  },
+  {
+    key: "sharing" as const,
+    label: "Sharing",
+    icon: Share2,
+    help: "Who else can open this event, and whether they can change it or only look. Everything in this event is shared with them; your other events are not.",
   },
   {
     key: "profile" as const,
@@ -451,49 +471,8 @@ function downloadCSV(filename: string, rows: (string | number | null | undefined
   URL.revokeObjectURL(url);
 }
 
-const card: React.CSSProperties = {
-  background: "var(--color-surface)",
-  border: "1px solid var(--color-border)",
-  borderRadius: "var(--radius-md)",
-  padding: 18,
-  boxShadow: "var(--shadow-sm)",
-};
-const input: React.CSSProperties = {
-  padding: "8px 10px",
-  border: "1px solid var(--color-border)",
-  borderRadius: "var(--radius-sm)",
-  fontSize: 14,
-  fontFamily: "var(--font-body)",
-  background: "var(--color-surface)",
-  color: "var(--color-text)",
-};
-const btn: React.CSSProperties = {
-  padding: "8px 14px",
-  borderRadius: "var(--radius-sm)",
-  border: "none",
-  background: "var(--color-primary)",
-  color: "#fff",
-  fontSize: 14,
-  cursor: "pointer",
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 6,
-};
-const btnGhost: React.CSSProperties = {
-  ...btn,
-  background: "transparent",
-  color: "var(--color-primary)",
-  border: "1px solid var(--color-primary)",
-};
-const th: React.CSSProperties = {
-  padding: "10px 8px",
-  color: "var(--color-text-muted)",
-  fontWeight: 600,
-  fontSize: 12,
-  letterSpacing: 0.3,
-  textTransform: "uppercase",
-};
-const td: React.CSSProperties = { padding: "10px 8px", verticalAlign: "top" };
+// Shared inline styles now live in lib/ui.ts so the sign-in screen and the
+// sharing panel can use them too — see the import at the top of this file.
 
 type BulkColumnConfig = {
   key: string;
@@ -514,6 +493,7 @@ function BulkEditBar({
   saving,
   onApply,
   onClear,
+  enabled = true,
 }: {
   count: number;
   columns: BulkColumnConfig[];
@@ -526,8 +506,10 @@ function BulkEditBar({
   saving: boolean;
   onApply: () => void;
   onClear: () => void;
+  /** False for a view-only member: the bar is the entry point to a write. */
+  enabled?: boolean;
 }) {
-  if (count === 0) return null;
+  if (count === 0 || !enabled) return null;
   const chosen = columns.find((c) => c.key === column);
   const selectedMultiValues = value.split(",").filter(Boolean);
   const valueLabel =
@@ -1098,9 +1080,15 @@ function DropdownMenu({
 export default function Home() {
   const [session, setSession] = useState<any>(null);
   const [authChecked, setAuthChecked] = useState(false);
-  const [email, setEmail] = useState("");
-  const [magicLinkSent, setMagicLinkSent] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+
+  // ---- which wedding are we looking at, and what may this account do to it ----
+  // Every table below is scoped to `activeEventId`; the database enforces the
+  // same scoping through Row Level Security, so these filters are for the
+  // right rows, not for safety.
+  const [events, setEvents] = useState<EventSummary[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(true);
+  const [activeEventId, setActiveEventId] = useState<string | null>(null);
+  const [switchingEvent, setSwitchingEvent] = useState(false);
 
   const [hotels, setHotels] = useState<Hotel[]>([]);
   const [bookings, setBookings] = useState<RoomBooking[]>([]);
@@ -1140,7 +1128,7 @@ export default function Home() {
   const [gaNotes, setGaNotes] = useState("");
 
   // tabs
-  const [tab, setTab] = useState<"overview" | "calendar" | "rooms" | "events" | "guests" | "vendors" | "profile">("rooms");
+  const [tab, setTab] = useState<"overview" | "calendar" | "rooms" | "events" | "guests" | "vendors" | "sharing" | "profile">("rooms");
 
   // Rooms tab: floor-plan map (default) vs. compact occupancy list
   const [roomView, setRoomView] = useState<"map" | "list">("map");
@@ -1304,9 +1292,77 @@ export default function Home() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
+  // Signing in is also when an invitation turns into real access: anything
+  // addressed to this email becomes a membership before the event list loads.
   useEffect(() => {
-    if (session) loadAll();
-  }, [session]);
+    if (!session) {
+      setEvents([]);
+      setActiveEventId(null);
+      setEventsLoading(true);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      setEventsLoading(true);
+      await supabase.rpc("claim_my_invitations");
+      const { data, error } = await supabase.rpc("my_events");
+      if (cancelled) return;
+      if (error) {
+        setLoadError(error.message);
+        setEvents([]);
+      } else {
+        setEvents((data as EventSummary[]) || []);
+      }
+      setEventsLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.user?.id]);
+
+  // Remember the last event per account, so a reload doesn't ask again.
+  const eventKey = session?.user?.id ? `wcd.activeEvent.${session.user.id}` : null;
+
+  useEffect(() => {
+    if (eventsLoading || events.length === 0) return;
+    setActiveEventId((current) => {
+      if (current && events.some((e) => e.id === current)) return current;
+      let remembered: string | null = null;
+      try {
+        remembered = eventKey ? window.localStorage.getItem(eventKey) : null;
+      } catch {
+        remembered = null;
+      }
+      if (remembered && events.some((e) => e.id === remembered)) return remembered;
+      return events.length === 1 ? events[0].id : null;
+    });
+  }, [events, eventsLoading, eventKey]);
+
+  useEffect(() => {
+    if (!eventKey || !activeEventId) return;
+    try {
+      window.localStorage.setItem(eventKey, activeEventId);
+    } catch {
+      /* private browsing — we just ask again next time */
+    }
+  }, [eventKey, activeEventId]);
+
+  const activeEvent = useMemo(() => events.find((e) => e.id === activeEventId) || null, [events, activeEventId]);
+  const role: EventRole | null = activeEvent?.role ?? null;
+  const canEdit = canWrite(role);
+
+  useEffect(() => {
+    if (session && activeEventId) loadAll();
+  }, [session, activeEventId]);
+
+  async function refreshEvents() {
+    const { data, error } = await supabase.rpc("my_events");
+    if (error) {
+      setLoadError(error.message);
+      return;
+    }
+    setEvents((data as EventSummary[]) || []);
+  }
 
   // Display name lives in Supabase auth user_metadata, so it survives across
   // devices without needing a profiles table.
@@ -1326,19 +1382,23 @@ export default function Home() {
 
   async function loadAll() {
     setLoadError(null);
+    const ev = activeEventId;
+    if (!ev) return;
+    // Row Level Security already hides other events' rows; these filters say
+    // which event we're asking about when an account belongs to several.
     const [h, b, g, a, v, t, p] = await Promise.all([
-      supabase.from("hotels").select("*").order("name"),
-      supabase.from("room_bookings").select("*").order("start_date"),
-      supabase.from("guests").select("*").order("name"),
-      supabase.from("room_assignments").select("*"),
-      supabase.from("vendors").select("*").order("name"),
-      supabase.from("timeline_events").select("*").order("event_date"),
-      supabase.from("parties").select("*").order("name"),
+      supabase.from("hotels").select("*").eq("event_id", ev).order("name"),
+      supabase.from("room_bookings").select("*").eq("event_id", ev).order("start_date"),
+      supabase.from("guests").select("*").eq("event_id", ev).order("name"),
+      supabase.from("room_assignments").select("*").eq("event_id", ev),
+      supabase.from("vendors").select("*").eq("event_id", ev).order("name"),
+      supabase.from("timeline_events").select("*").eq("owner_event_id", ev).order("event_date"),
+      supabase.from("parties").select("*").eq("event_id", ev).order("name"),
     ]);
     // Templates are loaded on their own: on a project that hasn't had the
     // message-templates migration this 404s, and an invite that falls back to
     // the built-in wording is much better than a deck that won't load at all.
-    const tpl = await supabase.from("message_templates").select("*").order("name");
+    const tpl = await supabase.from("message_templates").select("*").eq("event_id", ev).order("name");
     if (tpl.error) console.warn("message_templates unavailable, using the built-in invite:", tpl.error.message);
     setMessageTemplates((tpl.data as MessageTemplate[]) || []);
     if (h.error || b.error || g.error || a.error || v.error || t.error || p.error) {
@@ -1364,20 +1424,11 @@ export default function Home() {
     setDataLoaded(true);
   }
 
-  async function sendMagicLink(e: React.FormEvent) {
-    e.preventDefault();
-    setAuthError(null);
-    const { error } = await supabase.auth.signInWithOtp({
-      email,
-      options: { emailRedirectTo: typeof window !== "undefined" ? window.location.origin : undefined },
-    });
-    if (error) setAuthError(error.message);
-    else setMagicLinkSent(true);
-  }
-
   async function signOut() {
     await supabase.auth.signOut();
     setDataLoaded(false);
+    setEvents([]);
+    setActiveEventId(null);
     setHotels([]);
     setBookings([]);
     setGuests([]);
@@ -1788,13 +1839,37 @@ export default function Home() {
         sort_order: eSortOrder === "" ? 0 : Number(eSortOrder),
       };
       if (editingEventId === "__new__") {
-        const slug = slugify(eSlug || name);
-        if (!slug) throw new Error("Give the event a name made of letters or numbers");
-        if (eventById[slug]) throw new Error(`An event with the id "${slug}" already exists`);
-        const { error } = await supabase.from("timeline_events").insert({ event_id: slug, ...payload });
-        if (error) throw error;
+        const base = slugify(eSlug || name);
+        if (!base) throw new Error("Give the event a name made of letters or numbers");
+        if (eventById[base]) throw new Error(`A ceremony with the id "${base}" already exists in this event`);
+        // The slug is this table's primary key and so is unique across every
+        // wedding in the project, not just this one — and the other weddings'
+        // rows are invisible here, so a clash only surfaces as a duplicate-key
+        // error. Take the next free suffix rather than making the user guess.
+        let slug = base;
+        let inserted = false;
+        for (let attempt = 1; attempt <= 25 && !inserted; attempt++) {
+          const { error } = await supabase
+            .from("timeline_events")
+            .insert({ event_id: slug, owner_event_id: activeEventId, ...payload });
+          if (!error) {
+            inserted = true;
+          } else if (error.code === "23505") {
+            slug = `${base}-${attempt + 1}`;
+          } else {
+            throw error;
+          }
+        }
+        if (!inserted) throw new Error(`Couldn't find a free id for "${base}" — try a different name.`);
+        if (slug !== base) {
+          setInfoMessage(`Saved as "${slug}" — the id "${base}" was already taken by another event in this workspace.`);
+        }
       } else if (editingEventId) {
-        const { error } = await supabase.from("timeline_events").update(payload).eq("event_id", editingEventId);
+        const { error } = await supabase
+          .from("timeline_events")
+          .update(payload)
+          .eq("event_id", editingEventId)
+          .eq("owner_event_id", activeEventId);
         if (error) throw error;
       }
       resetEventForm();
@@ -1821,7 +1896,11 @@ export default function Home() {
         return;
       }
     }
-    const { error } = await supabase.from("timeline_events").delete().eq("event_id", eventId);
+    const { error } = await supabase
+      .from("timeline_events")
+      .delete()
+      .eq("event_id", eventId)
+      .eq("owner_event_id", activeEventId);
     if (error) {
       setLoadError(error.message);
       return;
@@ -1935,7 +2014,7 @@ export default function Home() {
       };
       if (!payload.name) throw new Error("Vendor name is required");
       if (editingVendorId === "__new__") {
-        const { error } = await supabase.from("vendors").insert(payload);
+        const { error } = await supabase.from("vendors").insert({ ...payload, event_id: activeEventId });
         if (error) throw error;
       } else if (editingVendorId) {
         const { error } = await supabase.from("vendors").update(payload).eq("id", editingVendorId);
@@ -2029,7 +2108,7 @@ export default function Home() {
         // never ends up with templates that nothing uses.
         const { error } = await supabase
           .from("message_templates")
-          .insert({ ...payload, is_active: messageTemplates.length === 0 });
+          .insert({ ...payload, event_id: activeEventId, is_active: messageTemplates.length === 0 });
         if (error) throw error;
       } else if (editingTemplateId) {
         const { error } = await supabase.from("message_templates").update(payload).eq("id", editingTemplateId);
@@ -2114,13 +2193,13 @@ export default function Home() {
     await loadAll();
   }
 
+  // Guest ids used to be counted off what this browser had loaded ("g001",
+  // "g002"). That was safe with one wedding and isn't with several — two events
+  // would both reach for g001 and the second insert would collide on the
+  // primary key. Ids are generated instead; nothing shows them to anyone.
   function nextGuestId() {
-    let max = 0;
-    guests.forEach((g) => {
-      const m = /^g(\d+)$/.exec(g.id);
-      if (m) max = Math.max(max, parseInt(m[1], 10));
-    });
-    return "g" + String(max + 1).padStart(3, "0");
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+    return `g_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
   }
 
   function startEditGuest(g: Guest) {
@@ -2179,7 +2258,7 @@ export default function Home() {
       if (!payload.name) throw new Error("Guest name is required");
 
       if (editingGuestId === "__new__") {
-        const { error } = await supabase.from("guests").insert({ id: nextGuestId(), ...payload });
+        const { error } = await supabase.from("guests").insert({ id: nextGuestId(), event_id: activeEventId, ...payload });
         if (error) throw error;
       } else if (editingGuestId) {
         const { error } = await supabase.from("guests").update(payload).eq("id", editingGuestId);
@@ -2209,7 +2288,7 @@ export default function Home() {
     for (const g of guestsNeedingParty) {
       const { data, error } = await supabase
         .from("parties")
-        .insert({ name: g.name, head_of_party_guest_id: g.id, notes: null })
+        .insert({ name: g.name, head_of_party_guest_id: g.id, notes: null, event_id: activeEventId })
         .select()
         .single();
       if (error) {
@@ -2315,7 +2394,7 @@ export default function Home() {
       if (partyModalId === "__new__") {
         const { data, error } = await supabase
           .from("parties")
-          .insert({ name, head_of_party_guest_id: headId, notes: pNotes || null })
+          .insert({ name, head_of_party_guest_id: headId, notes: pNotes || null, event_id: activeEventId })
           .select()
           .single();
         if (error) throw error;
@@ -2486,6 +2565,7 @@ export default function Home() {
           contact_name: hotel?.contact_name || null,
           contact_phone: hotel?.contact_phone || null,
           amount_paid: 0,
+          event_id: activeEventId,
         })
         .select()
         .single();
@@ -2576,7 +2656,7 @@ export default function Home() {
       if (!hotelId && fNewHotel.trim()) {
         const { data, error } = await supabase
           .from("hotels")
-          .insert({ name: fNewHotel.trim(), location: fNewHotelLocation.trim() || null })
+          .insert({ name: fNewHotel.trim(), location: fNewHotelLocation.trim() || null, event_id: activeEventId })
           .select()
           .single();
         if (error) throw error;
@@ -2602,7 +2682,9 @@ export default function Home() {
       } else {
         // payment_status is NOT NULL in the schema, so a new booking still
         // needs an explicit value even though the form no longer asks.
-        const { error } = await supabase.from("room_bookings").insert({ ...payload, payment_status: "pending", amount_paid: 0 });
+        const { error } = await supabase
+          .from("room_bookings")
+          .insert({ ...payload, event_id: activeEventId, payment_status: "pending", amount_paid: 0 });
         if (error) throw error;
       }
       resetForm();
@@ -2961,62 +3043,40 @@ export default function Home() {
   }
 
   if (!session) {
+    return <AuthScreen />;
+  }
+
+  const accountEmail: string = session.user.email || "";
+  const displayName: string = session.user.user_metadata?.display_name || accountEmail.split("@")[0] || "You";
+
+  // No event chosen yet — either this account has none, has several, or asked
+  // to switch. Nothing below this point renders without one.
+  if (!activeEventId || switchingEvent) {
     return (
-      <Centered>
-        <div className="scale-in" style={{ ...card, width: 360, textAlign: "center" }}>
-          <div
-            style={{
-              width: 52,
-              height: 52,
-              borderRadius: "50%",
-              background: "var(--color-accent-light)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              margin: "0 auto 14px",
-            }}
-          >
-            <HeartHandshake size={26} color="var(--color-primary)" />
-          </div>
-          <h1 style={{ fontSize: 21, marginTop: 0, marginBottom: 6 }}>Wedding Command Deck</h1>
-          <p style={{ color: "var(--color-text-muted)", fontSize: 13.5, marginTop: 0 }}>
-            Rooms, guests &amp; vendors — Dec 10–13, 2026. Sign in with your family email to continue.
-          </p>
-          {magicLinkSent ? (
-            <p style={{ fontSize: 14 }}>
-              Check <strong>{email}</strong> for a sign-in link.
-            </p>
-          ) : (
-            <form onSubmit={sendMagicLink} style={{ display: "flex", flexDirection: "column", gap: 10, textAlign: "left" }}>
-              <label style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 5 }}>
-                <Mail size={13} /> Email
-              </label>
-              <input
-                style={input}
-                type="email"
-                required
-                placeholder="you@email.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-              <button className="btn-anim" style={{ ...btn, justifyContent: "center" }} type="submit">
-                <Sparkles size={14} /> Send magic link
-              </button>
-              {authError && (
-                <div style={{ color: "var(--color-danger-fg)", fontSize: 13, display: "flex", gap: 6, alignItems: "flex-start" }}>
-                  <AlertCircle size={14} style={{ marginTop: 1, flexShrink: 0 }} /> {authError}
-                </div>
-              )}
-            </form>
-          )}
-        </div>
-      </Centered>
+      <EventPicker
+        events={events}
+        loading={eventsLoading}
+        accountEmail={accountEmail}
+        onPick={(id) => {
+          setActiveEventId(id);
+          setSwitchingEvent(false);
+          setDataLoaded(false);
+          setTab("rooms");
+        }}
+        onCreated={async (id) => {
+          await refreshEvents();
+          setActiveEventId(id);
+          setSwitchingEvent(false);
+          setDataLoaded(false);
+          setTab("events");
+        }}
+        onCancel={switchingEvent && activeEventId ? () => setSwitchingEvent(false) : undefined}
+        onSignOut={signOut}
+      />
     );
   }
 
   const activeNav = NAV_ITEMS.find((n) => n.key === tab)!;
-  const accountEmail: string = session.user.email || "";
-  const displayName: string = session.user.user_metadata?.display_name || accountEmail.split("@")[0] || "You";
 
   return (
     <div className="app-shell">
@@ -3026,7 +3086,43 @@ export default function Home() {
             <HeartHandshake size={20} color="var(--color-primary)" />
             <span style={{ fontFamily: "var(--font-heading)", fontWeight: 700, fontSize: 17 }}>Command Deck</span>
           </div>
-          <div style={{ fontSize: 11, color: "var(--color-text-muted)", marginTop: 4 }}>Dutta Wedding · Dec 10–13, 2026</div>
+          <div style={{ fontSize: 11, color: "var(--color-text-muted)", marginTop: 4 }}>
+            {[activeEvent?.name, activeEvent?.wedding_date].filter(Boolean).join(" · ") || "Your event"}
+          </div>
+        </div>
+
+        {/* Which event this deck is showing, and the way out to the others. */}
+        <div style={{ padding: "0 14px 10px" }}>
+          <button
+            type="button"
+            className="btn-anim"
+            onClick={() => setSwitchingEvent(true)}
+            title="Switch to another event"
+            style={{
+              width: "100%",
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "8px 10px",
+              borderRadius: "var(--radius-sm)",
+              border: "1px solid var(--color-border)",
+              background: "var(--color-surface)",
+              cursor: "pointer",
+              textAlign: "left",
+            }}
+          >
+            <HeartHandshake size={14} color="var(--color-primary)" style={{ flexShrink: 0 }} />
+            <span style={{ minWidth: 0, flex: 1 }}>
+              <span style={{ display: "block", fontSize: 12.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {activeEvent?.name || "Event"}
+              </span>
+              <span style={{ display: "block", fontSize: 10.5, color: "var(--color-text-faint)" }}>
+                {role ? ROLE_LABELS[role] : ""}
+                {events.length > 1 ? ` · ${events.length} events` : ""}
+              </span>
+            </span>
+            <ChevronsUpDown size={13} color="var(--color-text-faint)" style={{ flexShrink: 0 }} />
+          </button>
         </div>
         <nav className="sidebar-nav" style={{ display: "flex", flexDirection: "column", gap: 2, padding: "6px 10px", flex: 1 }}>
           {NAV_ITEMS.map((item) => {
@@ -3131,10 +3227,19 @@ export default function Home() {
             style={{ ...card, borderColor: "var(--color-danger-fg)", color: "var(--color-danger-fg)", marginBottom: 16, display: "flex", gap: 8, alignItems: "flex-start" }}
           >
             <AlertCircle size={16} style={{ marginTop: 1, flexShrink: 0 }} />
+            <span>{describeAccessError(loadError, role)}</span>
+          </div>
+        )}
+
+        {!canEdit && (
+          <div
+            className="fade-slide-down"
+            style={{ ...card, marginBottom: 16, display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5, color: "var(--color-text-muted)" }}
+          >
+            <Eye size={16} style={{ marginTop: 1, flexShrink: 0 }} />
             <span>
-              {loadError.includes("permission") || loadError.includes("policy")
-                ? "Your account isn't on the family access list yet — ask Subhadip to add your email."
-                : loadError}
+              You have view-only access to <strong>{activeEvent?.name}</strong>. Ask an admin on the Sharing tab to give
+              you edit access if you need to change something.
             </span>
           </div>
         )}
@@ -3485,12 +3590,16 @@ export default function Home() {
                                     <MessageCircle size={12} /> WhatsApp
                                   </a>
                                 )}
-                                <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "4px 8px", fontSize: 12 }} onClick={() => { setSlotPickerOpenFor(slotNumber); setSlotPickerPartyId(a!.party_id || ""); }}>
-                                  Change
-                                </button>
-                                <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "4px 8px", fontSize: 12, color: "var(--color-danger-fg)", borderColor: "var(--color-danger-fg)" }} onClick={() => clearSlot(a!.id)} disabled={savingSlot}>
-                                  <Trash2 size={12} /> Clear
-                                </button>
+                                {canEdit && (
+                                  <>
+                                    <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "4px 8px", fontSize: 12 }} onClick={() => { setSlotPickerOpenFor(slotNumber); setSlotPickerPartyId(a!.party_id || ""); }}>
+                                      Change
+                                    </button>
+                                    <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "4px 8px", fontSize: 12, color: "var(--color-danger-fg)", borderColor: "var(--color-danger-fg)" }} onClick={() => clearSlot(a!.id)} disabled={savingSlot}>
+                                      <Trash2 size={12} /> Clear
+                                    </button>
+                                  </>
+                                )}
                               </div>
                             </>
                           ) : (
@@ -3498,7 +3607,7 @@ export default function Home() {
                               Empty · {capacity} bed{capacity === 1 ? "" : "s"}
                             </div>
                           )}
-                          {picking ? (
+                          {!canEdit ? null : picking ? (
                             <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
                               <select style={{ ...input, fontSize: 12, padding: "5px 8px" }} value={slotPickerPartyId} onChange={(e) => setSlotPickerPartyId(e.target.value)}>
                                 <option value="">— choose party —</option>
@@ -3551,7 +3660,7 @@ export default function Home() {
                             <li key={a.id}>
                               {guestById[a.guest_id || ""]?.name || "unknown"} — {a.assignment_date || "whole stay"}
                               {a.room_label ? ` — ${a.room_label}` : ""}{" "}
-                              <button style={{ border: "none", background: "none", color: "var(--color-danger-fg)", cursor: "pointer", fontSize: 12 }} onClick={() => removeAssignment(a.id)}>
+                              <button style={{ border: "none", background: "none", color: "var(--color-danger-fg)", cursor: "pointer", fontSize: 12, display: canEdit ? undefined : "none" }} onClick={() => removeAssignment(a.id)}>
                                 remove
                               </button>
                             </li>
@@ -3759,9 +3868,11 @@ export default function Home() {
                   title="Events"
                   help="A parent event holds the ceremonies inside it. Venue, date, time, dress code and the guest note are exactly what each invited guest sees on their RSVP link — edit here and their page shows it on its next load."
                 />
-                <button className="btn-anim" style={btn} onClick={() => startNewEvent()}>
-                  <Plus size={14} /> Add event
-                </button>
+                {canEdit && (
+                  <button className="btn-anim" style={btn} onClick={() => startNewEvent()}>
+                    <Plus size={14} /> Add event
+                  </button>
+                )}
               </div>
 
               {timelineEvents.length === 0 ? (
@@ -3798,22 +3909,26 @@ export default function Home() {
                             <span style={{ fontSize: 12, color: "var(--color-text-muted)" }}>{parent.event_date}</span>
                           )}
                           <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-                            <button
-                              type="button"
-                              className="btn-anim"
-                              style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }}
-                              onClick={() => startNewEvent(parent.event_id)}
-                            >
-                              <Plus size={12} /> Add inside
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-anim"
-                              style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }}
-                              onClick={() => startEditEvent(parent)}
-                            >
-                              <Pencil size={12} /> Edit
-                            </button>
+                            {canEdit && (
+                              <button
+                                type="button"
+                                className="btn-anim"
+                                style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }}
+                                onClick={() => startNewEvent(parent.event_id)}
+                              >
+                                <Plus size={12} /> Add inside
+                              </button>
+                            )}
+                            {canEdit && (
+                              <button
+                                type="button"
+                                className="btn-anim"
+                                style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }}
+                                onClick={() => startEditEvent(parent)}
+                              >
+                                <Pencil size={12} /> Edit
+                              </button>
+                            )}
                           </div>
                         </div>
                         {children.length > 0 && (
@@ -3896,14 +4011,16 @@ export default function Home() {
                                       <td style={td}>{ev.dress_code || "—"}</td>
                                       <td style={td}>{invited}</td>
                                       <td style={td}>
-                                        <button
-                                          type="button"
-                                          className="btn-anim"
-                                          style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }}
-                                          onClick={() => startEditEvent(ev)}
-                                        >
-                                          <Pencil size={12} /> Edit
-                                        </button>
+                                        {canEdit && (
+                                          <button
+                                            type="button"
+                                            className="btn-anim"
+                                            style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }}
+                                            onClick={() => startEditEvent(ev)}
+                                          >
+                                            <Pencil size={12} /> Edit
+                                          </button>
+                                        )}
                                       </td>
                                     </tr>
                                   );
@@ -4149,9 +4266,11 @@ export default function Home() {
                 <SectionHeader icon={Users} title="Guests" help="Select rows (via Actions) to bulk-edit RSVP, accommodation, side, category, out-of-station or Party." />
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <SearchInput value={guestQuery} onChange={setGuestQuery} placeholder="Search guests, party, phone…" width={240} />
-                  <button className="btn-anim" style={btn} onClick={startNewGuest}>
-                    <Plus size={14} /> Add guest
-                  </button>
+                  {canEdit && (
+                    <button className="btn-anim" style={btn} onClick={startNewGuest}>
+                      <Plus size={14} /> Add guest
+                    </button>
+                  )}
                   <DropdownMenu
                     align="right"
                     trigger={(open, toggle) => (
@@ -4160,7 +4279,9 @@ export default function Home() {
                       </button>
                     )}
                     items={[
-                      { label: guestSelectMode ? "Hide select boxes" : "Select rows", icon: ListChecks, active: guestSelectMode, onClick: toggleGuestSelectMode },
+                      ...(canEdit
+                        ? [{ label: guestSelectMode ? "Hide select boxes" : "Select rows", icon: ListChecks, active: guestSelectMode, onClick: toggleGuestSelectMode }]
+                        : []),
                       { label: "Export guests (CSV)", icon: Download, onClick: exportGuestsCSV },
                     ]}
                   />
@@ -4187,10 +4308,12 @@ export default function Home() {
                     but {guestsNeedingParty.length === 1 ? "isn't" : "aren't"} in a party yet, so
                     {guestsNeedingParty.length === 1 ? " their room" : " their rooms"} can't be sized to the headcount.
                   </span>
-                  <button className="btn-anim" style={btn} disabled={creatingParties} onClick={createPartiesForLargeInvites}>
-                    {creatingParties ? <Loader2 size={14} className="spin" /> : <Users2 size={14} />}
-                    {creatingParties ? "Creating…" : `Create ${guestsNeedingParty.length} part${guestsNeedingParty.length === 1 ? "y" : "ies"}`}
-                  </button>
+                  {canEdit && (
+                    <button className="btn-anim" style={btn} disabled={creatingParties} onClick={createPartiesForLargeInvites}>
+                      {creatingParties ? <Loader2 size={14} className="spin" /> : <Users2 size={14} />}
+                      {creatingParties ? "Creating…" : `Create ${guestsNeedingParty.length} part${guestsNeedingParty.length === 1 ? "y" : "ies"}`}
+                    </button>
+                  )}
                 </div>
               )}
               {guestsOverInvited.length > 0 && (
@@ -4214,14 +4337,17 @@ export default function Home() {
                     than we set aside ({guestsOverInvited.map((g) => `${g.name} ${g.rsvp_attending_count}/${g.invited_count ?? 1}`).join(", ")}).
                     Rooms and plate counts are sized from Invited, so they&apos;ll be short until this is settled.
                   </span>
-                  <button className="btn-anim" style={btn} disabled={syncingInvited} onClick={syncInvitedToReplies}>
-                    {syncingInvited ? <Loader2 size={14} className="spin" /> : <Users2 size={14} />}
-                    {syncingInvited ? "Updating…" : "Raise Invited to match"}
-                  </button>
+                  {canEdit && (
+                    <button className="btn-anim" style={btn} disabled={syncingInvited} onClick={syncInvitedToReplies}>
+                      {syncingInvited ? <Loader2 size={14} className="spin" /> : <Users2 size={14} />}
+                      {syncingInvited ? "Updating…" : "Raise Invited to match"}
+                    </button>
+                  )}
                 </div>
               )}
               <div style={{ marginTop: 14 }}>
                 <BulkEditBar
+                  enabled={canEdit}
                   count={selectedGuestIds.size}
                   columns={guestBulkColumns}
                   column={bulkGuestColumn}
@@ -4316,7 +4442,7 @@ export default function Home() {
                                   const size = partyHeadcount(party.id);
                                   const placed = partyPlaced(party.id);
                                   return (
-                                    <button type="button" className="party-chip btn-anim" style={{ fontSize: 11.5 }} onClick={() => startEditParty(party)}>
+                                    <button type="button" className="party-chip btn-anim" style={{ fontSize: 11.5 }} onClick={() => canEdit && startEditParty(party)}>
                                       <Users2 size={11} /> {party.name}
                                       <span style={{ color: "var(--color-text-faint)" }}>· {size}</span>
                                       {placed > 0 && placed < size && (
@@ -4331,14 +4457,18 @@ export default function Home() {
                                   );
                                 })()
                               ) : (
-                                <button
-                                  type="button"
-                                  className="btn-anim"
-                                  style={{ ...btnGhost, padding: "3px 8px", fontSize: 11.5 }}
-                                  onClick={() => startNewParty([g.id])}
-                                >
-                                  <Plus size={11} /> Add to party
-                                </button>
+                                canEdit ? (
+                                  <button
+                                    type="button"
+                                    className="btn-anim"
+                                    style={{ ...btnGhost, padding: "3px 8px", fontSize: 11.5 }}
+                                    onClick={() => startNewParty([g.id])}
+                                  >
+                                    <Plus size={11} /> Add to party
+                                  </button>
+                                ) : (
+                                  <span style={{ color: "var(--color-text-faint)" }}>—</span>
+                                )
                               )}
                             </td>
                             <td style={td}>{g.side || "—"}</td>
@@ -4457,12 +4587,14 @@ export default function Home() {
                                             <MessageCircle size={12} />
                                           </a>
                                         )}
-                                        <button
-                                          style={{ border: "none", background: "none", color: "var(--color-danger-fg)", cursor: "pointer", fontSize: 11 }}
-                                          onClick={() => removeAssignment(a.id)}
-                                        >
-                                          remove
-                                        </button>
+                                        {canEdit && (
+                                          <button
+                                            style={{ border: "none", background: "none", color: "var(--color-danger-fg)", cursor: "pointer", fontSize: 11 }}
+                                            onClick={() => removeAssignment(a.id)}
+                                          >
+                                            remove
+                                          </button>
+                                        )}
                                       </li>
                                     );
                                   })}
@@ -4480,17 +4612,23 @@ export default function Home() {
                                   </button>
                                 )}
                                 items={[
-                                  { label: "Edit guest", icon: Pencil, onClick: () => startEditGuest(g) },
-                                  {
-                                    label: party ? "Manage party" : "Add to a party",
-                                    icon: Users2,
-                                    onClick: () => (party ? startEditParty(party) : startNewParty([g.id])),
-                                  },
-                                  {
-                                    label: guestAssignOpenId === g.id ? "Cancel assignment" : "Assign to a booking (individual)",
-                                    icon: UserPlus,
-                                    onClick: () => openGuestAssign(g.id),
-                                  },
+                                  // Sharing an RSVP link is a read; everything that
+                                  // changes a row is behind edit access.
+                                  ...(canEdit
+                                    ? [
+                                        { label: "Edit guest", icon: Pencil, onClick: () => startEditGuest(g) },
+                                        {
+                                          label: party ? "Manage party" : "Add to a party",
+                                          icon: Users2,
+                                          onClick: () => (party ? startEditParty(party) : startNewParty([g.id])),
+                                        },
+                                        {
+                                          label: guestAssignOpenId === g.id ? "Cancel assignment" : "Assign to a booking (individual)",
+                                          icon: UserPlus,
+                                          onClick: () => openGuestAssign(g.id),
+                                        },
+                                      ]
+                                    : []),
                                   { label: "Copy RSVP link", icon: Copy, onClick: () => copyRsvpLink(g) },
                                   ...(rsvpWhatsAppUrl(g)
                                     ? [
@@ -4734,13 +4872,16 @@ export default function Home() {
                 <SectionHeader icon={Store} title="Vendors" help="Wedding hall, catering, photography and the rest — with what each costs and what's been paid. Link an accommodation vendor to a booking below to carry its “check status” link across. Tick rows to bulk-edit category, platform, total cost or amount paid." />
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <SearchInput value={vendorQuery} onChange={setVendorQuery} placeholder="Search vendors, category…" width={230} />
-                  <button className="btn-anim" style={btn} onClick={startNewVendor}>
-                    <Plus size={14} /> Add vendor
-                  </button>
+                  {canEdit && (
+                    <button className="btn-anim" style={btn} onClick={startNewVendor}>
+                      <Plus size={14} /> Add vendor
+                    </button>
+                  )}
                 </div>
               </div>
               <div style={{ marginTop: 14 }}>
                 <BulkEditBar
+                  enabled={canEdit}
                   count={selectedVendorIds.size}
                   columns={vendorBulkColumns}
                   column={bulkVendorColumn}
@@ -4863,7 +5004,7 @@ export default function Home() {
                           </td>
                           <td style={td}>{v.notes || "—"}</td>
                           <td style={td}>
-                            <button className="btn-anim" style={btnGhost} onClick={() => startEditVendor(v)}>
+                            <button className="btn-anim" style={{ ...btnGhost, display: canEdit ? undefined : "none" }} onClick={() => startEditVendor(v)}>
                               <Pencil size={13} /> Edit
                             </button>
                           </td>
@@ -5009,9 +5150,11 @@ export default function Home() {
                 <SectionHeader icon={CalendarRange} title="Accommodation bookings" help="Confirmation numbers, costs and payment status for every hotel booking. Who sleeps where is on the Rooms tab." />
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <SearchInput value={bookingQuery} onChange={setBookingQuery} placeholder="Search hotel, vendor, date…" width={230} />
-                  <button className="btn-anim" style={btn} onClick={startNewBooking}>
-                    <Plus size={14} /> Add booking
-                  </button>
+                  {canEdit && (
+                    <button className="btn-anim" style={btn} onClick={startNewBooking}>
+                      <Plus size={14} /> Add booking
+                    </button>
+                  )}
                   <DropdownMenu
                     align="right"
                     trigger={(open, toggle) => (
@@ -5020,7 +5163,9 @@ export default function Home() {
                       </button>
                     )}
                     items={[
-                      { label: bookingSelectMode ? "Hide select boxes" : "Select rows", icon: ListChecks, active: bookingSelectMode, onClick: toggleBookingSelectMode },
+                      ...(canEdit
+                        ? [{ label: bookingSelectMode ? "Hide select boxes" : "Select rows", icon: ListChecks, active: bookingSelectMode, onClick: toggleBookingSelectMode }]
+                        : []),
                       { label: "Export bookings (CSV)", icon: Download, onClick: exportBookingsCSV },
                     ]}
                   />
@@ -5059,6 +5204,7 @@ export default function Home() {
               )}
               <div style={{ marginTop: 14 }}>
                 <BulkEditBar
+                  enabled={canEdit}
                   count={selectedBookingIds.size}
                   columns={bookingBulkColumns}
                   column={bulkBookingColumn}
@@ -5171,17 +5317,19 @@ export default function Home() {
                                 >
                                   <AlertCircle size={11} /> vendor needed
                                 </span>
-                                <button
-                                  type="button"
-                                  className="btn-anim"
-                                  style={{ ...btnGhost, padding: "4px 8px", fontSize: 11.5 }}
-                                  disabled={linkingVendorFor !== null}
-                                  onClick={() => linkVendor(b)}
-                                  title="Create an accommodation vendor from this hotel's name and link it"
-                                >
-                                  {linkingVendorFor === b.id ? <Loader2 size={11} className="spin" /> : <Link2 size={11} />}
-                                  Link vendor
-                                </button>
+                                {canEdit && (
+                                  <button
+                                    type="button"
+                                    className="btn-anim"
+                                    style={{ ...btnGhost, padding: "4px 8px", fontSize: 11.5 }}
+                                    disabled={linkingVendorFor !== null}
+                                    onClick={() => linkVendor(b)}
+                                    title="Create an accommodation vendor from this hotel's name and link it"
+                                  >
+                                    {linkingVendorFor === b.id ? <Loader2 size={11} className="spin" /> : <Link2 size={11} />}
+                                    Link vendor
+                                  </button>
+                                )}
                               </div>
                             )}
                           </td>
@@ -5210,9 +5358,11 @@ export default function Home() {
                           </td>
                           <td style={td}>
                             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                              <button className="btn-anim" style={btnGhost} onClick={() => startEdit(b)} title="Edit booking">
-                                <Pencil size={13} />
-                              </button>
+                              {canEdit && (
+                                <button className="btn-anim" style={btnGhost} onClick={() => startEdit(b)} title="Edit booking">
+                                  <Pencil size={13} />
+                                </button>
+                              )}
                               <button
                                 className="btn-anim"
                                 style={btn}
@@ -5279,12 +5429,16 @@ export default function Home() {
                             </span>
                           </td>
                           <td style={td}>
-                            <input
-                              style={{ ...input, minWidth: 260 }}
-                              placeholder="address / area / map link"
-                              value={value}
-                              onChange={(e) => setHotelLocationEdits((prev) => ({ ...prev, [h.id]: e.target.value }))}
-                            />
+                            {canEdit ? (
+                              <input
+                                style={{ ...input, minWidth: 260 }}
+                                placeholder="address / area / map link"
+                                value={value}
+                                onChange={(e) => setHotelLocationEdits((prev) => ({ ...prev, [h.id]: e.target.value }))}
+                              />
+                            ) : (
+                              <span>{value || "—"}</span>
+                            )}
                           </td>
                           <td style={td}>
                             {value.trim() ? (
@@ -5341,6 +5495,26 @@ export default function Home() {
               </div>
             </div>
           </div>
+        )}
+
+        {tab === "sharing" && activeEvent && role && (
+          <MembersPanel
+            event={activeEvent}
+            role={role}
+            currentUserId={session.user.id}
+            renderAvatar={(name, email) => <Avatar name={name} seed={email} email={email} size={34} />}
+            onChanged={refreshEvents}
+            onLeft={async () => {
+              setActiveEventId(null);
+              setDataLoaded(false);
+              await refreshEvents();
+            }}
+            onDeleted={async () => {
+              setActiveEventId(null);
+              setDataLoaded(false);
+              await refreshEvents();
+            }}
+          />
         )}
 
         {tab === "profile" && (
@@ -5454,8 +5628,9 @@ export default function Home() {
                 <div style={{ fontSize: 13, color: "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 6, marginTop: 4, wordBreak: "break-all" }}>
                   <Mail size={13} /> {accountEmail}
                 </div>
-                <div style={{ fontSize: 12.5, color: "var(--color-success-fg)", display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
-                  <BadgeCheck size={14} /> Signed in — full edit access
+                <div style={{ fontSize: 12.5, color: canEdit ? "var(--color-success-fg)" : "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
+                  {canEdit ? <BadgeCheck size={14} /> : <Eye size={14} />}
+                  {role ? ROLE_LABELS[role] : "Signed in"} on {activeEvent?.name}
                 </div>
               </div>
             </div>
@@ -5495,9 +5670,11 @@ export default function Home() {
                   title="Invite messages"
                   help="What the Guests tab sends when you share someone's RSVP link on WhatsApp. Keep as many versions as you like — the active one is the one that goes out."
                 />
-                <button className="btn-anim" style={btn} onClick={startNewTemplate}>
-                  <Plus size={14} /> New message
-                </button>
+                {canEdit && (
+                  <button className="btn-anim" style={btn} onClick={startNewTemplate}>
+                    <Plus size={14} /> New message
+                  </button>
+                )}
               </div>
 
               {messageTemplates.length === 0 ? (
@@ -5535,14 +5712,16 @@ export default function Home() {
                             </span>
                           )}
                           <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-                            {!t.is_active && (
+                            {canEdit && !t.is_active && (
                               <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }} onClick={() => activateTemplate(t.id)}>
                                 <CheckCircle2 size={12} /> Make active
                               </button>
                             )}
-                            <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }} onClick={() => startEditTemplate(t)}>
-                              <Pencil size={12} /> Edit
-                            </button>
+                            {canEdit && (
+                              <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }} onClick={() => startEditTemplate(t)}>
+                                <Pencil size={12} /> Edit
+                              </button>
+                            )}
                           </div>
                         </div>
                         <pre
