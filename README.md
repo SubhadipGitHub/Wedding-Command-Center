@@ -113,7 +113,8 @@ Applied in filename order. There is no migration runner — paste the file into 
 | `20260908_event_media.sql` | 2026-09-05 |
 | `20260909_guest_room_view.sql` | 2026-09-05 |
 | `20260910_message_templates.sql` | 2026-09-05 |
-| `20260911_events_auth_permissions.sql` | not yet — see below |
+| `20260911_events_auth_permissions.sql` | 2026-09-06 |
+| `20260912_tighten_function_grants.sql` | 2026-09-06 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -132,6 +133,10 @@ The guest page no longer depends on it to show something: if `rsvp_events` is mi
 What it does, in order: creates `events` / `event_members` / `event_invitations`; adds the tenant column to every data table; moves the wedding already in the project into an event called *Dutta Wedding*, owned by the earliest `family_members` account that has signed in, with every other allowlisted account joining as an admin, so nobody loses access on the day it runs; makes the tenant columns `NOT NULL`; replaces every `is_family_member()` policy with the four per-role policies; and rescopes `rsvp_events()` and `rsvp_room()` so a guest link only ever reaches its own wedding's ceremonies and rooms.
 
 It stops with a clear error rather than doing half the job in two cases: if there is wedding data but no accounts at all (nothing could own it), and — as before — anywhere a statement fails, because the whole file is one transaction.
+
+`20260912_tighten_function_grants.sql` is the follow-up the database linter asked for. Supabase publishes every function in `public` as a REST endpoint and Postgres grants EXECUTE to PUBLIC by default, so the helpers 20260911 added were reachable with the anon key that ships in the browser. Nothing was actually *reachable through* them — each either returns the caller's own role (null when signed out) or checks `auth.uid()` and refuses — but an endpoint that exists only to say no is still an endpoint. It also takes the two trigger functions out of the API entirely, and `is_family_member()`, which no policy calls any more.
+
+One trap worth knowing if you write a revoke of your own: Supabase's default privileges grant EXECUTE to `anon` **by name** as well as to PUBLIC, so `revoke ... from public` on its own changes nothing an anon caller can do. It has to be `from public, anon`. The `rsvp_*` four keep their anon grant on purpose — a signed-out caller holding a token is the entire guest portal.
 
 Two things worth knowing afterwards:
 
