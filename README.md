@@ -30,10 +30,24 @@ Sign-in offers three routes, all landing on the same Supabase session: **Google*
 
 Google sign-in needs the provider switched on once per Supabase project: Dashboard → Authentication → Providers → Google, with the client id/secret from the Google Cloud console and this app's origins in the redirect allowlist. Until that is done the button reports it isn't enabled and the other two routes still work.
 
+### Password strength
+
+`lib/passwordPolicy.ts` is the single definition of "strong enough" — at least 8 characters, with a lowercase letter, an uppercase letter, a number and a symbol. `app/PasswordField.tsx` shows it as a live checklist wherever a password is set (create account, the reset-password page, Profile → Password) and the form's submit button stays disabled until every rule is met.
+
+**Supabase is the one that actually decides.** These checks exist so someone finds out while typing instead of after a round trip, and so the message names the rule they missed. Keep them in step with Dashboard → Authentication → Providers → Email, which is where the minimum length and required character classes are really enforced; being stricter in the app than on the server is safe, being looser just means the server rejects something the app let through, which is handled.
+
+Two things the server tells us that the app surfaces:
+
+- **Rejecting a new password.** `signUp` and `updateUser` raise an `AuthWeakPasswordError` carrying `reasons` (`length`, `characters`, `pwned`). `describeWeakPassword()` turns those into a sentence. The error is recognised by duck-typing on `name`/`reasons` rather than by importing from `@supabase/auth-js`, which is a transitive dependency this app doesn't declare.
+- **An existing password that has since become too weak.** `signInWithPassword` *succeeds* and reports it as `data.weakPassword` alongside the session — it does not refuse. The sign-in screen is about to unmount at that point, so the reasons go into `sessionStorage` and the app raises a dismissible banner on the next screen, pointing at Profile → Password. Signing in is never blocked on this.
+
+**Leaked-password protection (HaveIBeenPwned) is a Pro-plan feature** and this project's organization is on the free plan, so it cannot be enabled and the database linter will keep reporting it. The `pwned` reason is handled in the code regardless, so it does the right thing if the project is ever upgraded. Minimum length and required character classes are available on free and are worth setting.
+
 ## Structure
 
 - `app/page.tsx` — the signed-in application (Overview, Calendar, Rooms, Events, Guests, Vendors, Sharing, Profile)
 - `app/AuthScreen.tsx` — sign in / create account: Google, email + password, magic link, password reset
+- `app/PasswordField.tsx` — password input with a live rule checklist and a show/hide toggle
 - `app/reset-password/page.tsx` — where the "set a new password" email lands
 - `app/EventPicker.tsx` — choose which event to open, or start a new one
 - `app/MembersPanel.tsx` — the Sharing tab: who can reach this event and what they may do
@@ -42,6 +56,7 @@ Google sign-in needs the provider switched on once per Supabase project: Dashboa
 - `app/globals.css` — design tokens, animations, layout shell
 - `lib/supabaseClient.ts` — Supabase client setup
 - `lib/eventAccess.ts` — the role vocabulary and the capability checks the UI uses
+- `lib/passwordPolicy.ts` — the password rules, and the mapping from Supabase's weak-password reasons to something readable
 - `lib/ui.ts` — the inline styles shared between `page.tsx` and the components above
 
 ## Data model (Supabase)

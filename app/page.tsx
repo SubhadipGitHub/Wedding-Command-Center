@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { card, input, btn, btnGhost, th, td } from "../lib/ui";
 import AuthScreen from "./AuthScreen";
+import PasswordField from "./PasswordField";
 import EventPicker from "./EventPicker";
 import MembersPanel from "./MembersPanel";
 import {
@@ -13,6 +14,14 @@ import {
   canWrite,
   describeAccessError,
 } from "../lib/eventAccess";
+import {
+  checkPassword,
+  clearWeakPassword,
+  describeWeakPassword,
+  describeWeakPasswordInUse,
+  takeWeakPassword,
+  weakPasswordReasons,
+} from "../lib/passwordPolicy";
 import {
   LayoutDashboard,
   CalendarDays,
@@ -72,6 +81,8 @@ import {
   Share2,
   ChevronsUpDown,
   Eye,
+  Lock,
+  ShieldAlert,
 } from "lucide-react";
 
 type Hotel = { id: string; name: string; location: string | null; contact_name: string | null; contact_phone: string | null };
@@ -1155,6 +1166,19 @@ export default function Home() {
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
 
+  // Setting or changing the account password from inside the app, rather than
+  // only through the emailed reset link.
+  const [newPassword, setNewPassword] = useState("");
+  const [newPasswordOk, setNewPasswordOk] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [passwordSaved, setPasswordSaved] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  // Set when the password just used to sign in no longer meets the project's
+  // rules. Supabase reports that alongside a perfectly valid session, so it is
+  // a nudge here rather than a failure on the sign-in screen.
+  const [weakPassword, setWeakPassword] = useState<string[] | null>(null);
+
   // vendor form
   const [editingVendorId, setEditingVendorId] = useState<string | null>(null);
   const [vName, setVName] = useState("");
@@ -1379,6 +1403,11 @@ export default function Home() {
   useEffect(() => {
     if (session?.user) setProfileName(session.user.user_metadata?.display_name || "");
   }, [session]);
+
+  // Read once per sign-in: the sign-in screen stashed this and then unmounted.
+  useEffect(() => {
+    if (session?.user) setWeakPassword(takeWeakPassword());
+  }, [session?.user?.id]);
 
   async function loadAll() {
     setLoadError(null);
@@ -2072,6 +2101,35 @@ export default function Home() {
     }
     if (data?.user) setSession((prev: any) => (prev ? { ...prev, user: data.user } : prev));
     setProfileSaved(true);
+  }
+
+  async function savePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setPasswordError(null);
+    setPasswordSaved(false);
+    const check = checkPassword(newPassword);
+    if (!check.ok) {
+      setPasswordError(`That password still needs ${check.missing}.`);
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError("The two passwords don't match.");
+      return;
+    }
+    setPasswordSaving(true);
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    setPasswordSaving(false);
+    if (error) {
+      const weak = weakPasswordReasons(error);
+      setPasswordError(weak ? describeWeakPassword(weak) : error.message);
+      return;
+    }
+    setNewPassword("");
+    setConfirmPassword("");
+    setPasswordSaved(true);
+    // Whatever was weak about the old password is no longer true.
+    clearWeakPassword();
+    setWeakPassword(null);
   }
 
   // ---- invite message templates ----
@@ -3228,6 +3286,37 @@ export default function Home() {
           >
             <AlertCircle size={16} style={{ marginTop: 1, flexShrink: 0 }} />
             <span>{describeAccessError(loadError, role)}</span>
+          </div>
+        )}
+
+        {weakPassword && (
+          <div
+            className="fade-slide-down"
+            style={{ ...card, marginBottom: 16, borderColor: "var(--color-warning-fg)", display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5 }}
+          >
+            <ShieldAlert size={16} color="var(--color-warning-fg)" style={{ marginTop: 1, flexShrink: 0 }} />
+            <span style={{ flex: 1, minWidth: 200 }}>
+              {describeWeakPasswordInUse(weakPassword)} You're signed in — change it under Profile when you get a moment.
+            </span>
+            <button
+              type="button"
+              className="btn-anim"
+              style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }}
+              onClick={() => setTab("profile")}
+            >
+              <Lock size={12} /> Change it
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={() => {
+                clearWeakPassword();
+                setWeakPassword(null);
+              }}
+              style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-text-faint)", padding: 2 }}
+            >
+              <X size={14} />
+            </button>
           </div>
         )}
 
@@ -5659,6 +5748,58 @@ export default function Home() {
                   <span style={{ fontSize: 12.5, color: "var(--color-success-fg)", display: "inline-flex", alignItems: "center", gap: 5 }}>
                     <CheckCircle2 size={14} /> Saved
                   </span>
+                )}
+              </form>
+            </div>
+
+            <div style={{ ...card, marginBottom: 20, borderColor: weakPassword ? "var(--color-warning-fg)" : undefined }}>
+              <SectionHeader
+                icon={Lock}
+                title="Password"
+                help="Sets the password for signing in with your email. Google sign-in and the emailed link keep working either way — an account can use all three."
+              />
+              {weakPassword && (
+                <div style={{ marginTop: 12, fontSize: 13, color: "var(--color-warning-fg)", display: "flex", gap: 6, alignItems: "flex-start" }}>
+                  <ShieldAlert size={14} style={{ marginTop: 1, flexShrink: 0 }} />
+                  {describeWeakPasswordInUse(weakPassword)}
+                </div>
+              )}
+              <form onSubmit={savePassword} style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 14, maxWidth: 380 }}>
+                <PasswordField
+                  label="New password"
+                  value={newPassword}
+                  onChange={(v) => {
+                    setNewPassword(v);
+                    setPasswordSaved(false);
+                    setPasswordError(null);
+                  }}
+                  onValidityChange={setNewPasswordOk}
+                />
+                <PasswordField
+                  label="Confirm"
+                  value={confirmPassword}
+                  onChange={(v) => {
+                    setConfirmPassword(v);
+                    setPasswordSaved(false);
+                    setPasswordError(null);
+                  }}
+                  showRules={false}
+                />
+                <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                  <button className="btn-anim" style={btn} type="submit" disabled={passwordSaving || !newPasswordOk}>
+                    {passwordSaving ? <Loader2 size={14} className="spin" /> : <Lock size={14} />}
+                    {passwordSaving ? "Saving…" : "Set password"}
+                  </button>
+                  {passwordSaved && (
+                    <span style={{ fontSize: 12.5, color: "var(--color-success-fg)", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                      <CheckCircle2 size={14} /> Password updated
+                    </span>
+                  )}
+                </div>
+                {passwordError && (
+                  <div style={{ fontSize: 13, color: "var(--color-danger-fg)", display: "flex", gap: 6, alignItems: "flex-start" }}>
+                    <AlertCircle size={14} style={{ marginTop: 1, flexShrink: 0 }} /> {passwordError}
+                  </div>
                 )}
               </form>
             </div>

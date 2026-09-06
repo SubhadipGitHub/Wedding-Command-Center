@@ -3,7 +3,9 @@
 import React, { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Loader2, Lock } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
-import { btn, card, input } from "../../lib/ui";
+import { btn, card } from "../../lib/ui";
+import PasswordField from "../PasswordField";
+import { checkPassword, describeWeakPassword, clearWeakPassword, weakPasswordReasons } from "../../lib/passwordPolicy";
 
 // Where the "set a new password" email lands. Supabase puts a recovery session
 // in the URL, which the client picks up (detectSessionInUrl), so by the time
@@ -13,6 +15,7 @@ export default function ResetPasswordPage() {
   const [ready, setReady] = useState(false);
   const [hasSession, setHasSession] = useState(false);
   const [password, setPassword] = useState("");
+  const [passwordOk, setPasswordOk] = useState(false);
   const [confirm, setConfirm] = useState("");
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState(false);
@@ -38,8 +41,9 @@ export default function ResetPasswordPage() {
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (password.length < 8) {
-      setError("Use at least 8 characters");
+    const check = checkPassword(password);
+    if (!check.ok) {
+      setError(`That password still needs ${check.missing}.`);
       return;
     }
     if (password !== confirm) {
@@ -49,8 +53,14 @@ export default function ResetPasswordPage() {
     setSaving(true);
     const { error } = await supabase.auth.updateUser({ password });
     setSaving(false);
-    if (error) setError(error.message);
-    else setDone(true);
+    if (error) {
+      const weak = weakPasswordReasons(error);
+      setError(weak ? describeWeakPassword(weak) : error.message);
+      return;
+    }
+    // Whatever was weak about the old one no longer applies.
+    clearWeakPassword();
+    setDone(true);
   }
 
   return (
@@ -80,33 +90,19 @@ export default function ResetPasswordPage() {
           </>
         ) : (
           <form onSubmit={save} style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 12 }}>
-            <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-              <span style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 5 }}>
-                <Lock size={13} /> New password
-              </span>
-              <input
-                style={input}
-                type="password"
-                required
-                minLength={8}
-                autoComplete="new-password"
-                placeholder="At least 8 characters"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </label>
-            <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-              <span style={{ fontSize: 12, color: "var(--color-text-muted)" }}>Confirm</span>
-              <input
-                style={input}
-                type="password"
-                required
-                autoComplete="new-password"
-                value={confirm}
-                onChange={(e) => setConfirm(e.target.value)}
-              />
-            </label>
-            <button className="btn-anim" style={{ ...btn, justifyContent: "center" }} type="submit" disabled={saving}>
+            <PasswordField
+              label="New password"
+              value={password}
+              onChange={setPassword}
+              onValidityChange={setPasswordOk}
+            />
+            <PasswordField label="Confirm" value={confirm} onChange={setConfirm} showRules={false} />
+            <button
+              className="btn-anim"
+              style={{ ...btn, justifyContent: "center" }}
+              type="submit"
+              disabled={saving || !passwordOk}
+            >
               {saving ? <Loader2 size={14} className="spin" /> : <Lock size={14} />} Save password
             </button>
             {error && (
