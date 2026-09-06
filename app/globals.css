@@ -405,26 +405,70 @@ table {
   .app-main {
     padding: 18px 16px 40px;
   }
-  /* Nav labels are the first thing to go when eight tabs have to share a
-     phone's width — the icons carry it, and each button keeps its title. */
+
+  /* Eight tabs never fit across a phone. They scroll rather than squeeze:
+     `flex-shrink: 0` on both the button and its icon is what makes that work
+     — without it the flex row compresses every item toward zero width, and
+     because an inline SVG shrinks on the main axis while keeping its cross
+     size, the icons collapse to 0×17 and the whole nav becomes a sliver.
+     Squeezing was tried first and did exactly that. */
+  /* Two rows rather than one: the event switcher and the account controls
+     share the top, and the tabs get the full width underneath. Crammed onto a
+     single row they were left with no space at all and scrolled to nothing. */
+  .app-sidebar {
+    overflow-x: hidden;
+    flex-wrap: wrap;
+    align-items: center;
+    padding-bottom: 4px;
+  }
+  .app-sidebar .sidebar-event {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 12px !important;
+  }
+  .app-sidebar .sidebar-nav {
+    order: 3;
+    flex-direction: row !important;
+    /* !important because the element carries an inline `flex: 1`, which sets
+       flex-basis to 0 and would otherwise keep the tabs on the top row. */
+    flex: 0 0 100% !important;
+    width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    border-top: 1px solid var(--color-border);
+    padding-top: 6px !important;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .app-sidebar .sidebar-nav::-webkit-scrollbar {
+    display: none;
+  }
   .app-sidebar .sidebar-nav .nav-item {
     flex-direction: column;
+    flex-shrink: 0;
     gap: 3px !important;
-    padding: 7px 10px !important;
+    padding: 7px 12px !important;
     font-size: 10.5px !important;
     text-align: center !important;
     white-space: nowrap;
   }
+  .app-sidebar .sidebar-nav .nav-item svg {
+    flex-shrink: 0;
+  }
+  /* The account block keeps its width so the nav is what scrolls. */
+  .app-sidebar .sidebar-footer {
+    flex-shrink: 0;
+  }
 }
 
-/* Below this the nav is icons only. */
+/* On a phone the account chip is just taking room the tabs need — the same
+   account is one tap away under Profile. */
 @media (max-width: 560px) {
-  .app-sidebar .sidebar-nav .nav-item span,
-  .app-sidebar .sidebar-nav .nav-item {
-    font-size: 0 !important;
+  .app-sidebar .sidebar-footer .account-chip {
+    display: none;
   }
-  .app-sidebar .sidebar-nav .nav-item svg {
-    font-size: initial;
+  .app-sidebar .sidebar-footer > button:last-child span {
+    display: none;
   }
 }
 

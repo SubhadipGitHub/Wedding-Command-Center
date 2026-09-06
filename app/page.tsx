@@ -691,14 +691,28 @@ function NoMatches({ colSpan, query }: { colSpan: number; query: string }) {
   );
 }
 
-function SectionHeader({ icon: Icon, title, help }: { icon: React.ComponentType<{ size?: number }>; title: string; help?: string }) {
+// Most callers put this in a `space-between` row beside a search box and an
+// action button. `flex: 1 1 260px` is what makes that row *wrap* on a narrow
+// screen instead of crushing the heading into a one-word-per-line column —
+// the basis is the width below which it takes a line of its own.
+function SectionHeader({
+  icon: Icon,
+  title,
+  help,
+}: {
+  // Widened from `{ size?: number }` so the icon can be told not to shrink;
+  // every caller passes a lucide icon, which takes both.
+  icon: React.ComponentType<{ size?: number; style?: React.CSSProperties }>;
+  title: string;
+  help?: string;
+}) {
   return (
-    <div style={{ marginBottom: 4 }}>
+    <div style={{ marginBottom: 4, flex: "1 1 260px", minWidth: 0 }}>
       <h2 style={{ fontSize: 17, margin: 0, display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--font-heading)" }}>
-        <Icon size={18} />
+        <Icon size={18} style={{ flexShrink: 0 }} />
         {title}
       </h2>
-      {help && <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", margin: "4px 0 0" }}>{help}</p>}
+      {help && <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", margin: "4px 0 0", lineHeight: 1.55 }}>{help}</p>}
     </div>
   );
 }
@@ -3152,7 +3166,7 @@ export default function Home() {
         </div>
 
         {/* Which event this deck is showing, and the way out to the others. */}
-        <div style={{ padding: "0 14px 10px" }}>
+        <div className="sidebar-event" style={{ padding: "0 14px 10px" }}>
           <button
             type="button"
             className="btn-anim"
@@ -4979,7 +4993,7 @@ export default function Home() {
             </Modal>
 
             <div style={{ ...card, marginBottom: 20 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
                 <SectionHeader icon={Store} title="Vendors" help="Wedding hall, catering, photography and the rest — with what each costs and what's been paid. Link an accommodation vendor to a booking below to carry its “check status” link across. Tick rows to bulk-edit category, platform, total cost or amount paid." />
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <SearchInput value={vendorQuery} onChange={setVendorQuery} placeholder="Search vendors, category…" width={230} />
@@ -5256,9 +5270,13 @@ export default function Home() {
               </div>
             </Modal>
 
-            <div style={{ ...card, marginBottom: 20 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
-                <SectionHeader icon={CalendarRange} title="Accommodation bookings" help="Confirmation numbers, costs and payment status for every hotel booking. Who sleeps where is on the Rooms tab." />
+            <CollapsibleSection
+              icon={CalendarRange}
+              title="Accommodation bookings"
+              subtitle="Confirmations, costs and payment status. Who sleeps where is on the Rooms tab."
+              badge={<SectionCount n={bookings.length} />}
+            >
+              <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <SearchInput value={bookingQuery} onChange={setBookingQuery} placeholder="Search hotel, vendor, date…" width={230} />
                   {canEdit && (
@@ -5504,15 +5522,15 @@ export default function Home() {
                 </table>
               </div>
               <Pager page={pagedBookings.page} totalPages={pagedBookings.totalPages} totalItems={pagedBookings.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedBookings.setPage} />
-            </div>
+            </CollapsibleSection>
 
-            <div style={card}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
-                <SectionHeader
-                  icon={MapPin}
-                  title="Hotels, addresses & maps"
-                  help="The address here is what guests get in their WhatsApp room message, and what the Map link opens. Paste a plain address or a map URL — either works."
-                />
+            <CollapsibleSection
+              icon={MapPin}
+              title="Hotels, addresses & maps"
+              subtitle="What guests get in their WhatsApp room message, and what the Map link opens."
+              badge={<SectionCount n={hotels.length} />}
+            >
+              <div style={{ display: "flex", justifyContent: "flex-end", flexWrap: "wrap", gap: 10 }}>
                 <SearchInput value={hotelQuery} onChange={setHotelQuery} placeholder="Search hotels…" width={200} />
               </div>
               <div className="scroll-x" style={{ marginTop: 14 }}>
@@ -5604,7 +5622,7 @@ export default function Home() {
                   </tbody>
                 </table>
               </div>
-            </div>
+            </CollapsibleSection>
           </div>
         )}
 
@@ -6178,6 +6196,27 @@ function Centered({ children }: { children: React.ReactNode }) {
     <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--color-bg)" }}>
       {children}
     </div>
+  );
+}
+
+// Sits in a collapsible's summary: folding a section away shouldn't also hide
+// how much is inside it.
+function SectionCount({ n }: { n: number }) {
+  return (
+    <span
+      style={{
+        fontSize: 11.5,
+        fontWeight: 600,
+        color: "var(--color-text-muted)",
+        background: "var(--color-surface-alt)",
+        border: "1px solid var(--color-border)",
+        borderRadius: 999,
+        padding: "1px 9px",
+        flexShrink: 0,
+      }}
+    >
+      {n}
+    </span>
   );
 }
 
