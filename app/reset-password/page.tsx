@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Loader2, Lock } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
 import { btn, card } from "../../lib/ui";
+import ThemeToggle from "../ThemeToggle";
 import PasswordField from "../PasswordField";
 import { checkPassword, describeWeakPassword, clearWeakPassword, weakPasswordReasons } from "../../lib/passwordPolicy";
 
@@ -65,8 +66,11 @@ export default function ResetPasswordPage() {
 
   return (
     <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--color-bg)", padding: 20 }}>
-      <div className="scale-in" style={{ ...card, width: 380, maxWidth: "100%" }}>
-        <h1 style={{ fontSize: 20, marginTop: 0, marginBottom: 6 }}>Set a new password</h1>
+      <div className="scale-in" style={{ ...card, width: 380, maxWidth: "100%", position: "relative" }}>
+        <div style={{ position: "absolute", top: 12, right: 12 }}>
+          <ThemeToggle compact />
+        </div>
+        <h1 style={{ fontSize: 20, marginTop: 0, marginBottom: 6, paddingRight: 96 }}>Set a new password</h1>
 
         {!ready ? (
           <Loader2 size={20} className="spin" color="var(--color-primary)" />

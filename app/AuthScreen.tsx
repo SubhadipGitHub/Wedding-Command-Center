@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import { btn, btnGhost, card, input } from "../lib/ui";
+import ThemeToggle from "./ThemeToggle";
 import PasswordField from "./PasswordField";
 import {
   MIN_PASSWORD_LENGTH,
@@ -176,7 +177,10 @@ export default function AuthScreen() {
 
   return (
     <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--color-bg)", padding: 20 }}>
-      <div className="scale-in" style={{ ...card, width: 380, maxWidth: "100%" }}>
+      <div className="scale-in" style={{ ...card, width: 380, maxWidth: "100%", position: "relative" }}>
+        <div style={{ position: "absolute", top: 12, right: 12 }}>
+          <ThemeToggle compact />
+        </div>
         <div style={{ textAlign: "center" }}>
           <div
             style={{
@@ -228,7 +232,7 @@ export default function AuthScreen() {
               <span style={{ height: 1, background: "var(--color-border)", flex: 1 }} />
             </div>
 
-            <div style={{ display: "flex", gap: 4, background: "var(--color-accent-light)", padding: 4, borderRadius: "var(--radius-sm)", marginBottom: 14 }}>
+            <div style={{ display: "flex", gap: 4, background: "var(--color-surface-alt)", border: "1px solid var(--color-border)", padding: 4, borderRadius: "var(--radius-sm)", marginBottom: 14 }}>
               <button type="button" style={mode === "signin" ? tabActive : tab} onClick={() => reset("signin")}>
                 Sign in
               </button>

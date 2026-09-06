@@ -12,6 +12,12 @@ export const card: React.CSSProperties = {
   boxShadow: "var(--shadow-sm)",
 };
 
+/** A card that leads a screen: more lift, and a gold hairline along the top. */
+export const cardLead: React.CSSProperties = {
+  ...card,
+  boxShadow: "var(--shadow-md)",
+};
+
 export const input: React.CSSProperties = {
   padding: "8px 10px",
   border: "1px solid var(--color-border)",
@@ -22,17 +28,22 @@ export const input: React.CSSProperties = {
   color: "var(--color-text)",
 };
 
+// The primary action. Gradient rather than a flat brand fill: it is where most
+// of this theme's colour lives, and it keeps white text legible in dark mode,
+// where `--color-primary` on its own lightens too far to sit under it.
 export const btn: React.CSSProperties = {
   padding: "8px 14px",
   borderRadius: "var(--radius-sm)",
   border: "none",
-  background: "var(--color-primary)",
-  color: "#fff",
+  background: "var(--gradient-primary)",
+  color: "var(--color-on-primary)",
   fontSize: 14,
+  fontWeight: 500,
   cursor: "pointer",
   display: "inline-flex",
   alignItems: "center",
   gap: 6,
+  boxShadow: "var(--shadow-sm)",
 };
 
 export const btnGhost: React.CSSProperties = {
@@ -40,6 +51,7 @@ export const btnGhost: React.CSSProperties = {
   background: "transparent",
   color: "var(--color-primary)",
   border: "1px solid var(--color-primary)",
+  boxShadow: "none",
 };
 
 export const th: React.CSSProperties = {

@@ -1,32 +1,166 @@
+/* ---------------------------------------------------------------------------
+   Colour, in two themes
+   ---------------------------------------------------------------------------
+   One family — deep rose-maroon and saffron gold — turned up from the muted
+   version this started as, with the vibrancy coming from gradients and depth
+   rather than from adding more hues.
+
+   Themes work in three layers, and the order matters:
+     :root                                        light, and the only place
+                                                  every token is defined
+     @media (prefers-color-scheme: dark), guarded  follows the device, unless
+       by :root:not([data-theme="light"])          the viewer chose light
+     :root[data-theme="dark"]                      the explicit choice wins
+
+   Only colour tokens are redefined for dark. Anything not listed in the dark
+   blocks keeps its :root value, so a new token is never accidentally missing
+   in one theme — it just inherits the light one until it's given a dark value.
+
+   `--color-on-primary` is text sitting on a primary-coloured fill. It exists
+   because "white on the brand colour" stops being true the moment the brand
+   colour lightens for dark mode.
+   --------------------------------------------------------------------------- */
+
 :root {
-  --color-primary: #8c1c1c;
-  --color-primary-dark: #6b1515;
-  --color-primary-light: #a83232;
-  --color-accent: #b8902e;
-  --color-accent-light: #f3e6c4;
-  --color-bg: #faf9f7;
+  color-scheme: light;
+
+  --color-primary: #a81d2e;
+  --color-primary-dark: #7d1322;
+  --color-primary-light: #c9364a;
+  --color-on-primary: #fffaf7;
+
+  --color-accent: #d99b0c;
+  --color-accent-light: #fdf0d2;
+  --color-gold-leaf: #e8b73a;
+
+  --color-bg: #fdf8f3;
   --color-surface: #ffffff;
-  --color-surface-alt: #faf7f2;
-  --color-border: #e8e3db;
-  --color-text: #201d1a;
-  --color-text-muted: #6b6660;
-  --color-text-faint: #a39d94;
-  --color-success-bg: #e3f3e3;
-  --color-success-fg: #1e6b1e;
-  --color-warning-bg: #fff2d9;
-  --color-warning-fg: #8a6100;
-  --color-danger-bg: #f4e3e3;
-  --color-danger-fg: #8c1c1c;
+  --color-surface-alt: #fbf5ee;
+  --color-border: #ecdfd2;
+
+  --color-text: #211a17;
+  --color-text-muted: #6b5f57;
+  --color-text-faint: #a3948a;
+
+  --color-success-bg: #e2f4e4;
+  --color-success-fg: #1a6b2c;
+  --color-warning-bg: #fdf0d2;
+  --color-warning-fg: #8a5f00;
+  --color-danger-bg: #fbe6e6;
+  --color-danger-fg: #b0202f;
+
+  /* Depth: the backdrop behind a modal, and the wash under a hovered nav row. */
+  --color-overlay: rgba(33, 26, 23, 0.5);
+  --color-nav-hover: rgba(168, 29, 46, 0.08);
+
+  /* Gradients. Kept to headers, heroes and primary fills — everywhere else
+     stays flat, which is what stops this reading as a 2011 web app. */
+  --gradient-hero: linear-gradient(135deg, #7d1322 0%, #a81d2e 48%, #d97706 100%);
+  --gradient-primary: linear-gradient(135deg, #a81d2e 0%, #c2410c 100%);
+  --gradient-gold: linear-gradient(135deg, #d99b0c 0%, #e8b73a 100%);
+  /* A hairline of gold along the top of a raised surface. */
+  --sheen-gold: linear-gradient(90deg, transparent, rgba(232, 183, 58, 0.55), transparent);
+
+  --shadow-sm: 0 1px 2px rgba(33, 26, 23, 0.06);
+  --shadow-md: 0 4px 16px rgba(33, 26, 23, 0.09);
+  --shadow-lg: 0 14px 38px rgba(33, 26, 23, 0.16);
+
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 16px;
-  --shadow-sm: 0 1px 2px rgba(32, 29, 26, 0.05);
-  --shadow-md: 0 4px 14px rgba(32, 29, 26, 0.07);
-  --shadow-lg: 0 12px 34px rgba(32, 29, 26, 0.12);
   --font-heading: var(--font-fraunces), Georgia, "Times New Roman", serif;
   --font-body: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --transition-fast: 140ms ease;
   --transition-base: 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* The dark palette, written once and applied from both selectors below.
+   Warm near-black rather than grey — the gold has nothing to sit against on a
+   neutral dark, and the whole thing goes cold. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --color-primary: #d94a5f;
+    --color-primary-dark: #a81d2e;
+    --color-primary-light: #f07a8c;
+    --color-on-primary: #fffaf7;
+
+    --color-accent: #f0b32e;
+    --color-accent-light: #3b2c14;
+    --color-gold-leaf: #f0c95a;
+
+    --color-bg: #16110f;
+    --color-surface: #211a17;
+    --color-surface-alt: #2b211d;
+    --color-border: #3d2e29;
+
+    --color-text: #f6ece4;
+    --color-text-muted: #bcaca0;
+    --color-text-faint: #8c7c72;
+
+    --color-success-bg: #16301d;
+    --color-success-fg: #7ddb92;
+    --color-warning-bg: #3b2c10;
+    --color-warning-fg: #f0c460;
+    --color-danger-bg: #3b1a1d;
+    --color-danger-fg: #f08a99;
+
+    --color-overlay: rgba(0, 0, 0, 0.66);
+    --color-nav-hover: rgba(217, 74, 95, 0.14);
+
+    --gradient-hero: linear-gradient(135deg, #5e0e1a 0%, #96182a 48%, #b45309 100%);
+    --gradient-primary: linear-gradient(135deg, #96182a 0%, #a3390c 100%);
+    --gradient-gold: linear-gradient(135deg, #b8860b 0%, #d9a520 100%);
+    --sheen-gold: linear-gradient(90deg, transparent, rgba(240, 201, 90, 0.4), transparent);
+
+    /* Shadows do almost nothing on a dark ground, so depth comes from a
+       lifted surface colour plus a deeper, wider shadow. */
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 4px 18px rgba(0, 0, 0, 0.5);
+    --shadow-lg: 0 16px 44px rgba(0, 0, 0, 0.62);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --color-primary: #d94a5f;
+  --color-primary-dark: #a81d2e;
+  --color-primary-light: #f07a8c;
+  --color-on-primary: #fffaf7;
+
+  --color-accent: #f0b32e;
+  --color-accent-light: #3b2c14;
+  --color-gold-leaf: #f0c95a;
+
+  --color-bg: #16110f;
+  --color-surface: #211a17;
+  --color-surface-alt: #2b211d;
+  --color-border: #3d2e29;
+
+  --color-text: #f6ece4;
+  --color-text-muted: #bcaca0;
+  --color-text-faint: #8c7c72;
+
+  --color-success-bg: #16301d;
+  --color-success-fg: #7ddb92;
+  --color-warning-bg: #3b2c10;
+  --color-warning-fg: #f0c460;
+  --color-danger-bg: #3b1a1d;
+  --color-danger-fg: #f08a99;
+
+  --color-overlay: rgba(0, 0, 0, 0.66);
+  --color-nav-hover: rgba(217, 74, 95, 0.14);
+
+  --gradient-hero: linear-gradient(135deg, #5e0e1a 0%, #96182a 48%, #b45309 100%);
+  --gradient-primary: linear-gradient(135deg, #96182a 0%, #a3390c 100%);
+  --gradient-gold: linear-gradient(135deg, #b8860b 0%, #d9a520 100%);
+  --sheen-gold: linear-gradient(90deg, transparent, rgba(240, 201, 90, 0.4), transparent);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 18px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 16px 44px rgba(0, 0, 0, 0.62);
 }
 
 * {
@@ -158,7 +292,7 @@ table {
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 .nav-item:hover {
-  background: rgba(140, 28, 28, 0.07);
+  background: var(--color-nav-hover);
 }
 
 .table-row {
@@ -264,9 +398,55 @@ table {
     margin-top: 0 !important;
     width: auto !important;
   }
+  /* The theme control sits inline with the account rather than stacked. */
+  .app-sidebar .sidebar-theme {
+    margin-top: 0 !important;
+  }
   .app-main {
     padding: 18px 16px 40px;
   }
+  /* Nav labels are the first thing to go when eight tabs have to share a
+     phone's width — the icons carry it, and each button keeps its title. */
+  .app-sidebar .sidebar-nav .nav-item {
+    flex-direction: column;
+    gap: 3px !important;
+    padding: 7px 10px !important;
+    font-size: 10.5px !important;
+    text-align: center !important;
+    white-space: nowrap;
+  }
+}
+
+/* Below this the nav is icons only. */
+@media (max-width: 560px) {
+  .app-sidebar .sidebar-nav .nav-item span,
+  .app-sidebar .sidebar-nav .nav-item {
+    font-size: 0 !important;
+  }
+  .app-sidebar .sidebar-nav .nav-item svg {
+    font-size: initial;
+  }
+}
+
+/* ---- fluid page rhythm ----------------------------------------------------
+   Padding and gaps scale with the viewport instead of stepping at one
+   breakpoint, so the layout stays comfortable at tablet widths too. */
+@media (min-width: 861px) {
+  .app-main {
+    padding: clamp(20px, 2.6vw, 34px) clamp(20px, 3vw, 40px) 60px;
+  }
+}
+
+/* Nothing should ever push the page sideways. */
+html,
+body {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+img,
+svg,
+video {
+  max-width: 100%;
 }
 
 /* horizontal scroll containers should never bleed outside their card */
@@ -314,7 +494,7 @@ table {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(32, 29, 26, 0.45);
+  background: var(--color-overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -546,9 +726,10 @@ table {
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 .view-toggle-btn.active {
-  background: var(--color-primary);
-  color: #fff;
+  background: var(--gradient-primary);
+  color: var(--color-on-primary);
   font-weight: 600;
+  box-shadow: var(--shadow-sm);
 }
 
 /* ---- sidebar account chip (opens the Profile tab) ---- */
@@ -577,4 +758,156 @@ table {
   .app-main table {
     font-size: 12.5px;
   }
+}
+
+/* ---------------------------------------------------------------------------
+   Depth
+   ---------------------------------------------------------------------------
+   The vibrancy in this theme comes from gradients and lift, not from extra
+   hues — so it is deliberately confined to the few places that anchor a
+   screen. Everything else stays flat.
+   --------------------------------------------------------------------------- */
+
+/* A header, hero or banner: the full maroon→saffron sweep, with a gold
+   hairline along the bottom edge. */
+.surface-hero {
+  background: var(--gradient-hero);
+  color: var(--color-on-primary);
+  position: relative;
+}
+.surface-hero::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--sheen-gold);
+}
+
+/* A primary action. Flat colour is kept as the fallback so a button that
+   somehow misses the class is still legible rather than transparent. */
+.btn-gradient {
+  background: var(--gradient-primary);
+  color: var(--color-on-primary);
+  border: none;
+}
+.btn-gradient:hover:not(:disabled) {
+  box-shadow: var(--shadow-md);
+  filter: saturate(1.12);
+}
+
+/* A raised card: a gold hairline across the top, used sparingly on the cards
+   that lead a screen rather than on every card. */
+.card-lift {
+  position: relative;
+  overflow: hidden;
+  box-shadow: var(--shadow-md);
+}
+.card-lift::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--sheen-gold);
+}
+
+/* The active nav row. Gradient rather than a flat brand fill, for the same
+   contrast reason as the segmented control above. */
+.nav-item.active {
+  background: var(--gradient-primary);
+  color: var(--color-on-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+/* ---------------------------------------------------------------------------
+   Collapsible section
+   ---------------------------------------------------------------------------
+   Used to fold long stretches of a tab away on small screens. Built on
+   <details>/<summary> so it keeps keyboard and screen-reader behaviour for
+   free, and still works if JavaScript hasn't hydrated yet.
+   --------------------------------------------------------------------------- */
+.collapsible {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.collapsible + .collapsible {
+  margin-top: 12px;
+}
+.collapsible > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14.5px;
+  list-style: none;
+  user-select: none;
+  transition: background var(--transition-fast);
+}
+.collapsible > summary::-webkit-details-marker {
+  display: none;
+}
+.collapsible > summary:hover {
+  background: var(--color-surface-alt);
+}
+.collapsible > summary .chevron {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--color-text-faint);
+  transition: transform var(--transition-base);
+}
+.collapsible[open] > summary {
+  border-bottom: 1px solid var(--color-border);
+}
+.collapsible[open] > summary .chevron {
+  transform: rotate(180deg);
+}
+.collapsible-body {
+  padding: 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .collapsible > summary .chevron {
+    transition: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Theme toggle
+   --------------------------------------------------------------------------- */
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  padding: 2px;
+  background: var(--color-surface-alt);
+  gap: 1px;
+}
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: var(--color-text-faint);
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.theme-toggle-btn:hover {
+  color: var(--color-text);
+}
+.theme-toggle-btn[aria-pressed="true"] {
+  background: var(--color-surface);
+  color: var(--color-primary);
+  box-shadow: var(--shadow-sm);
 }

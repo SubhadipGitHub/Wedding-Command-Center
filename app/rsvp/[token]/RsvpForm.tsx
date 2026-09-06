@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
 import { CheckCircle2, Loader2, AlertCircle, HeartHandshake, Pencil, Users, Utensils } from "lucide-react";
+import ThemeToggle from "../../ThemeToggle";
 import CategoryArt from "./CategoryArt";
 import EventCards, { type EventRow } from "./EventCards";
 import StayCard, { type RoomRow } from "./StayCard";
@@ -69,10 +70,14 @@ const WINDOW_END = "2026-12-16";
 const shell: React.CSSProperties = {
   minHeight: "100vh",
   background: "var(--color-bg)",
-  padding: "32px 16px 64px",
+  padding: "clamp(16px, 4vw, 32px) clamp(12px, 4vw, 24px) 64px",
   display: "flex",
   justifyContent: "center",
+  position: "relative",
 };
+// `--rsvp-card-pad` is declared here and read back by the hero's negative
+// margin, so the banner reaches the card's edges at every width without the
+// two numbers being kept in sync by hand.
 const card: React.CSSProperties = {
   width: "100%",
   maxWidth: 680,
@@ -80,7 +85,9 @@ const card: React.CSSProperties = {
   border: "1px solid var(--color-border)",
   borderRadius: "var(--radius-lg)",
   boxShadow: "var(--shadow-md)",
-  padding: "28px 26px",
+  ["--rsvp-card-pad" as any]: "clamp(16px, 5vw, 26px)",
+  padding: "var(--rsvp-card-pad)",
+  overflow: "hidden",
 };
 const label: React.CSSProperties = {
   display: "block",
@@ -107,8 +114,8 @@ const btnPrimary: React.CSSProperties = {
   padding: "12px 16px",
   border: "none",
   borderRadius: "var(--radius-sm)",
-  background: "var(--color-primary)",
-  color: "#fff",
+  background: "var(--gradient-primary)",
+  color: "var(--color-on-primary)",
   fontSize: 15,
   fontWeight: 600,
   fontFamily: "var(--font-body)",
@@ -274,18 +281,42 @@ export default function RsvpForm({ token }: { token: string }) {
   // Header and the "invitation for" card are the same in both views, so the
   // page never appears to jump when a guest switches between them.
   const header = (
-    <div style={{ textAlign: "center", marginBottom: 22 }}>
-      <HeartHandshake size={26} style={{ color: "var(--color-primary)" }} />
-      <h1 style={{ fontFamily: "var(--font-heading)", fontSize: 26, margin: "10px 0 4px" }}>Subhadip &amp; Sneha</h1>
-      <div style={{ color: "var(--color-text-muted)", fontSize: 14.5 }}>10–13 December 2026 · Kolkata</div>
+    <div
+      className="surface-hero rsvp-hero"
+      style={{
+        textAlign: "center",
+        margin: "calc(-1 * var(--rsvp-card-pad)) calc(-1 * var(--rsvp-card-pad)) 22px",
+        padding: "26px 20px 22px",
+        borderRadius: "var(--radius-lg) var(--radius-lg) 0 0",
+        position: "relative",
+      }}
+    >
+      <div style={{ position: "absolute", top: 12, right: 12 }}>
+        <ThemeToggle compact />
+      </div>
+      <HeartHandshake size={26} style={{ color: "var(--color-gold-leaf)" }} />
+      <h1
+        style={{
+          fontFamily: "var(--font-heading)",
+          fontSize: "clamp(22px, 6vw, 28px)",
+          margin: "10px 0 4px",
+          color: "var(--color-on-primary)",
+        }}
+      >
+        Subhadip &amp; Sneha
+      </h1>
+      <div style={{ color: "rgba(255, 250, 247, 0.82)", fontSize: "clamp(13px, 3.5vw, 15px)" }}>
+        10–13 December 2026 · Kolkata
+      </div>
       {daysToGo !== null && (
         <div
           className="fade-in"
           style={{
             display: "inline-block",
-            marginTop: 10,
-            background: "var(--color-accent-light)",
-            color: "var(--color-primary)",
+            marginTop: 12,
+            background: "rgba(255, 250, 247, 0.16)",
+            border: "1px solid rgba(232, 183, 58, 0.5)",
+            color: "var(--color-on-primary)",
             borderRadius: 999,
             padding: "4px 13px",
             fontSize: 12.5,
@@ -478,8 +509,8 @@ export default function RsvpForm({ token }: { token: string }) {
                   cursor: "pointer",
                   fontFamily: "var(--font-body)",
                   border: `1px solid ${status === s ? "var(--color-primary)" : "var(--color-border)"}`,
-                  background: status === s ? "var(--color-primary)" : "var(--color-surface)",
-                  color: status === s ? "#fff" : "var(--color-text)",
+                  background: status === s ? "var(--gradient-primary)" : "var(--color-surface)",
+                  color: status === s ? "var(--color-on-primary)" : "var(--color-text)",
                 }}
               >
                 {s === "confirmed" ? "Joyfully accept" : "Regretfully decline"}
