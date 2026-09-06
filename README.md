@@ -14,7 +14,7 @@ https://wedding-command-center-orcin.vercel.app
 
 - Next.js 16.3.4, App Router, single client component (`app/page.tsx`)
 - Supabase Postgres + Auth — Google sign-in, email + password, or a magic link. Row Level Security is keyed on event membership (see "Events, sharing and permissions")
-- lucide-react icons, self-hosted Fraunces + Inter fonts, CSS-custom-property design tokens in `app/globals.css`
+- lucide-react icons, self-hosted Fraunces + Inter fonts, CSS-custom-property design tokens in `app/globals.css` (see "Theme and colour")
 - Deployed on Vercel, team `subhadipgithubs-projects`, project `wedding-command-deck`
 
 ## Local development
@@ -48,6 +48,8 @@ Two things the server tells us that the app surfaces:
 - `app/page.tsx` — the signed-in application (Overview, Calendar, Rooms, Events, Guests, Vendors, Sharing, Profile)
 - `app/AuthScreen.tsx` — sign in / create account: Google, email + password, magic link, password reset
 - `app/PasswordField.tsx` — password input with a live rule checklist and a show/hide toggle
+- `app/ThemeToggle.tsx` — light / match-device / dark, on every screen
+- `app/CollapsibleSection.tsx` — a foldable block, open on desktop and folded on phones
 - `app/reset-password/page.tsx` — where the "set a new password" email lands
 - `app/EventPicker.tsx` — choose which event to open, or start a new one
 - `app/MembersPanel.tsx` — the Sharing tab: who can reach this event and what they may do
@@ -57,6 +59,7 @@ Two things the server tells us that the app surfaces:
 - `lib/supabaseClient.ts` — Supabase client setup
 - `lib/eventAccess.ts` — the role vocabulary and the capability checks the UI uses
 - `lib/passwordPolicy.ts` — the password rules, and the mapping from Supabase's weak-password reasons to something readable
+- `lib/theme.ts` — the theme choice, its storage, and the pre-paint script that stops a flash
 - `lib/ui.ts` — the inline styles shared between `page.tsx` and the components above
 
 ## Data model (Supabase)
@@ -65,6 +68,35 @@ Two things the server tells us that the app surfaces:
 - `timeline_events` is one row per ceremony, keyed by the same slug stored in `guests.events_invited`. Alongside the venue/date/dress-code detail it carries `hero_image_url` — a link to a hosted photo that becomes the banner for that ceremony on the guest's RSVP page. Leave it blank and the page draws its own illustration for the ceremony instead.
 - A guest is linked to a room through their **party**: the Rooms tab assigns `parties` to numbered slots in `room_assignments`, and `guests.party_id` is what ties a person to that. (An older per-guest path sets `room_assignments.guest_id` directly; both are honoured.) `hotels.location` is free text — either an address or a pasted map link — and both the admin and the guest page turn it into a Maps URL at render time.
 - `room_blocks_archived_20260901` is a leftover archive table from an earlier per-date booking model — safe to drop once the range-booking model has been in use a while
+
+## Theme and colour
+
+One family — deep rose-maroon and saffron gold. The vibrancy comes from **gradients and depth** rather than from extra hues, and it is deliberately confined to the few places that anchor a screen: page heroes, the RSVP banner, primary buttons, the active nav row and selected states. Everything else stays flat, which is what stops it reading as a 2011 web app.
+
+Tokens live in `app/globals.css` and nothing else defines a colour — the whole app, the RSVP portal and its hand-drawn SVG illustrations included, resolves through them. That is why dark mode was mostly a token swap rather than a rewrite.
+
+### The three layers
+
+```
+:root                                     light; the only place every token is defined
+@media (prefers-color-scheme: dark)       follows the device...
+  :root:not([data-theme="light"])         ...unless the viewer chose light
+:root[data-theme="dark"]                  an explicit choice wins in both directions
+```
+
+Only colour tokens are redefined for dark, so a newly added token is never silently missing in one theme — it inherits the light value until given a dark one.
+
+`--color-on-primary` is text sitting on a primary-coloured fill. It exists because "white on the brand colour" stops being true once the brand colour lightens for dark mode. For the same reason, every fill that carries on-primary text uses `--gradient-primary` (which stays deep in both themes) rather than flat `--color-primary` (which does not).
+
+### Choosing a theme
+
+`ThemeToggle` is a three-way control — light / match my device / dark — in the sign-in card, the RSVP banner, the reset-password card and the deck sidebar. "Match my device" is the default and stores nothing; an explicit choice goes to `localStorage` under `wcd.theme`, per browser rather than per account, since a guest opening an RSVP link has no account.
+
+`THEME_INIT_SCRIPT` (in `lib/theme.ts`) is inlined into `<head>` by the root layout and runs before the first paint, so someone who chose dark never sees a white flash. It is wrapped in a total try/catch — a throw there would block the page — and failing just falls back to following the device.
+
+### Collapsible sections
+
+`app/CollapsibleSection.tsx` wraps `<details>`/`<summary>`, so keyboard and screen-reader behaviour come for free and the content is in the HTML before hydration. The default differs by screen: **open on desktop, folded below 860px**, decided once on mount and then left to the reader — reopening on resize would fight whatever they had just chosen.
 
 ## Events, sharing and permissions
 

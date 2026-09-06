@@ -5,6 +5,8 @@ import { supabase } from "../lib/supabaseClient";
 import { card, input, btn, btnGhost, th, td } from "../lib/ui";
 import AuthScreen from "./AuthScreen";
 import PasswordField from "./PasswordField";
+import ThemeToggle from "./ThemeToggle";
+import CollapsibleSection from "./CollapsibleSection";
 import EventPicker from "./EventPicker";
 import MembersPanel from "./MembersPanel";
 import {
@@ -689,14 +691,28 @@ function NoMatches({ colSpan, query }: { colSpan: number; query: string }) {
   );
 }
 
-function SectionHeader({ icon: Icon, title, help }: { icon: React.ComponentType<{ size?: number }>; title: string; help?: string }) {
+// Most callers put this in a `space-between` row beside a search box and an
+// action button. `flex: 1 1 260px` is what makes that row *wrap* on a narrow
+// screen instead of crushing the heading into a one-word-per-line column —
+// the basis is the width below which it takes a line of its own.
+function SectionHeader({
+  icon: Icon,
+  title,
+  help,
+}: {
+  // Widened from `{ size?: number }` so the icon can be told not to shrink;
+  // every caller passes a lucide icon, which takes both.
+  icon: React.ComponentType<{ size?: number; style?: React.CSSProperties }>;
+  title: string;
+  help?: string;
+}) {
   return (
-    <div style={{ marginBottom: 4 }}>
+    <div style={{ marginBottom: 4, flex: "1 1 260px", minWidth: 0 }}>
       <h2 style={{ fontSize: 17, margin: 0, display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--font-heading)" }}>
-        <Icon size={18} />
+        <Icon size={18} style={{ flexShrink: 0 }} />
         {title}
       </h2>
-      {help && <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", margin: "4px 0 0" }}>{help}</p>}
+      {help && <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", margin: "4px 0 0", lineHeight: 1.55 }}>{help}</p>}
     </div>
   );
 }
@@ -885,7 +901,7 @@ function Avatar({ name, seed, size = 32, email, ring }: { name: string; seed: st
         position: "relative",
         overflow: "hidden",
         background: color,
-        color: "#fff",
+        color: "var(--color-on-primary)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -3150,7 +3166,7 @@ export default function Home() {
         </div>
 
         {/* Which event this deck is showing, and the way out to the others. */}
-        <div style={{ padding: "0 14px 10px" }}>
+        <div className="sidebar-event" style={{ padding: "0 14px 10px" }}>
           <button
             type="button"
             className="btn-anim"
@@ -3198,8 +3214,9 @@ export default function Home() {
                   padding: "9px 12px",
                   borderRadius: "var(--radius-sm)",
                   border: "none",
-                  background: active ? "var(--color-primary)" : "transparent",
-                  color: active ? "#fff" : "var(--color-text)",
+                  background: active ? "var(--gradient-primary)" : "transparent",
+                  color: active ? "var(--color-on-primary)" : "var(--color-text)",
+                  boxShadow: active ? "var(--shadow-sm)" : "none",
                   fontSize: 13.5,
                   fontWeight: active ? 600 : 500,
                   cursor: "pointer",
@@ -3229,6 +3246,9 @@ export default function Home() {
               </span>
             </span>
           </button>
+          <div className="sidebar-theme" style={{ display: "flex", justifyContent: "center", marginTop: 10 }}>
+            <ThemeToggle />
+          </div>
           <button
             className="btn-anim"
             style={{ ...btnGhost, width: "100%", justifyContent: "center", marginTop: 8 }}
@@ -3241,33 +3261,49 @@ export default function Home() {
 
       <main className="app-main">
         {dataLoaded && (
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 22, flexWrap: "wrap", gap: 12 }}>
-            <div className="fade-in">
+          <div
+            className="surface-hero fade-in page-hero"
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "flex-start",
+              marginBottom: 22,
+              flexWrap: "wrap",
+              gap: 12,
+              padding: "clamp(16px, 3vw, 22px) clamp(16px, 3vw, 24px)",
+              borderRadius: "var(--radius-md)",
+              boxShadow: "var(--shadow-md)",
+            }}
+          >
+            <div>
               <h1
                 style={{
-                  fontSize: 25,
+                  fontSize: "clamp(20px, 4vw, 26px)",
                   margin: 0,
                   display: "flex",
                   alignItems: "center",
                   gap: 10,
+                  color: "var(--color-on-primary)",
                 }}
               >
                 <activeNav.icon size={22} />
                 {activeNav.label}
               </h1>
-              <p style={{ color: "var(--color-text-muted)", fontSize: 13, marginTop: 6, maxWidth: 540 }}>{activeNav.help}</p>
+              <p style={{ color: "rgba(255, 250, 247, 0.8)", fontSize: 13, marginTop: 6, maxWidth: 540, lineHeight: 1.55 }}>
+                {activeNav.help}
+              </p>
             </div>
             {countdown && (
               <div
-                className="fade-in"
                 style={{
                   display: "flex",
                   alignItems: "center",
                   gap: 6,
                   padding: "7px 14px",
                   borderRadius: 999,
-                  background: "var(--color-accent-light)",
-                  color: "var(--color-primary-dark)",
+                  background: "rgba(255, 250, 247, 0.16)",
+                  border: "1px solid rgba(232, 183, 58, 0.5)",
+                  color: "var(--color-on-primary)",
                   fontSize: 12.5,
                   fontWeight: 600,
                   whiteSpace: "nowrap",
@@ -4957,7 +4993,7 @@ export default function Home() {
             </Modal>
 
             <div style={{ ...card, marginBottom: 20 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
                 <SectionHeader icon={Store} title="Vendors" help="Wedding hall, catering, photography and the rest — with what each costs and what's been paid. Link an accommodation vendor to a booking below to carry its “check status” link across. Tick rows to bulk-edit category, platform, total cost or amount paid." />
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <SearchInput value={vendorQuery} onChange={setVendorQuery} placeholder="Search vendors, category…" width={230} />
@@ -5234,9 +5270,13 @@ export default function Home() {
               </div>
             </Modal>
 
-            <div style={{ ...card, marginBottom: 20 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
-                <SectionHeader icon={CalendarRange} title="Accommodation bookings" help="Confirmation numbers, costs and payment status for every hotel booking. Who sleeps where is on the Rooms tab." />
+            <CollapsibleSection
+              icon={CalendarRange}
+              title="Accommodation bookings"
+              subtitle="Confirmations, costs and payment status. Who sleeps where is on the Rooms tab."
+              badge={<SectionCount n={bookings.length} />}
+            >
+              <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <SearchInput value={bookingQuery} onChange={setBookingQuery} placeholder="Search hotel, vendor, date…" width={230} />
                   {canEdit && (
@@ -5482,15 +5522,15 @@ export default function Home() {
                 </table>
               </div>
               <Pager page={pagedBookings.page} totalPages={pagedBookings.totalPages} totalItems={pagedBookings.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedBookings.setPage} />
-            </div>
+            </CollapsibleSection>
 
-            <div style={card}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
-                <SectionHeader
-                  icon={MapPin}
-                  title="Hotels, addresses & maps"
-                  help="The address here is what guests get in their WhatsApp room message, and what the Map link opens. Paste a plain address or a map URL — either works."
-                />
+            <CollapsibleSection
+              icon={MapPin}
+              title="Hotels, addresses & maps"
+              subtitle="What guests get in their WhatsApp room message, and what the Map link opens."
+              badge={<SectionCount n={hotels.length} />}
+            >
+              <div style={{ display: "flex", justifyContent: "flex-end", flexWrap: "wrap", gap: 10 }}>
                 <SearchInput value={hotelQuery} onChange={setHotelQuery} placeholder="Search hotels…" width={200} />
               </div>
               <div className="scroll-x" style={{ marginTop: 14 }}>
@@ -5582,7 +5622,7 @@ export default function Home() {
                   </tbody>
                 </table>
               </div>
-            </div>
+            </CollapsibleSection>
           </div>
         )}
 
@@ -5843,7 +5883,7 @@ export default function Home() {
                         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                           <span style={{ fontWeight: 600, fontSize: 14.5 }}>{t.name}</span>
                           {t.is_active && (
-                            <span style={{ fontSize: 11.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.4, background: "var(--color-primary)", color: "#fff", borderRadius: 999, padding: "2px 9px" }}>
+                            <span style={{ fontSize: 11.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.4, background: "var(--gradient-primary)", color: "var(--color-on-primary)", borderRadius: 999, padding: "2px 9px" }}>
                               Active
                             </span>
                           )}
@@ -5892,13 +5932,12 @@ export default function Home() {
               </div>
             </div>
 
-            <div style={{ ...card, marginBottom: 20 }}>
-              <SectionHeader
-                icon={Sparkles}
-                title="Your Gravatar"
-                help="The picture above comes from Gravatar, matched to your sign-in email. Guests and parties elsewhere in the deck use generated identicons instead — no email needed."
-              />
-              <div style={{ display: "flex", gap: 16, alignItems: "center", marginTop: 14, flexWrap: "wrap" }}>
+            <CollapsibleSection
+              icon={Sparkles}
+              title="Your Gravatar"
+              subtitle="Where the picture above comes from"
+            >
+              <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
                 <Avatar name={displayName} seed={accountEmail} email={accountEmail} size={56} />
                 <div style={{ fontSize: 13, color: "var(--color-text-muted)", maxWidth: 460 }}>
                   Set or change the photo at{" "}
@@ -5913,19 +5952,25 @@ export default function Home() {
                   using <strong>{accountEmail}</strong>, then reload this page.
                 </div>
               </div>
-            </div>
+              <p style={{ fontSize: 12.5, color: "var(--color-text-faint)", margin: "12px 0 0", lineHeight: 1.6 }}>
+                Guests and parties elsewhere in the deck use generated identicons instead — no email needed.
+              </p>
+            </CollapsibleSection>
 
             {dataLoaded && (
-              <div style={card}>
-                <SectionHeader icon={ListChecks} title="What you're looking after" help="A quick count of everything currently in the deck." />
-                <div className="stat-grid stat-grid-5" style={{ marginTop: 14, marginBottom: 0 }}>
+              <CollapsibleSection
+                icon={ListChecks}
+                title="What you're looking after"
+                subtitle="A quick count of everything currently in the deck"
+              >
+                <div className="stat-grid stat-grid-5" style={{ marginBottom: 0 }}>
                   <Tile label="Guests" value={guests.length} />
                   <Tile label="Parties" value={parties.length} />
                   <Tile label="Bookings" value={bookings.length} />
                   <Tile label="Rooms booked" value={totals.roomsBooked} />
                   <Tile label="Vendors" value={vendors.length} />
                 </div>
-              </div>
+              </CollapsibleSection>
             )}
           </div>
         )}
@@ -6151,6 +6196,27 @@ function Centered({ children }: { children: React.ReactNode }) {
     <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--color-bg)" }}>
       {children}
     </div>
+  );
+}
+
+// Sits in a collapsible's summary: folding a section away shouldn't also hide
+// how much is inside it.
+function SectionCount({ n }: { n: number }) {
+  return (
+    <span
+      style={{
+        fontSize: 11.5,
+        fontWeight: 600,
+        color: "var(--color-text-muted)",
+        background: "var(--color-surface-alt)",
+        border: "1px solid var(--color-border)",
+        borderRadius: 999,
+        padding: "1px 9px",
+        flexShrink: 0,
+      }}
+    >
+      {n}
+    </span>
   );
 }
 
