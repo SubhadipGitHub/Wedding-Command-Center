@@ -7,12 +7,18 @@ import {
   HeartHandshake,
   KeyRound,
   Loader2,
-  Lock,
   Mail,
   Sparkles,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import { btn, btnGhost, card, input } from "../lib/ui";
+import PasswordField from "./PasswordField";
+import {
+  MIN_PASSWORD_LENGTH,
+  describeWeakPassword,
+  rememberWeakPassword,
+  weakPasswordReasons,
+} from "../lib/passwordPolicy";
 
 // Three ways in, all landing on the same Supabase session:
 //
@@ -37,6 +43,7 @@ export default function AuthScreen() {
   const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordOk, setPasswordOk] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState<null | "google" | "password" | "magic" | "reset">(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,7 +84,6 @@ export default function AuthScreen() {
     setBusy("password");
     try {
       if (mode === "signup") {
-        if (password.length < 8) throw new Error("Use at least 8 characters for your password");
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password,
@@ -94,10 +100,21 @@ export default function AuthScreen() {
           setPassword("");
         }
       } else {
-        const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
         if (error) throw error;
+        // A password that no longer meets the project's rules still signs in —
+        // Supabase reports it alongside the session rather than refusing. This
+        // screen is about to unmount, so the nudge is left for the app to raise.
+        if (data.weakPassword?.reasons?.length) rememberWeakPassword(data.weakPassword.reasons);
       }
     } catch (err: any) {
+      // The server has the last word on password strength, and it explains
+      // itself better than "weak password" does.
+      const weak = weakPasswordReasons(err);
+      if (weak) {
+        setError(describeWeakPassword(weak));
+        return;
+      }
       const raw = err?.message || String(err);
       setError(
         raw.toLowerCase().includes("invalid login credentials")
@@ -249,24 +266,25 @@ export default function AuthScreen() {
           </label>
 
           {mode !== "reset" && (
-            <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-              <span style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 5 }}>
-                <Lock size={13} /> Password
-              </span>
-              <input
-                style={input}
-                type="password"
-                required
-                minLength={mode === "signup" ? 8 : undefined}
-                autoComplete={mode === "signup" ? "new-password" : "current-password"}
-                placeholder={mode === "signup" ? "At least 8 characters" : "••••••••"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </label>
+            // Signing in is not the moment to grade someone's existing
+            // password, so the checklist is only shown while creating one.
+            <PasswordField
+              label="Password"
+              value={password}
+              onChange={setPassword}
+              onValidityChange={setPasswordOk}
+              showRules={mode === "signup"}
+              autoComplete={mode === "signup" ? "new-password" : "current-password"}
+              placeholder={mode === "signup" ? `At least ${MIN_PASSWORD_LENGTH} characters` : "••••••••"}
+            />
           )}
 
-          <button className="btn-anim" style={{ ...btn, justifyContent: "center", marginTop: 2 }} type="submit" disabled={busy !== null}>
+          <button
+            className="btn-anim"
+            style={{ ...btn, justifyContent: "center", marginTop: 2 }}
+            type="submit"
+            disabled={busy !== null || (mode === "signup" && !passwordOk)}
+          >
             {busy === "password" || busy === "reset" ? <Loader2 size={14} className="spin" /> : <KeyRound size={14} />}
             {mode === "reset" ? "Email me a reset link" : mode === "signup" ? "Create account" : "Sign in"}
           </button>
