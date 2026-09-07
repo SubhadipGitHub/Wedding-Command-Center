@@ -18,8 +18,10 @@ import {
 } from "../../../lib/transport";
 import {
   AlertCircle,
+  Camera,
   CheckCircle2,
   Delete,
+  Gauge,
   Loader2,
   LogOut,
   MapPin,
@@ -30,11 +32,22 @@ import {
   RefreshCw,
   ShieldAlert,
   Clock,
+  Trash2,
+  User,
   Users2,
   Wifi,
   WifiOff,
   XCircle,
 } from "lucide-react";
+import { oneOf, useStickyState } from "../../../lib/sticky";
+import { fileToSquareDataUrl } from "../../../lib/photo";
+import DriverPhoto from "../../components/DriverPhoto";
+import {
+  NotificationBell,
+  useAudioUnlock,
+  useChangeAlerts,
+  useNotificationFeed,
+} from "../../components/Notifications";
 
 // The driver's phone. Everything here goes through the SECURITY DEFINER
 // functions in 20260913_transport_fleet.sql — this page never touches a table
@@ -55,6 +68,10 @@ type DriverMe = {
   /** Names the broadcast channel the family's map listens on. Absent until
       20260915 is applied, and the console falls back to durable pings alone. */
   event_id?: string | null;
+  /** The driver's own photograph, which the guest waiting for them also sees.
+      Absent until 20260917 is applied — the Profile tab then says so rather
+      than failing on save. */
+  photo_url?: string | null;
 };
 
 type QueuedPoint = { lat: number; lng: number; t: string };
@@ -219,6 +236,25 @@ export default function DriverConsole({ token }: { token: string }) {
   const [tripPin, setTripPin] = useState("");
   const [tripBusy, setTripBusy] = useState(false);
 
+  // Trips or profile. Remembered per link, so a phone that reloads itself in
+  // a pocket comes back where the driver left it rather than at the top.
+  const [view, setView] = useStickyState<"trips" | "profile">(
+    `wcd.driver.view.${token}`,
+    "trips",
+    oneOf("trips", "profile")
+  );
+
+  // profile photo
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+
+  // The bell, its feed and its chime. Scoped to this link: two drivers sharing
+  // a phone don't share a list, and the driver's own alerts don't follow them
+  // into a guest link opened in the same browser.
+  const feed = useNotificationFeed(`driver.${token}`);
+  useAudioUnlock();
+
   // The reporting intervals below read the fix through a ref rather than
   // closing over the state. Depending on `fix` restarted both timers on every
   // GPS update, and watchPosition fires far more often than either interval —
@@ -368,6 +404,117 @@ export default function DriverConsole({ token }: { token: string }) {
     const t = setInterval(refresh, 30000);
     return () => clearInterval(t);
   }, [session, refresh]);
+
+  // ---- what's worth interrupting a driver for -------------------------------
+  // The runsheet already refreshes itself every thirty seconds, silently. These
+  // are the three changes a driver cannot afford to notice late: a trip they
+  // have been given, a trip taken away from them, and an answer to the override
+  // they asked for. Everything else stays on the page without a sound.
+  useChangeAlerts<ManifestRide>({
+    items: rides,
+    enabled: !!session && !!me,
+    keyOf: (r) => r.ride_id,
+    signatureOf: (r) => `${r.status}|${r.override_status}`,
+    describe: (r, previous) => {
+      const when = formatRideTime(r.scheduled_time);
+      const where = r.pickup_name || "your pickup point";
+      if (previous === null) {
+        // Only a genuinely new job. A trip already under way when the page
+        // loaded arrives here too, and announcing that would be a lie.
+        if (r.status !== "SCHEDULED") return null;
+        return {
+          id: `ride:${r.ride_id}:new`,
+          title: "New trip assigned",
+          body: `${when} · ${where}${r.guest_names ? ` · ${r.guest_names}` : ""}`,
+          tone: "info",
+        };
+      }
+      if (r.status === "CANCELLED") {
+        return {
+          id: `ride:${r.ride_id}:cancelled`,
+          title: "Trip cancelled",
+          body: `${when} · ${where}. You don't need to go.`,
+          tone: "alert",
+        };
+      }
+      const [wasStatus, wasOverride] = previous.split("|");
+      if (r.override_status !== wasOverride && r.override_status === "APPROVED") {
+        return {
+          id: `ride:${r.ride_id}:override-approved`,
+          title: "Override approved",
+          body: `The family has unlocked ${when}. You can start or finish from where you are.`,
+          tone: "success",
+        };
+      }
+      if (r.override_status !== wasOverride && r.override_status === "DENIED") {
+        return {
+          id: `ride:${r.ride_id}:override-denied`,
+          title: "Override refused",
+          body: `${when} still has to be started at ${where}.`,
+          tone: "alert",
+        };
+      }
+      // Status changes the driver made themselves — they tapped the button, so
+      // chiming at them about it would be telling them what they just did.
+      void wasStatus;
+      return null;
+    },
+    onNotice: feed.push,
+  });
+
+  // ---- profile photo -------------------------------------------------------
+  // Shrunk on the phone before it goes anywhere (lib/photo.ts): the original
+  // is never uploaded, and what the guest receives is a 320px square.
+  async function pickPhoto(file: File | null | undefined) {
+    if (!file || !session) return;
+    setPhotoError(null);
+    setPhotoBusy(true);
+    let dataUrl: string;
+    try {
+      dataUrl = await fileToSquareDataUrl(file);
+    } catch (e: any) {
+      setPhotoBusy(false);
+      setPhotoError(e?.message || "We couldn't read that photo.");
+      return;
+    }
+    const { data, error: rpcError } = await supabase.rpc("driver_set_photo", {
+      p_session: session,
+      p_photo: dataUrl,
+    });
+    setPhotoBusy(false);
+    if (rpcError) {
+      // The likeliest cause by far is that 20260917 hasn't been applied yet,
+      // which is the family's job and not something the driver can act on.
+      setPhotoError(
+        /driver_set_photo/i.test(rpcError.message || "")
+          ? "Photos aren't switched on for this wedding yet. Ask the family."
+          : rpcError.message
+      );
+      return;
+    }
+    if (data === false) {
+      setPhotoError("Your session has ended. Please enter your PIN again.");
+      return;
+    }
+    setMe((prev) => (prev ? { ...prev, photo_url: dataUrl } : prev));
+    setNotice("Photo saved. Your guests will see this when you're on your way.");
+  }
+
+  async function removePhoto() {
+    if (!session) return;
+    setPhotoError(null);
+    setPhotoBusy(true);
+    const { error: rpcError } = await supabase.rpc("driver_set_photo", {
+      p_session: session,
+      p_photo: null,
+    });
+    setPhotoBusy(false);
+    if (rpcError) {
+      setPhotoError(rpcError.message);
+      return;
+    }
+    setMe((prev) => (prev ? { ...prev, photo_url: null } : prev));
+  }
 
   // ---- breadcrumb queue ----------------------------------------------------
   const queueKey = useCallback((rideId: string) => `wcd_route_q:${rideId}`, []);
@@ -790,7 +937,15 @@ export default function DriverConsole({ token }: { token: string }) {
         {/* header */}
         <div style={{ ...card, marginBottom: 14, padding: "16px 18px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
-            <div style={{ minWidth: 0 }}>
+            <button
+              type="button"
+              onClick={() => setView("profile")}
+              title="Your profile"
+              style={{ background: "none", border: "none", padding: 0, cursor: "pointer", flexShrink: 0 }}
+            >
+              <DriverPhoto name={me?.name || "Driver"} photoUrl={me?.photo_url} size={44} />
+            </button>
+            <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ fontFamily: "var(--font-heading)", fontSize: 19 }}>{me?.name || "Driver"}</div>
               <div style={{ fontSize: 13, color: "var(--color-text-muted)", marginTop: 2 }}>
                 {me?.vehicle_name || "No vehicle assigned"}
@@ -833,31 +988,55 @@ export default function DriverConsole({ token }: { token: string }) {
                   : "Waiting for GPS — the family can't see you yet"}
               </div>
             </div>
-            <button
-              type="button"
-              className="btn-anim"
-              onClick={signOut}
-              style={{
-                background: "none",
-                border: "1px solid var(--color-border)",
-                borderRadius: "var(--radius-sm)",
-                padding: "6px 10px",
-                cursor: "pointer",
-                color: "var(--color-text-muted)",
-                fontFamily: "var(--font-body)",
-                fontSize: 12.5,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-                flexShrink: 0,
-              }}
-            >
-              <LogOut size={13} /> Sign out
-            </button>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+              <NotificationBell feed={feed} label="Your alerts" />
+              <button
+                type="button"
+                className="btn-anim"
+                onClick={signOut}
+                style={{
+                  background: "none",
+                  border: "1px solid var(--color-border)",
+                  borderRadius: "var(--radius-sm)",
+                  padding: "6px 10px",
+                  cursor: "pointer",
+                  color: "var(--color-text-muted)",
+                  fontFamily: "var(--font-body)",
+                  fontSize: 12.5,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                }}
+              >
+                <LogOut size={13} /> Sign out
+              </button>
+            </div>
           </div>
         </div>
 
-        {shifts.length > 0 && (
+        {/* Two screens, remembered across a reload — see lib/sticky.ts. */}
+        <div className="subtab-row" style={{ marginBottom: 14 }}>
+          <button
+            type="button"
+            className={`subtab-btn${view === "trips" ? " active" : ""}`}
+            onClick={() => setView("trips")}
+          >
+            <Navigation size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+            Your trips
+            {rides.filter((r) => r.status !== "CANCELLED").length > 0 &&
+              ` (${rides.filter((r) => r.status !== "CANCELLED").length})`}
+          </button>
+          <button
+            type="button"
+            className={`subtab-btn${view === "profile" ? " active" : ""}`}
+            onClick={() => setView("profile")}
+          >
+            <User size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+            Profile
+          </button>
+        </div>
+
+        {view === "trips" && shifts.length > 0 && (
           <div style={{ ...card, marginBottom: 14, padding: "13px 16px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13.5 }}>
               <Clock size={15} style={{ color: "var(--color-primary)", flexShrink: 0 }} />
@@ -882,7 +1061,7 @@ export default function DriverConsole({ token }: { token: string }) {
           </div>
         )}
 
-        {pingError && (
+        {view === "trips" && pingError && (
           <div
             style={{
               ...card,
@@ -901,7 +1080,7 @@ export default function DriverConsole({ token }: { token: string }) {
           </div>
         )}
 
-        {gpsError && (
+        {view === "trips" && gpsError && (
           <div
             style={{
               ...card,
@@ -943,7 +1122,7 @@ export default function DriverConsole({ token }: { token: string }) {
         )}
 
         {/* PIN sheet for starting a trip */}
-        {pinForRide && (
+        {view === "trips" && pinForRide && (
           <div style={{ ...card, marginBottom: 14 }}>
             <div style={{ textAlign: "center", marginBottom: 18 }}>
               <h2 style={{ fontFamily: "var(--font-heading)", fontSize: 19, margin: "0 0 4px" }}>
@@ -969,6 +1148,134 @@ export default function DriverConsole({ token }: { token: string }) {
           </div>
         )}
 
+        {view === "profile" && (
+          <>
+            {/* Who the guest is looking for.
+                The photograph is the whole point of this screen: the PIN
+                handshake settles who gets in the car, but only after the guest
+                has already walked up to a stranger in a car park. Taken here,
+                on the phone the driver is holding, and shrunk on the device —
+                the full-size original never leaves it. */}
+            <div style={{ ...card, marginBottom: 14, textAlign: "center" }}>
+              <div style={{ display: "flex", justifyContent: "center", marginBottom: 12 }}>
+                <DriverPhoto name={me?.name || "Driver"} photoUrl={me?.photo_url} size={120} ring />
+              </div>
+              <div style={{ fontFamily: "var(--font-heading)", fontSize: 21 }}>{me?.name || "Driver"}</div>
+              <div style={{ fontSize: 13.5, color: "var(--color-text-muted)", marginTop: 3 }}>
+                {me?.vehicle_name || "No vehicle assigned"}
+                {me?.vehicle_plate ? ` · ${me.vehicle_plate}` : ""}
+                {me?.seats ? ` · ${me.seats} seats` : ""}
+              </div>
+              {me?.phone && (
+                <div style={{ fontSize: 13, color: "var(--color-text-faint)", marginTop: 3 }}>{me.phone}</div>
+              )}
+
+              <p style={{ fontSize: 13, color: "var(--color-text-muted)", lineHeight: 1.55, margin: "14px 0 0" }}>
+                Your guests see this photo on their invitation once you&apos;re on your way, so they know
+                who to look for. Face the camera, somewhere bright.
+              </p>
+
+              {photoError && (
+                <div
+                  style={{
+                    marginTop: 12,
+                    padding: "10px 12px",
+                    borderRadius: "var(--radius-sm)",
+                    background: "var(--color-danger-bg)",
+                    color: "var(--color-danger-fg)",
+                    fontSize: 13.5,
+                    display: "flex",
+                    gap: 8,
+                    alignItems: "center",
+                    textAlign: "left",
+                  }}
+                >
+                  <AlertCircle size={16} style={{ flexShrink: 0 }} /> {photoError}
+                </div>
+              )}
+
+              {/* `capture="user"` opens the front camera straight away on a
+                  phone and is ignored on a laptop, which falls back to a file
+                  picker — one control, both hands. */}
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/*"
+                capture="user"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  // Cleared so choosing the same file twice still fires.
+                  e.target.value = "";
+                  pickPhoto(file);
+                }}
+              />
+              <button
+                type="button"
+                className="btn-anim"
+                style={{ ...btnPrimary, marginTop: 14 }}
+                disabled={photoBusy}
+                onClick={() => photoInputRef.current?.click()}
+              >
+                {photoBusy ? <Loader2 size={17} className="spin" /> : <Camera size={17} />}
+                {photoBusy ? "Saving…" : me?.photo_url ? "Take a new photo" : "Take your photo"}
+              </button>
+              {me?.photo_url && !photoBusy && (
+                <button
+                  type="button"
+                  className="btn-anim"
+                  style={{ ...btnOutline, marginTop: 10, color: "var(--color-danger-fg)", borderColor: "var(--color-danger-fg)" }}
+                  onClick={removePhoto}
+                >
+                  <Trash2 size={15} /> Remove photo
+                </button>
+              )}
+            </div>
+
+            <div style={{ ...card, marginBottom: 14 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14 }}>
+                <Gauge size={16} style={{ color: "var(--color-primary)", flexShrink: 0 }} />
+                <span>
+                  <strong>{Number(me?.total_kms_completed || 0).toFixed(1)} km</strong> driven for this wedding
+                </span>
+              </div>
+            </div>
+
+            <div style={{ ...card, marginBottom: 14 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: shifts.length ? 10 : 0 }}>
+                <Clock size={16} style={{ color: "var(--color-primary)", flexShrink: 0 }} />
+                <span style={{ fontFamily: "var(--font-heading)", fontSize: 16 }}>Your hours</span>
+              </div>
+              {shifts.length === 0 ? (
+                <div style={{ fontSize: 13.5, color: "var(--color-text-muted)" }}>
+                  No hours set — the family can call on you any time.
+                </div>
+              ) : (
+                shifts.map((sh) => (
+                  <div
+                    key={`${sh.work_date}-${sh.start_time}`}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: 10,
+                      fontSize: 13.5,
+                      padding: "6px 0",
+                      borderBottom: "1px solid var(--color-surface-alt)",
+                      color: sh.work_date === istToday() ? "var(--color-text)" : "var(--color-text-muted)",
+                      fontWeight: sh.work_date === istToday() ? 600 : 400,
+                    }}
+                  >
+                    <span>{formatShiftDate(sh.work_date)}</span>
+                    <span>{formatShift(sh.start_time, sh.end_time)}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </>
+        )}
+
+        {view === "trips" && (
+          <>
         {/* manifest */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "0 4px 10px" }}>
           <h2 style={{ fontFamily: "var(--font-heading)", fontSize: 17, margin: 0 }}>Your trips</h2>
@@ -1222,6 +1529,8 @@ export default function DriverConsole({ token }: { token: string }) {
         >
           Keep this page open while you drive. It records your route even without signal.
         </p>
+          </>
+        )}
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
 import { CheckCircle2, Loader2, AlertCircle, HeartHandshake, Pencil, Users, Utensils, Car } from "lucide-react";
 import ThemeToggle from "../../ThemeToggle";
@@ -8,6 +8,14 @@ import CategoryArt from "./CategoryArt";
 import TravelTab from "./TravelTab";
 import EventCards, { type EventRow } from "./EventCards";
 import StayCard, { type RoomRow } from "./StayCard";
+import { oneOf, useStickyState } from "../../../lib/sticky";
+import { RIDE_STATUS_LABELS, type GuestRide } from "../../../lib/transport";
+import {
+  NotificationBell,
+  useAudioUnlock,
+  useChangeAlerts,
+  useNotificationFeed,
+} from "../../components/Notifications";
 
 // The only data this page can ever see is the single row behind the token in
 // the URL — it goes through the rsvp_lookup / rsvp_submit SECURITY DEFINER
@@ -140,7 +148,25 @@ export default function RsvpForm({ token }: { token: string }) {
   // back to the form when they want to change something.
   const [editing, setEditing] = useState(false);
   // A guest who is coming can also book their airport/station cab from here.
-  const [pane, setPane] = useState<"details" | "travel">("details");
+  // Which half of the invitation they were reading. Remembered per link, so a
+  // guest watching their cab who pulls to refresh does not land back on the
+  // details they filled in a week ago. See lib/sticky.ts.
+  const [pane, setPane] = useStickyState<"details" | "travel">(
+    `wcd.rsvp.pane.${token}`,
+    "details",
+    oneOf("details", "travel")
+  );
+
+  // The guest's rides live here rather than in TravelTab, because the whole
+  // point of an alert is that they are not looking at the travel tab when it
+  // arrives. TravelTab is handed this list and asks for a reload after it books
+  // or cancels; it still owns the pickup points, the booking window and the map.
+  const [rides, setRides] = useState<GuestRide[]>([]);
+  const [ridesLoading, setRidesLoading] = useState(true);
+  const [ridesError, setRidesError] = useState<string | null>(null);
+
+  const feed = useNotificationFeed(`guest.${token}`);
+  useAudioUnlock();
 
   // form state
   const [status, setStatus] = useState<"confirmed" | "declined">("confirmed");
@@ -199,6 +225,123 @@ export default function RsvpForm({ token }: { token: string }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  // ---- the guest's cabs, and telling them when one moves --------------------
+  // Only for a guest who said they are coming: nobody else can book a car, so
+  // polling for them would be a request every thirty seconds that can only ever
+  // return nothing.
+  const watchingRides = row?.rsvp_status === "confirmed";
+
+  const loadRides = useCallback(async () => {
+    const { data, error: rpcError } = await supabase.rpc("rsvp_transport_lookup", { p_token: token });
+    if (rpcError) {
+      setRidesError("We couldn't load your travel details right now.");
+    } else {
+      setRidesError(null);
+      setRides((data as GuestRide[]) || []);
+    }
+    setRidesLoading(false);
+  }, [token]);
+
+  useEffect(() => {
+    if (!watchingRides) return;
+    loadRides();
+    const t = setInterval(loadRides, 30000);
+    return () => clearInterval(t);
+  }, [watchingRides, loadRides]);
+
+  // A ride the guest called off themselves. `rsvp_transport_lookup` doesn't
+  // return cancelled rides, so their own cancellation looks exactly like the
+  // family cancelling on them — and being told "your cab was cancelled" one
+  // second after tapping Cancel is the app repeating you back at yourself.
+  const selfCancelled = useRef<Set<string>>(new Set());
+  const noteSelfCancel = useCallback((rideId: string) => {
+    selfCancelled.current.add(rideId);
+  }, []);
+
+  useChangeAlerts<GuestRide>({
+    items: rides,
+    enabled: watchingRides && !ridesLoading,
+    keyOf: (r) => r.ride_id,
+    signatureOf: (r) => `${r.status}|${r.driver_name || ""}|${r.vehicle_plate || ""}`,
+    describe: (r, previous) => {
+      const driver = [r.driver_name, r.vehicle_name, r.vehicle_plate].filter(Boolean).join(" · ");
+      if (previous === null) {
+        // A car that was found for them. "Looking for a driver" is not news —
+        // they have just pressed the button and the page already says so.
+        if (r.status !== "SCHEDULED") return null;
+        return {
+          id: `ride:${r.ride_id}:assigned`,
+          title: "Your cab is booked",
+          body: driver || "A driver has been assigned to you.",
+          tone: "success",
+        };
+      }
+      const [wasStatus, wasDriver] = previous.split("|");
+      if (r.status !== wasStatus) {
+        switch (r.status) {
+          case "SCHEDULED":
+            return {
+              id: `ride:${r.ride_id}:assigned`,
+              title: "Driver assigned",
+              body: driver || "A driver has been assigned to you.",
+              tone: "success",
+            };
+          case "EN_ROUTE":
+            return {
+              id: `ride:${r.ride_id}:en-route`,
+              title: "Your driver is on the way",
+              body: `${r.driver_name || "Your driver"} is coming to ${r.pickup_name || "your pickup point"}. Have your PIN ready.`,
+              tone: "success",
+            };
+          case "IN_PROGRESS":
+            return {
+              id: `ride:${r.ride_id}:started`,
+              title: "You're on your way",
+              body: `To ${r.dropoff_name || "your destination"}.`,
+              tone: "info",
+            };
+          default:
+            // COMPLETED and anything new: the card says it, and it is not
+            // something the guest needs to be interrupted for.
+            return null;
+        }
+      }
+      if (r.driver_name && r.driver_name !== wasDriver) {
+        return {
+          id: `ride:${r.ride_id}:driver:${r.driver_name}`,
+          title: "Your driver has changed",
+          body: driver,
+          tone: "info",
+        };
+      }
+      return null;
+    },
+    describeRemoved: (rideId, previous) => {
+      if (selfCancelled.current.has(rideId)) {
+        selfCancelled.current.delete(rideId);
+        return null;
+      }
+      const [wasStatus] = previous.split("|");
+      return {
+        id: `ride:${rideId}:cancelled`,
+        title: "Your cab was cancelled",
+        body:
+          wasStatus === "EN_ROUTE"
+            ? "The driver has been called back. Please book another when you're ready."
+            : "Book another whenever you need one.",
+        tone: "alert",
+      };
+    },
+    onNotice: feed.push,
+  });
+
+  // A cab that is actually moving, for the badge on the travel tab — the one
+  // thing worth pulling a guest out of the details pane for.
+  const liveRide = useMemo(
+    () => rides.find((r) => r.status === "EN_ROUTE" || r.status === "IN_PROGRESS") || null,
+    [rides]
+  );
 
   const celebrationName = eventRows.find((e) => e.parent_name)?.parent_name || null;
   const outOfStation = !!row?.out_of_station;
@@ -297,6 +440,13 @@ export default function RsvpForm({ token }: { token: string }) {
       <div style={{ position: "absolute", top: 12, right: 12 }}>
         <ThemeToggle compact />
       </div>
+      {/* Only for a guest who is coming: they are the only ones with a cab to
+          be told about, and a bell that can never ring is furniture. */}
+      {row?.rsvp_status === "confirmed" && (
+        <div style={{ position: "absolute", top: 12, left: 12 }}>
+          <NotificationBell feed={feed} align="left" label="Travel updates" />
+        </div>
+      )}
       <HeartHandshake size={26} style={{ color: "var(--color-gold-leaf)" }} />
       <h1
         style={{
@@ -378,12 +528,37 @@ export default function RsvpForm({ token }: { token: string }) {
               >
                 <Car size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
                 Travel &amp; cab
+                {/* A car actually moving for them, so the tab says so from the
+                    other pane rather than only once they open it. */}
+                {liveRide && (
+                  <span
+                    className="pulse-soft"
+                    style={{
+                      display: "inline-block",
+                      width: 7,
+                      height: 7,
+                      borderRadius: "50%",
+                      background: "var(--color-success-fg)",
+                      marginLeft: 6,
+                      verticalAlign: "middle",
+                    }}
+                    title={RIDE_STATUS_LABELS[liveRide.status]}
+                  />
+                )}
               </button>
             </div>
           )}
 
           {coming && pane === "travel" ? (
-            <TravelTab token={token} maxParty={MAX_PARTY} />
+            <TravelTab
+              token={token}
+              maxParty={MAX_PARTY}
+              rides={rides}
+              ridesLoading={ridesLoading}
+              ridesError={ridesError}
+              reloadRides={loadRides}
+              onSelfCancel={noteSelfCancel}
+            />
           ) : (
           <>
           <div

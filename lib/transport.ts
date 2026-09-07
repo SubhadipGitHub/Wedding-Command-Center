@@ -52,6 +52,10 @@ export type Driver = {
   is_active: boolean;
   total_kms_completed: number;
   notes: string | null;
+  /** The driver's own photograph — a downscaled `data:` URL taken in the
+      console, or an https link. Null until they set one, and absent entirely
+      on a project where 20260917 hasn't been applied. */
+  photo_url?: string | null;
 };
 
 export type DriverLocation = {
@@ -99,6 +103,9 @@ export type GuestRide = {
   vehicle_name: string | null;
   vehicle_plate: string | null;
   can_track: boolean;
+  /** So the guest knows which of forty white sedans is theirs before they
+      walk up to it. Optional — absent until 20260917 is applied. */
+  driver_photo_url?: string | null;
 };
 
 /** One row of driver_manifest. Note: no PIN — the guest reads that out. */

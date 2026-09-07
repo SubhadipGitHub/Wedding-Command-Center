@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { supabase } from "../../../lib/supabaseClient";
 import type { LatLng } from "../../../lib/geo";
+import DriverPhoto from "../../components/DriverPhoto";
 import {
   formatRideTime,
   formatShiftDate,
@@ -101,9 +102,32 @@ const rideCard: React.CSSProperties = {
 // maxParty is only the ceiling on the picker. The real limit is the guest's
 // invited_count, which rsvp_ride_request clamps to server-side - the RSVP page
 // deliberately never tells a guest how many seats were set aside for them.
-export default function TravelTab({ token, maxParty }: { token: string; maxParty: number }) {
+//
+// The rides themselves are owned by RsvpForm, not by this tab: alerts about a
+// cab have to keep arriving while the guest is reading the other pane, and this
+// component is unmounted then. What stays here is everything only the booking
+// form needs — pickup points, the bookable window, what's free nearby — plus
+// the live map.
+export default function TravelTab({
+  token,
+  maxParty,
+  rides,
+  ridesLoading,
+  ridesError,
+  reloadRides,
+  onSelfCancel,
+}: {
+  token: string;
+  maxParty: number;
+  rides: GuestRide[];
+  ridesLoading: boolean;
+  ridesError: string | null;
+  reloadRides: () => void;
+  /** Tells the page a cancellation was the guest's own, so it doesn't announce
+      it back to them as though the family had done it. */
+  onSelfCancel: (rideId: string) => void;
+}) {
   const [loading, setLoading] = useState(true);
-  const [rides, setRides] = useState<GuestRide[]>([]);
   const [locations, setLocations] = useState<AuthorizedLocation[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -127,16 +151,10 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
   const [driverPos, setDriverPos] = useState<Record<string, LatLng>>({});
 
   const load = useCallback(async () => {
-    const [ridesRes, locRes, winRes] = await Promise.all([
-      supabase.rpc("rsvp_transport_lookup", { p_token: token }),
+    const [locRes, winRes] = await Promise.all([
       supabase.rpc("transport_locations", { p_token: token }),
       supabase.rpc("transport_booking_window", { p_token: token }),
     ]);
-    if (ridesRes.error) {
-      setError("We couldn't load your travel details right now.");
-    } else {
-      setRides((ridesRes.data as GuestRide[]) || []);
-    }
     setLocations((locRes.data as AuthorizedLocation[]) || []);
     if (!winRes.error) {
       setWindow((Array.isArray(winRes.data) ? winRes.data[0] : winRes.data) as BookingWindow | null);
@@ -146,7 +164,9 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 30000);
+    // Pickup points and the booking window change when the family edits them,
+    // which is rare — the rides themselves are polled by the page above.
+    const t = setInterval(load, 120000);
     return () => clearInterval(t);
   }, [load]);
 
@@ -275,7 +295,7 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
     setWhen("");
     setRef("");
     setParty(1);
-    load();
+    reloadRides();
   }
 
   /** PENDING_DISPATCH and SCHEDULED are cancellable without anyone having
@@ -303,10 +323,11 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
     if (rpcError) setError(rpcError.message);
     else if (data === false)
       setError("That cab couldn't be cancelled — your driver may have already started the trip.");
-    load();
+    else onSelfCancel(r.ride_id);
+    reloadRides();
   }
 
-  if (loading) {
+  if (loading || ridesLoading) {
     return (
       <div style={{ textAlign: "center", padding: "40px 0", color: "var(--color-text-muted)" }}>
         <Loader2 size={20} className="spin" />
@@ -316,7 +337,7 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
 
   return (
     <div>
-      {error && (
+      {(error || ridesError) && (
         <div
           style={{
             display: "flex",
@@ -330,7 +351,7 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
             marginBottom: 16,
           }}
         >
-          <AlertCircle size={16} style={{ flexShrink: 0 }} /> {error}
+          <AlertCircle size={16} style={{ flexShrink: 0 }} /> {error || ridesError}
         </div>
       )}
 
@@ -389,7 +410,16 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start" }}>
-                  <div style={{ minWidth: 0 }}>
+                  {/* The face to look for. Set by the driver in their own
+                      console; falls back to their initials on the brand
+                      gradient when they haven't taken one. */}
+                  <DriverPhoto
+                    name={r.driver_name}
+                    photoUrl={r.driver_photo_url}
+                    size={54}
+                    ring={r.can_track}
+                  />
+                  <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: 12, color: "var(--color-text-muted)" }}>Your driver</div>
                     <div style={{ fontWeight: 600, fontSize: 15 }}>{r.driver_name}</div>
                     <div style={{ fontSize: 13, color: "var(--color-text-muted)", marginTop: 2 }}>

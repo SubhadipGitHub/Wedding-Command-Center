@@ -22,6 +22,13 @@ import {
   usePagedList,
 } from "./components/ui";
 import TransportTab from "./components/TransportTab";
+import {
+  NotificationBell,
+  useAudioUnlock,
+  useNotificationFeed,
+} from "./components/Notifications";
+import { useDeckAlerts } from "./components/useDeckAlerts";
+import { oneOf, useStickyState } from "../lib/sticky";
 import AuthScreen from "./AuthScreen";
 import PasswordField from "./PasswordField";
 import ThemeToggle from "./ThemeToggle";
@@ -880,8 +887,11 @@ export default function Home() {
   const [gaRoomLabel, setGaRoomLabel] = useState("");
   const [gaNotes, setGaNotes] = useState("");
 
-  // tabs
-  const [tab, setTab] = useState<
+  // tabs. Remembered per account (lib/sticky.ts) so a reload — or a laptop that
+  // slept through the afternoon — comes back to the tab that was being worked
+  // on rather than to Rooms. Scoped to the account rather than to the event:
+  // the tabs are the same everywhere, and "where was I" is about the person.
+  const [tab, setTab] = useStickyState<
     | "overview"
     | "calendar"
     | "rooms"
@@ -891,10 +901,18 @@ export default function Home() {
     | "transport"
     | "sharing"
     | "profile"
-  >("rooms");
+  >(
+    session?.user?.id ? `wcd.tab.${session.user.id}` : null,
+    "rooms",
+    oneOf("overview", "calendar", "rooms", "events", "guests", "vendors", "transport", "sharing", "profile")
+  );
 
   // Rooms tab: floor-plan map (default) vs. compact occupancy list
-  const [roomView, setRoomView] = useState<"map" | "list">("map");
+  const [roomView, setRoomView] = useStickyState<"map" | "list">(
+    session?.user?.id ? `wcd.rooms.view.${session.user.id}` : null,
+    "map",
+    oneOf("map", "list")
+  );
 
   // search boxes (one per long table)
   const [roomQuery, setRoomQuery] = useState("");
@@ -1126,6 +1144,17 @@ export default function Home() {
   const activeEvent = useMemo(() => events.find((e) => e.id === activeEventId) || null, [events, activeEventId]);
   const role: EventRole | null = activeEvent?.role ?? null;
   const canEdit = canWrite(role);
+
+  // ---- the bell ------------------------------------------------------------
+  // Per account and per event: two weddings in one deck should not pool their
+  // alerts, and a shared laptop should not hand one family the other's.
+  const feed = useNotificationFeed(
+    session?.user?.id && activeEventId ? `admin.${session.user.id}.${activeEventId}` : null
+  );
+  useAudioUnlock();
+  // Watched from the shell rather than from the Transport tab, so a guest
+  // booking a cab is heard while the family is in the middle of the guest list.
+  useDeckAlerts({ eventId: activeEventId, enabled: !!session && !!activeEventId, push: feed.push });
 
   useEffect(() => {
     if (session && activeEventId) loadAll();
@@ -3029,25 +3058,28 @@ export default function Home() {
                 {activeNav.help}
               </p>
             </div>
-            {countdown && (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 6,
-                  padding: "7px 14px",
-                  borderRadius: 999,
-                  background: "rgba(255, 250, 247, 0.16)",
-                  border: "1px solid rgba(232, 183, 58, 0.5)",
-                  color: "var(--color-on-primary)",
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                <Clock3 size={14} /> {countdown}
-              </div>
-            )}
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              {countdown && (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "7px 14px",
+                    borderRadius: 999,
+                    background: "rgba(255, 250, 247, 0.16)",
+                    border: "1px solid rgba(232, 183, 58, 0.5)",
+                    color: "var(--color-on-primary)",
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  <Clock3 size={14} /> {countdown}
+                </div>
+              )}
+              <NotificationBell feed={feed} label="Alerts" />
+            </div>
           </div>
         )}
 
