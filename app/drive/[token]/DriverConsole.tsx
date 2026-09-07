@@ -1,0 +1,962 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { supabase } from "../../../lib/supabaseClient";
+import { checkGeofence, formatDistance, type LatLng } from "../../../lib/geo";
+import {
+  formatRideTime,
+  navigationUrl,
+  rideStatusColors,
+  RIDE_STATUS_LABELS,
+  type ManifestRide,
+} from "../../../lib/transport";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Delete,
+  Loader2,
+  LogOut,
+  MapPin,
+  Navigation,
+  Phone,
+  RefreshCw,
+  ShieldAlert,
+  Users2,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
+
+// The driver's phone. Everything here goes through the SECURITY DEFINER
+// functions in 20260913_transport_fleet.sql — this page never touches a table
+// directly, and the anon key it uses can read none of them.
+//
+// Trip start/end are gated twice: the geofence check below is for instant
+// feedback in the driver's hand, and driver_start_trip / driver_end_trip run
+// the same check in Postgres, which is what actually decides.
+
+type DriverMe = {
+  driver_id: string;
+  name: string;
+  phone: string | null;
+  vehicle_name: string | null;
+  vehicle_plate: string | null;
+  seats: number | null;
+  total_kms_completed: number;
+};
+
+type QueuedPoint = { lat: number; lng: number; t: string };
+
+const PING_INTERVAL_MS = 15000; // durable upsert into driver_locations
+const BROADCAST_INTERVAL_MS = 3000; // low-latency nudge to the admin map
+const FLUSH_INTERVAL_MS = 20000; // breadcrumb queue flush
+const SESSION_KEY = "wcd_driver_session";
+
+const shell: React.CSSProperties = {
+  minHeight: "100vh",
+  background: "var(--color-bg)",
+  padding: "20px 16px 32px",
+  display: "flex",
+  justifyContent: "center",
+};
+const card: React.CSSProperties = {
+  width: "100%",
+  maxWidth: 560,
+  background: "var(--color-surface)",
+  border: "1px solid var(--color-border)",
+  borderRadius: "var(--radius-lg)",
+  boxShadow: "var(--shadow-md)",
+  padding: "22px 20px",
+};
+const label: React.CSSProperties = {
+  display: "block",
+  fontSize: 12,
+  fontWeight: 600,
+  letterSpacing: 0.3,
+  textTransform: "uppercase",
+  color: "var(--color-text-muted)",
+  marginBottom: 6,
+};
+const btnPrimary: React.CSSProperties = {
+  width: "100%",
+  padding: "14px 16px",
+  border: "none",
+  borderRadius: "var(--radius-sm)",
+  background: "var(--gradient-primary)",
+  color: "var(--color-on-primary)",
+  fontSize: 15.5,
+  fontWeight: 600,
+  fontFamily: "var(--font-body)",
+  cursor: "pointer",
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: 8,
+};
+const btnOutline: React.CSSProperties = {
+  ...btnPrimary,
+  background: "transparent",
+  color: "var(--color-primary)",
+  border: "1px solid var(--color-primary)",
+};
+
+function PinPad({
+  value,
+  onChange,
+  onSubmit,
+  disabled,
+}: {
+  value: string;
+  // A state setter, not a plain callback: every update below is computed from
+  // the previous value. Reading the `value` prop instead would drop digits when
+  // a driver taps quickly, because React batches the renders and each handler
+  // would close over the same stale string.
+  onChange: React.Dispatch<React.SetStateAction<string>>;
+  onSubmit: () => void;
+  disabled?: boolean;
+}) {
+  const press = (d: string) => {
+    if (disabled) return;
+    onChange((prev) => (prev.length >= 4 ? prev : prev + d));
+  };
+  return (
+    <>
+      <div className="pin-display">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className={`pin-dot${value[i] ? " filled" : ""}`}>
+            {value[i] ? "•" : ""}
+          </div>
+        ))}
+      </div>
+      <div className="pin-pad">
+        {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
+          <button key={d} type="button" className="pin-key" onClick={() => press(d)} disabled={disabled}>
+            {d}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="pin-key muted"
+          onClick={() => onChange("")}
+          disabled={disabled}
+        >
+          Clear
+        </button>
+        <button type="button" className="pin-key" onClick={() => press("0")} disabled={disabled}>
+          0
+        </button>
+        <button
+          type="button"
+          className="pin-key muted"
+          onClick={() => onChange((prev) => prev.slice(0, -1))}
+          disabled={disabled}
+          aria-label="Backspace"
+        >
+          <Delete size={18} />
+        </button>
+      </div>
+      <div style={{ marginTop: 20 }}>
+        <button
+          type="button"
+          className="btn-anim"
+          style={btnPrimary}
+          onClick={onSubmit}
+          disabled={disabled || value.length !== 4}
+        >
+          {disabled ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />}
+          Confirm
+        </button>
+      </div>
+    </>
+  );
+}
+
+export default function DriverConsole({ token }: { token: string }) {
+  const [session, setSession] = useState<string | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [loginPin, setLoginPin] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [me, setMe] = useState<DriverMe | null>(null);
+  const [rides, setRides] = useState<ManifestRide[]>([]);
+  const [loadingRides, setLoadingRides] = useState(false);
+
+  const [fix, setFix] = useState<LatLng | null>(null);
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [online, setOnline] = useState(true);
+  const [queueDepth, setQueueDepth] = useState(0);
+
+  // trip-start PIN sheet
+  const [pinForRide, setPinForRide] = useState<string | null>(null);
+  const [tripPin, setTripPin] = useState("");
+  const [tripBusy, setTripBusy] = useState(false);
+
+  const headingRef = useRef<number | null>(null);
+  const speedRef = useRef<number | null>(null);
+  const wakeLockRef = useRef<any>(null);
+  const channelRef = useRef<any>(null);
+
+  const activeRide = useMemo(() => rides.find((r) => r.status === "IN_PROGRESS") || null, [rides]);
+
+  // ---- session restore -----------------------------------------------------
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem(`${SESSION_KEY}:${token}`);
+      if (stored) setSession(stored);
+    } catch {
+      /* private mode — the driver just signs in again */
+    }
+    setChecking(false);
+  }, [token]);
+
+  // ---- online/offline ------------------------------------------------------
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    setOnline(navigator.onLine);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    return () => {
+      window.removeEventListener("online", on);
+      window.removeEventListener("offline", off);
+    };
+  }, []);
+
+  async function signIn() {
+    setLoginBusy(true);
+    setError(null);
+    const { data, error: rpcError } = await supabase.rpc("driver_login", {
+      p_token: token,
+      p_pin: loginPin,
+    });
+    setLoginBusy(false);
+    setLoginPin("");
+    if (rpcError) {
+      setError(rpcError.message || "Could not sign in.");
+      return;
+    }
+    if (!data) {
+      setError("That PIN is not right. Please try again.");
+      return;
+    }
+    try {
+      localStorage.setItem(`${SESSION_KEY}:${token}`, data as string);
+    } catch {
+      /* ignore */
+    }
+    setSession(data as string);
+  }
+
+  function signOut() {
+    try {
+      localStorage.removeItem(`${SESSION_KEY}:${token}`);
+    } catch {
+      /* ignore */
+    }
+    setSession(null);
+    setMe(null);
+    setRides([]);
+  }
+
+  // ---- load driver + manifest ---------------------------------------------
+  const refresh = useCallback(async () => {
+    if (!session) return;
+    setLoadingRides(true);
+    const [meRes, ridesRes] = await Promise.all([
+      supabase.rpc("driver_me", { p_session: session }),
+      supabase.rpc("driver_manifest", { p_session: session }),
+    ]);
+    setLoadingRides(false);
+
+    const meRow = Array.isArray(meRes.data) ? meRes.data[0] : meRes.data;
+    if (!meRow) {
+      // Session expired or the driver was deactivated.
+      signOut();
+      setError("Your session has ended. Please enter your PIN again.");
+      return;
+    }
+    setMe(meRow as DriverMe);
+    setRides((ridesRes.data as ManifestRide[]) || []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
+
+  useEffect(() => {
+    if (!session) return;
+    refresh();
+    const t = setInterval(refresh, 30000);
+    return () => clearInterval(t);
+  }, [session, refresh]);
+
+  // ---- breadcrumb queue ----------------------------------------------------
+  const queueKey = useCallback((rideId: string) => `wcd_route_q:${rideId}`, []);
+
+  const enqueuePoint = useCallback(
+    (rideId: string, p: LatLng) => {
+      try {
+        const raw = localStorage.getItem(queueKey(rideId));
+        const arr: QueuedPoint[] = raw ? JSON.parse(raw) : [];
+        arr.push({ lat: p.lat, lng: p.lng, t: new Date().toISOString() });
+        // Keep the queue bounded — a very long offline stretch shouldn't fill
+        // the device's storage quota.
+        const trimmed = arr.slice(-800);
+        localStorage.setItem(queueKey(rideId), JSON.stringify(trimmed));
+        setQueueDepth(trimmed.length);
+      } catch {
+        /* storage unavailable — live pings still work, only the trail suffers */
+      }
+    },
+    [queueKey]
+  );
+
+  const flushQueue = useCallback(
+    async (rideId: string) => {
+      if (!session || !navigator.onLine) return;
+      let arr: QueuedPoint[] = [];
+      try {
+        const raw = localStorage.getItem(queueKey(rideId));
+        arr = raw ? JSON.parse(raw) : [];
+      } catch {
+        return;
+      }
+      if (arr.length === 0) return;
+
+      const batch = arr.slice(0, 500);
+      const { error: rpcError } = await supabase.rpc("driver_push_route", {
+        p_session: session,
+        p_ride_id: rideId,
+        p_points: batch,
+      });
+      if (rpcError) return; // keep the queue; try again next tick
+
+      const rest = arr.slice(batch.length);
+      try {
+        if (rest.length) localStorage.setItem(queueKey(rideId), JSON.stringify(rest));
+        else localStorage.removeItem(queueKey(rideId));
+      } catch {
+        /* ignore */
+      }
+      setQueueDepth(rest.length);
+    },
+    [session, queueKey]
+  );
+
+  useEffect(() => {
+    if (!activeRide) return;
+    const t = setInterval(() => flushQueue(activeRide.ride_id), FLUSH_INTERVAL_MS);
+    // Flush immediately when the connection comes back rather than waiting.
+    const onOnline = () => flushQueue(activeRide.ride_id);
+    window.addEventListener("online", onOnline);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [activeRide, flushQueue]);
+
+  // ---- GPS -----------------------------------------------------------------
+  useEffect(() => {
+    if (!session) return;
+    if (!("geolocation" in navigator)) {
+      setGpsError("This phone can't share its location.");
+      return;
+    }
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        setGpsError(null);
+        const p = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        headingRef.current = Number.isFinite(pos.coords.heading as number)
+          ? (pos.coords.heading as number)
+          : null;
+        speedRef.current = Number.isFinite(pos.coords.speed as number)
+          ? (pos.coords.speed as number)
+          : null;
+        setFix(p);
+      },
+      (err) => {
+        setGpsError(
+          err.code === err.PERMISSION_DENIED
+            ? "Location is blocked. Allow it in your browser so the family can see where you are."
+            : "Waiting for a GPS signal…"
+        );
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 }
+    );
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [session]);
+
+  // Record the trail while a trip is under way.
+  useEffect(() => {
+    if (!fix || !activeRide) return;
+    enqueuePoint(activeRide.ride_id, fix);
+  }, [fix, activeRide, enqueuePoint]);
+
+  // Durable position, every 15s.
+  useEffect(() => {
+    if (!session) return;
+    const t = setInterval(() => {
+      if (!fix || !navigator.onLine) return;
+      supabase.rpc("driver_ping", {
+        p_session: session,
+        p_lat: fix.lat,
+        p_lng: fix.lng,
+        p_heading: headingRef.current,
+        p_speed: speedRef.current,
+      });
+    }, PING_INTERVAL_MS);
+    return () => clearInterval(t);
+  }, [session, fix]);
+
+  // Low-latency broadcast, every 3s, so the admin map moves in near real time
+  // without a database write per tick.
+  useEffect(() => {
+    if (!session || !me) return;
+    const channel = supabase.channel("drivers-live", {
+      config: { broadcast: { self: false } },
+    });
+    channel.subscribe();
+    channelRef.current = channel;
+
+    const t = setInterval(() => {
+      if (!fix || !navigator.onLine) return;
+      channel.send({
+        type: "broadcast",
+        event: "pos",
+        payload: {
+          driver_id: me.driver_id,
+          lat: fix.lat,
+          lng: fix.lng,
+          heading: headingRef.current,
+          speed: speedRef.current,
+          at: new Date().toISOString(),
+        },
+      });
+    }, BROADCAST_INTERVAL_MS);
+
+    return () => {
+      clearInterval(t);
+      supabase.removeChannel(channel);
+      channelRef.current = null;
+    };
+  }, [session, me, fix]);
+
+  // ---- keep the screen awake while driving --------------------------------
+  useEffect(() => {
+    let cancelled = false;
+
+    async function acquire() {
+      if (!activeRide || !("wakeLock" in navigator)) return;
+      try {
+        wakeLockRef.current = await (navigator as any).wakeLock.request("screen");
+      } catch {
+        /* denied or unsupported — not fatal, the driver just locks their screen */
+      }
+    }
+
+    async function release() {
+      try {
+        await wakeLockRef.current?.release();
+      } catch {
+        /* ignore */
+      }
+      wakeLockRef.current = null;
+    }
+
+    if (activeRide) acquire();
+    else release();
+
+    // Android drops the lock whenever the tab is backgrounded.
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && activeRide && !cancelled) acquire();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      release();
+    };
+  }, [activeRide]);
+
+  // ---- trip actions --------------------------------------------------------
+  async function setEnRoute(rideId: string) {
+    if (!session) return;
+    await supabase.rpc("driver_set_en_route", { p_session: session, p_ride_id: rideId });
+    setNotice("The family and your guest can now see you on the map.");
+    refresh();
+  }
+
+  async function startTrip() {
+    if (!session || !pinForRide) return;
+    setTripBusy(true);
+    setError(null);
+    const { data, error: rpcError } = await supabase.rpc("driver_start_trip", {
+      p_session: session,
+      p_ride_id: pinForRide,
+      p_pin: tripPin,
+      p_lat: fix?.lat ?? null,
+      p_lng: fix?.lng ?? null,
+    });
+    setTripBusy(false);
+    setTripPin("");
+
+    if (rpcError) {
+      setError(rpcError.message);
+      return;
+    }
+    switch (data) {
+      case "OK":
+        setPinForRide(null);
+        setNotice("Trip started. Drive safe.");
+        refresh();
+        return;
+      case "BAD_PIN":
+        setError("That PIN doesn't match. Ask the guest to read it from their invitation page.");
+        return;
+      case "OUTSIDE_GEOFENCE":
+        setError("You're too far from the pickup point to start. Move closer, or request an override below.");
+        return;
+      case "NO_GPS":
+        setError("We can't read your location yet. Wait for a GPS signal and try again.");
+        return;
+      default:
+        setError("That ride isn't available to start.");
+    }
+  }
+
+  async function endTrip(rideId: string) {
+    if (!session) return;
+    setTripBusy(true);
+    setError(null);
+    // Push whatever is still queued so the distance is computed from a
+    // complete trail rather than a truncated one.
+    await flushQueue(rideId);
+    const { data, error: rpcError } = await supabase.rpc("driver_end_trip", {
+      p_session: session,
+      p_ride_id: rideId,
+      p_lat: fix?.lat ?? null,
+      p_lng: fix?.lng ?? null,
+    });
+    setTripBusy(false);
+    if (rpcError) {
+      setError(rpcError.message);
+      return;
+    }
+    if (data === "OUTSIDE_GEOFENCE") {
+      setError("You're not at the drop-off point yet. Move closer, or request an override.");
+      return;
+    }
+    if (data === "NO_GPS") {
+      setError("We can't read your location yet. Wait for a GPS signal and try again.");
+      return;
+    }
+    if (data !== "OK") {
+      setError("That trip couldn't be closed.");
+      return;
+    }
+    setNotice("Trip completed. Thank you.");
+    refresh();
+  }
+
+  async function requestOverride(rideId: string) {
+    if (!session) return;
+    const reason = window.prompt(
+      "Tell the family why you can't start or finish here (they'll approve it on their side):"
+    );
+    if (reason === null) return;
+    await supabase.rpc("driver_request_override", {
+      p_session: session,
+      p_ride_id: rideId,
+      p_reason: reason,
+    });
+    setNotice("Override requested. The family will be notified.");
+    refresh();
+  }
+
+  // ---- render --------------------------------------------------------------
+  if (checking) {
+    return (
+      <div style={shell}>
+        <div style={{ ...card, textAlign: "center", color: "var(--color-text-muted)" }}>
+          <Loader2 size={22} className="spin" />
+        </div>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div style={shell}>
+        <div style={card}>
+          <div style={{ textAlign: "center", marginBottom: 24 }}>
+            <Navigation size={26} style={{ color: "var(--color-primary)" }} />
+            <h1 style={{ fontFamily: "var(--font-heading)", fontSize: 24, margin: "10px 0 4px" }}>
+              Driver sign in
+            </h1>
+            <div style={{ color: "var(--color-text-muted)", fontSize: 14 }}>
+              Enter the 4-digit PIN the family gave you
+            </div>
+          </div>
+
+          {error && (
+            <div
+              style={{
+                display: "flex",
+                gap: 8,
+                alignItems: "center",
+                background: "var(--color-danger-bg)",
+                color: "var(--color-danger-fg)",
+                padding: "10px 12px",
+                borderRadius: "var(--radius-sm)",
+                fontSize: 14,
+                marginBottom: 16,
+              }}
+            >
+              <AlertCircle size={16} style={{ flexShrink: 0 }} /> {error}
+            </div>
+          )}
+
+          <PinPad value={loginPin} onChange={setLoginPin} onSubmit={signIn} disabled={loginBusy} />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={shell}>
+      <div style={{ width: "100%", maxWidth: 560 }}>
+        {/* header */}
+        <div style={{ ...card, marginBottom: 14, padding: "16px 18px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontFamily: "var(--font-heading)", fontSize: 19 }}>{me?.name || "Driver"}</div>
+              <div style={{ fontSize: 13, color: "var(--color-text-muted)", marginTop: 2 }}>
+                {me?.vehicle_name || "No vehicle assigned"}
+                {me?.vehicle_plate ? ` · ${me.vehicle_plate}` : ""}
+              </div>
+              <div
+                style={{
+                  fontSize: 12,
+                  color: online ? "var(--color-success-fg)" : "var(--color-danger-fg)",
+                  marginTop: 6,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                }}
+              >
+                {online ? <Wifi size={12} /> : <WifiOff size={12} />}
+                {online ? "Online" : "Offline — your trip is still being recorded"}
+                {queueDepth > 0 && ` · ${queueDepth} points queued`}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn-anim"
+              onClick={signOut}
+              style={{
+                background: "none",
+                border: "1px solid var(--color-border)",
+                borderRadius: "var(--radius-sm)",
+                padding: "6px 10px",
+                cursor: "pointer",
+                color: "var(--color-text-muted)",
+                fontFamily: "var(--font-body)",
+                fontSize: 12.5,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5,
+                flexShrink: 0,
+              }}
+            >
+              <LogOut size={13} /> Sign out
+            </button>
+          </div>
+        </div>
+
+        {gpsError && (
+          <div
+            style={{
+              ...card,
+              marginBottom: 14,
+              padding: "12px 16px",
+              background: "var(--color-warning-bg)",
+              color: "var(--color-warning-fg)",
+              display: "flex",
+              gap: 8,
+              alignItems: "center",
+              fontSize: 13.5,
+            }}
+          >
+            <AlertCircle size={16} style={{ flexShrink: 0 }} /> {gpsError}
+          </div>
+        )}
+
+        {(error || notice) && (
+          <div
+            style={{
+              ...card,
+              marginBottom: 14,
+              padding: "12px 16px",
+              background: error ? "var(--color-danger-bg)" : "var(--color-success-bg)",
+              color: error ? "var(--color-danger-fg)" : "var(--color-success-fg)",
+              display: "flex",
+              gap: 8,
+              alignItems: "center",
+              fontSize: 13.5,
+            }}
+            onClick={() => {
+              setError(null);
+              setNotice(null);
+            }}
+          >
+            {error ? <AlertCircle size={16} style={{ flexShrink: 0 }} /> : <CheckCircle2 size={16} style={{ flexShrink: 0 }} />}
+            {error || notice}
+          </div>
+        )}
+
+        {/* PIN sheet for starting a trip */}
+        {pinForRide && (
+          <div style={{ ...card, marginBottom: 14 }}>
+            <div style={{ textAlign: "center", marginBottom: 18 }}>
+              <h2 style={{ fontFamily: "var(--font-heading)", fontSize: 19, margin: "0 0 4px" }}>
+                Ask your guest for their PIN
+              </h2>
+              <div style={{ fontSize: 13.5, color: "var(--color-text-muted)" }}>
+                It's on their invitation page, under Travel &amp; cab.
+              </div>
+            </div>
+            <PinPad value={tripPin} onChange={setTripPin} onSubmit={startTrip} disabled={tripBusy} />
+            <button
+              type="button"
+              className="btn-anim"
+              style={{ ...btnOutline, marginTop: 10 }}
+              onClick={() => {
+                setPinForRide(null);
+                setTripPin("");
+                setError(null);
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {/* manifest */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "0 4px 10px" }}>
+          <h2 style={{ fontFamily: "var(--font-heading)", fontSize: 17, margin: 0 }}>Your trips</h2>
+          <button
+            type="button"
+            className="btn-anim"
+            onClick={refresh}
+            style={{
+              background: "none",
+              border: "none",
+              cursor: "pointer",
+              color: "var(--color-text-muted)",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 5,
+              fontSize: 12.5,
+              fontFamily: "var(--font-body)",
+            }}
+          >
+            {loadingRides ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} Refresh
+          </button>
+        </div>
+
+        {rides.length === 0 && !loadingRides && (
+          <div style={{ ...card, textAlign: "center", color: "var(--color-text-muted)", fontSize: 14 }}>
+            No trips assigned yet. This page updates on its own — keep it open.
+          </div>
+        )}
+
+        {rides.map((r) => {
+          const pickup: LatLng | null =
+            r.pickup_lat !== null && r.pickup_lng !== null ? { lat: r.pickup_lat, lng: r.pickup_lng } : null;
+          const dropoff: LatLng | null =
+            r.dropoff_lat !== null && r.dropoff_lng !== null ? { lat: r.dropoff_lat, lng: r.dropoff_lng } : null;
+          const target = r.status === "IN_PROGRESS" ? dropoff : pickup;
+          const radius = (r.status === "IN_PROGRESS" ? r.dropoff_radius : r.pickup_radius) || 250;
+          const fence = checkGeofence(fix, target, radius);
+          const overridden = r.override_status === "APPROVED";
+          const colors = rideStatusColors(r.status);
+
+          return (
+            <div key={r.ride_id} style={{ ...card, marginBottom: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 10, marginBottom: 12 }}>
+                <div style={{ fontFamily: "var(--font-heading)", fontSize: 16 }}>
+                  {formatRideTime(r.scheduled_time)}
+                </div>
+                <span className="ride-pill" style={{ background: colors.bg, color: colors.fg }}>
+                  {RIDE_STATUS_LABELS[r.status]}
+                </span>
+              </div>
+
+              <div style={{ fontSize: 14, lineHeight: 1.7, marginBottom: 12 }}>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <MapPin size={15} style={{ color: "var(--color-primary)", flexShrink: 0, marginTop: 3 }} />
+                  <div>
+                    <div style={{ color: "var(--color-text-muted)", fontSize: 12 }}>Pick up</div>
+                    <div>{r.pickup_name || "—"}</div>
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                  <Navigation size={15} style={{ color: "var(--color-accent)", flexShrink: 0, marginTop: 3 }} />
+                  <div>
+                    <div style={{ color: "var(--color-text-muted)", fontSize: 12 }}>Drop off</div>
+                    <div>{r.dropoff_name || "—"}</div>
+                  </div>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  background: "var(--color-surface-alt)",
+                  borderRadius: "var(--radius-sm)",
+                  padding: "10px 12px",
+                  fontSize: 13.5,
+                  marginBottom: 12,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <Users2 size={14} style={{ color: "var(--color-text-faint)" }} />
+                  {r.guest_names || "Guest"} · {r.party_size} {r.party_size === 1 ? "person" : "people"}
+                </div>
+                {r.flight_train_ref && (
+                  <div style={{ color: "var(--color-text-muted)", marginTop: 4 }}>
+                    Flight / train: {r.flight_train_ref}
+                  </div>
+                )}
+                {r.guest_phone && (
+                  <a
+                    href={`tel:${r.guest_phone}`}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      marginTop: 6,
+                      color: "var(--color-primary)",
+                      textDecoration: "none",
+                      fontWeight: 600,
+                    }}
+                  >
+                    <Phone size={13} /> Call guest
+                  </a>
+                )}
+              </div>
+
+              {/* Distance to whatever the driver is heading for right now.
+                  Needs a GPS fix to say anything useful — without one the
+                  banner above is already telling them location is off. */}
+              {target && (fix || overridden) && (
+                <div
+                  style={{
+                    fontSize: 12.5,
+                    color: fence.inside || overridden ? "var(--color-success-fg)" : "var(--color-text-muted)",
+                    marginBottom: 10,
+                  }}
+                >
+                  {overridden
+                    ? "Override approved — you can start or finish from anywhere."
+                    : fence.inside
+                    ? `You're at the ${r.status === "IN_PROGRESS" ? "drop-off" : "pickup"} point.`
+                    : `${formatDistance(fence.distanceMeters)} from the ${
+                        r.status === "IN_PROGRESS" ? "drop-off" : "pickup"
+                      } point.`}
+                </div>
+              )}
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {target && (
+                  <a
+                    href={navigationUrl(target.lat, target.lng)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-anim"
+                    style={{ ...btnOutline, textDecoration: "none" }}
+                  >
+                    <Navigation size={16} /> Navigate
+                  </a>
+                )}
+
+                {r.status === "SCHEDULED" && (
+                  <button type="button" className="btn-anim" style={btnOutline} onClick={() => setEnRoute(r.ride_id)}>
+                    I&apos;m on my way
+                  </button>
+                )}
+
+                {(r.status === "SCHEDULED" || r.status === "EN_ROUTE") && (
+                  <button
+                    type="button"
+                    className="btn-anim"
+                    style={btnPrimary}
+                    onClick={() => {
+                      setPinForRide(r.ride_id);
+                      setTripPin("");
+                      setError(null);
+                    }}
+                  >
+                    <CheckCircle2 size={16} /> Start trip
+                  </button>
+                )}
+
+                {r.status === "IN_PROGRESS" && (
+                  <button
+                    type="button"
+                    className="btn-anim"
+                    style={btnPrimary}
+                    onClick={() => endTrip(r.ride_id)}
+                    disabled={tripBusy}
+                  >
+                    {tripBusy ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />}
+                    End trip
+                  </button>
+                )}
+
+                {!fence.inside && !overridden && r.override_status !== "PENDING" && (
+                  <button
+                    type="button"
+                    className="btn-anim"
+                    style={{
+                      ...btnOutline,
+                      color: "var(--color-warning-fg)",
+                      borderColor: "var(--color-warning-fg)",
+                    }}
+                    onClick={() => requestOverride(r.ride_id)}
+                  >
+                    <ShieldAlert size={16} /> Ask the family to unlock this
+                  </button>
+                )}
+
+                {r.override_status === "PENDING" && (
+                  <div
+                    style={{
+                      textAlign: "center",
+                      fontSize: 13,
+                      color: "var(--color-warning-fg)",
+                      background: "var(--color-warning-bg)",
+                      borderRadius: "var(--radius-sm)",
+                      padding: "9px 12px",
+                    }}
+                  >
+                    Waiting for the family to approve your override…
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+
+        <p
+          style={{
+            fontSize: 12,
+            color: "var(--color-text-faint)",
+            textAlign: "center",
+            marginTop: 18,
+          }}
+        >
+          Keep this page open while you drive. It records your route even without signal.
+        </p>
+      </div>
+    </div>
+  );
+}

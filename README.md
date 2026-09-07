@@ -54,6 +54,10 @@ Two things the server tells us that the app surfaces:
 - `app/EventPicker.tsx` — choose which event to open, or start a new one
 - `app/MembersPanel.tsx` — the Sharing tab: who can reach this event and what they may do
 - `app/rsvp/[token]/` — the public, per-guest RSVP form (no sign-in; see "Guest RSVP portal" below)
+- `app/drive/[token]/` — the public driver console (no sign-in, PIN-gated; see "Transport" below)
+- `app/components/TransportTab.tsx` — the Transport tab: live map, dispatch queue, rides, drivers, fleet, places
+- `app/components/LiveMap.tsx` — the Leaflet map, imported with `ssr: false` because Leaflet reaches for `window`
+- `app/components/ui.tsx` — the modals, pagers, search boxes and dropdowns shared across tabs
 - `app/layout.tsx` — root layout, font loading
 - `app/globals.css` — design tokens, animations, layout shell
 - `lib/supabaseClient.ts` — Supabase client setup
@@ -61,12 +65,16 @@ Two things the server tells us that the app surfaces:
 - `lib/passwordPolicy.ts` — the password rules, and the mapping from Supabase's weak-password reasons to something readable
 - `lib/theme.ts` — the theme choice, its storage, and the pre-paint script that stops a flash
 - `lib/ui.ts` — the inline styles shared between `page.tsx` and the components above
+- `lib/format.ts` — currency, payment-status and row-filtering helpers, shared with the Transport tab
+- `lib/transport.ts` — the transport types, status labels and the Google Maps deep link
+- `lib/geo.ts` — Haversine distance, geofence check and marker interpolation
 
 ## Data model (Supabase)
 
 - `hotels`, `room_bookings` (one row per accommodation booking, date-range based), `room_assignments` (guest ↔ booking, whole-stay or per-night), `guests`, `vendors`, `timeline_events`
 - `timeline_events` is one row per ceremony, keyed by the same slug stored in `guests.events_invited`. Alongside the venue/date/dress-code detail it carries `hero_image_url` — a link to a hosted photo that becomes the banner for that ceremony on the guest's RSVP page. Leave it blank and the page draws its own illustration for the ceremony instead.
 - A guest is linked to a room through their **party**: the Rooms tab assigns `parties` to numbered slots in `room_assignments`, and `guests.party_id` is what ties a person to that. (An older per-guest path sets `room_assignments.guest_id` directly; both are honoured.) `hotels.location` is free text — either an address or a pasted map link — and both the admin and the guest page turn it into a Maps URL at render time.
+- Transport adds `authorized_locations` (geofenced pickup/drop-off points), `fleet_vehicles` (a hired car and what it costs), `drivers`, `driver_locations` (one row per driver, upserted), `driver_sessions`, `rides`, `ride_guests` (a guest on a ride, and their PIN) and `ride_route_points` (the breadcrumb trail). All eight carry `event_id` and sit behind the same per-role policies as everything else.
 - `room_blocks_archived_20260901` is a leftover archive table from an earlier per-date booking model — safe to drop once the range-booking model has been in use a while
 
 ## Theme and colour
@@ -162,6 +170,7 @@ Applied in filename order. There is no migration runner — paste the file into 
 | `20260910_message_templates.sql` | 2026-09-05 |
 | `20260911_events_auth_permissions.sql` | 2026-09-06 |
 | `20260912_tighten_function_grants.sql` | 2026-09-06 |
+| `20260913_transport_fleet.sql` | 2026-09-07 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -185,10 +194,103 @@ It stops with a clear error rather than doing half the job in two cases: if ther
 
 One trap worth knowing if you write a revoke of your own: Supabase's default privileges grant EXECUTE to `anon` **by name** as well as to PUBLIC, so `revoke ... from public` on its own changes nothing an anon caller can do. It has to be `from public, anon`. The `rsvp_*` four keep their anon grant on purpose — a signed-out caller holding a token is the entire guest portal.
 
+`20260913_transport_fleet.sql` adds the transport module: eight tables, all event-scoped and behind the
+same four per-role policies, plus the dispatch engine and the token-gated functions the guest and driver
+pages call. It follows 20260912's rule throughout — `revoke ... from public, anon` first, then grant
+only where it's needed, with the guest and driver functions the sole additions to the anon surface.
+
+Distances use plain trigonometry (`haversine_meters`) rather than PostGIS or `earthdistance`, so there
+is no extension to install beyond `pgcrypto`, which the project already has. Note that `pgcrypto` lives
+in the `extensions` schema on Supabase, so every function calling `crypt()` sets
+`search_path = public, extensions, pg_temp` — omit that and driver sign-in fails with "function crypt
+does not exist".
+
 Two things worth knowing afterwards:
 
 - **Guest ids are now generated.** They used to be counted off whatever the browser had loaded (`g001`, `g002`), which two events would both collide on. New rows get a uuid, existing rows keep the id they have, and nothing in the app displays one.
 - **Ceremony slugs are still globally unique**, because `timeline_events.event_id` is the primary key and `guests.events_invited` stores it directly. Two weddings therefore cannot both own `sangeet`; when a slug is taken the Events tab saves the next free suffix (`sangeet-2`) and says so. Changing this properly means a composite key and a rewrite of `events_invited`, which is not worth it for the number of weddings this project will ever hold.
+
+## Transport, fleet and live tracking
+
+The **Transport** tab runs the cars. Guests book their own airport or station pickup from their
+invitation, a driver is assigned automatically, and the family watches it happen on a map.
+
+### Where the money goes
+
+A hired car is a `fleet_vehicles` row linked to a **Transport** vendor, exactly the way a stay is a
+`room_bookings` row linked to an accommodation vendor. Cost is tracked on the vendor, so the Overview
+payments table picks up Transport spend with no changes — the per-vehicle `total_cost` / `amount_paid`
+are the breakdown, not a second copy of the total. A vehicle with no vendor is flagged in the Fleet
+table, because its cost would otherwise be counted nowhere.
+
+### Auto-dispatch
+
+`dispatch_ride()` picks the nearest available, un-booked driver: active, has a vehicle whose hire dates
+cover the trip and whose seat count fits the party, and no other live ride within 90 minutes either
+side. Candidates rank by GPS distance to the pickup when their fix is under 10 minutes old, and by
+fewest rides that day when it isn't.
+
+That second rule matters more than it looks. A ride booked three weeks out has no meaningful fix behind
+it, so "nearest" would be noise — those bookings are spread by load instead, and `redispatch_due_rides()`
+re-runs the choice once a trip comes within 90 minutes, which is when proximity starts to mean
+something. The Transport tab calls it on open and every 60 seconds while it stays open; there is no cron
+anywhere. When nobody is free the ride sits in the **dispatch queue** rather than silently vanishing,
+and you can assign by hand from there.
+
+Dispatch is serialised by a Postgres advisory lock, so two guests booking at the same moment can't both
+be handed the same driver.
+
+### Drivers
+
+Admin creates the driver and their 4-digit PIN; there is no self-registration. Each driver gets a
+personal link, `/drive/<driver_token>`, which they bookmark on their phone. **Send the link and the PIN
+separately** — the WhatsApp message the Drivers tab composes deliberately contains only the link. Five
+wrong PINs lock that driver's console for 15 minutes. "Issue a new link" rotates the token and kills the
+old one immediately.
+
+The console shows their runsheet, hands off to Google Maps for turn-by-turn, holds a Screen Wake Lock
+while a trip is running, and streams position two ways: a Supabase Broadcast every 3 seconds so the
+admin map moves in near real time, and a durable upsert into `driver_locations` every 15 seconds. The
+map also polls every 20 seconds, so it still works if Broadcast is off. Route points queue in
+`localStorage` when the phone loses signal and flush when it comes back, which is why the trip distance
+is computed from the trail on the server rather than trusted from the device.
+
+### The two gates on a trip
+
+1. **PIN handshake.** Every guest on a ride gets a 4-digit PIN, shown on their RSVP page. The driver
+   cannot start until one of them reads it out. The driver's own manifest never shows it.
+2. **Geofence.** A trip can only start inside the pickup circle and end inside the drop-off one
+   (default 250 m; the airport is 600 m). Outside it, the driver can raise an override request, which
+   appears in the dispatch queue for approval.
+
+Both are enforced in `driver_start_trip` / `driver_end_trip` in Postgres. The driver console runs the
+same distance check for instant feedback, but that copy is only cosmetic — a client-side geofence is
+bypassed by anyone who opens devtools, so the database is what actually decides.
+
+### What a guest can see
+
+`rsvp_transport_lookup(token)` returns only their own rides, and `ride_driver_position(token, ride)`
+answers **only while that ride is `EN_ROUTE` or `IN_PROGRESS`**. A guest can watch the car that is
+coming for them and nothing else — not a driver's whereabouts between jobs, and not another guest's
+ride. Verified both ways.
+
+### Setting it up
+
+1. Vendors tab → add the cab company as a **Transport** vendor with its cost.
+2. Transport → **Places** → *Add airport & stations* seeds Kolkata's four hubs; add your hotels and
+   venues with coordinates (long-press the spot in Google Maps and copy the two numbers).
+3. Transport → **Fleet** → add each car, link it to that vendor, set hire dates and seats.
+4. Transport → **Drivers** → add each driver against a car with a PIN, then send them their link.
+
+A driver with no vehicle can never be dispatched — the vehicle carries the seat count and the hire
+dates — and the Drivers table says so on the row.
+
+### Road snapping
+
+Not wired up. Markers animate by interpolating between raw GPS fixes, which at a cab's update rate
+looks smooth enough. OSRM's public demo server is explicitly not for production use and is rate-limited,
+so it isn't used; `lib/geo.ts` marks the seam where OSRM or OpenRouteService drops in if the trail ever
+looks jagged.
 
 ## Deploying
 
