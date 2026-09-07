@@ -253,7 +253,9 @@ From the Guests tab, the row menu offers **Copy RSVP link**, **Send RSVP link on
 
 ### Migrations
 
-Applied in filename order. There is no migration runner — paste the file into the Supabase SQL editor (Dashboard → SQL Editor → New query) and run it, then note the date here. Every file is idempotent, so re-running one is safe.
+Applied in filename order. Paste the file into the Supabase SQL editor (Dashboard → SQL Editor → New query) and run it, then note the date here. Every file is idempotent, so re-running one is safe.
+
+The project also has these recorded in Supabase's own `supabase_migrations.schema_migrations`, under shorter snake_case names (`guest_cancel_en_route`, `driver_profile_photo`, …) — so `list_migrations` over the Management API, or `supabase migration list`, is a second place to check what is actually live. The table below stays the human-readable record; the two are kept in step by hand.
 
 | File | Applied |
 | --- | --- |
@@ -270,7 +272,7 @@ Applied in filename order. There is no migration runner — paste the file into 
 | `20260914_driver_shifts_booking_window.sql` | 2026-09-07 |
 | `20260915_driver_live_position_channel.sql` | 2026-09-07 |
 | `20260916_guest_cancel_en_route.sql` | 2026-09-07 |
-| `20260917_driver_profile_photo.sql` | not yet |
+| `20260917_driver_profile_photo.sql` | 2026-09-07 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
