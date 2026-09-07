@@ -604,9 +604,12 @@ video {
 }
 
 /* ---- dropdown menus (Actions menu, per-row kebab) ---- */
+/* Positioning is entirely the DropdownMenu component's job: the panel is
+   portalled onto <body> and placed `fixed` from the trigger's rect, because
+   every table here sits in a `.scroll-x` container that would otherwise clip
+   it. Only the looks live here. z-index stays below .modal-overlay (1000) so a
+   modal still covers a menu left open behind it. */
 .dropdown-menu {
-  position: absolute;
-  top: calc(100% + 6px);
   min-width: 200px;
   background: var(--color-surface);
   border: 1px solid var(--color-border);

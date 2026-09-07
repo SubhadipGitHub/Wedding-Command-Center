@@ -59,7 +59,7 @@ Two things the server tells us that the app surfaces:
 - `app/drive/[token]/` — the public driver console (no sign-in, PIN-gated; see "Transport" below)
 - `app/components/TransportTab.tsx` — the Transport tab: live map, dispatch queue, rides, drivers, fleet, shifts, places
 - `app/components/LiveMap.tsx` — the Leaflet map, imported with `ssr: false` because Leaflet reaches for `window`
-- `app/components/ui.tsx` — the modals, pagers, search boxes and dropdowns shared across tabs
+- `app/components/ui.tsx` — the modals, pagers, search boxes and dropdowns shared across tabs. `DropdownMenu` renders its panel through a portal on `<body>`, positioned `fixed` from the trigger's rect: every long table here sits in a `.scroll-x` wrapper, and `overflow-x: auto` makes the browser compute `overflow-y` to `auto` as well, so an absolutely-positioned menu on the last row was clipped at the container's edge — a `z-index` can't escape an overflow ancestor. It flips above the trigger when there's no room below and clamps to the viewport.
 - `app/layout.tsx` — root layout, font loading
 - `app/globals.css` — design tokens, animations, layout shell
 - `lib/supabaseClient.ts` — Supabase client setup
