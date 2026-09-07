@@ -173,8 +173,8 @@ Applied in filename order. There is no migration runner — paste the file into 
 | `20260911_events_auth_permissions.sql` | 2026-09-06 |
 | `20260912_tighten_function_grants.sql` | 2026-09-06 |
 | `20260913_transport_fleet.sql` | 2026-09-07 |
-| `20260914_driver_shifts_booking_window.sql` | **not applied yet** |
-| `20260915_driver_live_position_channel.sql` | **not applied yet** |
+| `20260914_driver_shifts_booking_window.sql` | 2026-09-07 |
+| `20260915_driver_live_position_channel.sql` | 2026-09-07 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -213,6 +213,10 @@ until someone actually sets a roster.
 `event_id`, so the console can name the Realtime channel the family's map actually listens on. It is
 small but it is what makes live tracking work at all — see **Seeing who is on duty** below. Everything
 else about the function is unchanged, and the console degrades to 15-second durable pings without it.
+
+Because the return type gains a column, it is a `drop function` then a `create` rather than a
+`create or replace` — which drops the grants with it, so the file re-grants `anon` and `authenticated`
+afterwards. Applying it a second time is harmless.
 
 **The authorisation hole.** `event_role()` returns `NULL` for someone who is not a member of an event.
 `NULL in ('owner', 'admin', 'editor')` is `NULL`, not false — so `can_write_event()` returned `NULL`
