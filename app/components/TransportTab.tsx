@@ -9,6 +9,7 @@ import {
   formatINR,
   paymentBg,
   paymentFg,
+  siteOrigin,
   toWhatsAppDigits,
   whatsappUrl,
 } from "../../lib/format";
@@ -23,8 +24,12 @@ import {
   usePagedList,
 } from "./ui";
 import {
+  datesBetween,
   formatClock,
   formatRideTime,
+  formatShift,
+  formatShiftDate,
+  istToday,
   LOCATION_TYPE_LABELS,
   navigationUrl,
   rideStatusColors,
@@ -32,16 +37,22 @@ import {
   type AuthorizedLocation,
   type Driver,
   type DriverLocation,
+  type DriverShift,
   type FleetVehicle,
   type LocationType,
   type Ride,
+  type TransportCoverage,
 } from "../../lib/transport";
 import type { MapMarker } from "./LiveMap";
 import {
   AlertCircle,
+  CalendarClock,
+  CalendarRange,
   Car,
   CheckCircle2,
+  Clock,
   Copy,
+  ExternalLink,
   Loader2,
   MapPin,
   MessageCircle,
@@ -84,6 +95,8 @@ type GuestLite = { id: string; name: string; contact: string | null };
 type Props = {
   /** The wedding currently open in the deck. Every row here is scoped to it. */
   eventId: string;
+  /** Used only in the message sent to a driver, so it names their wedding. */
+  eventName: string;
   /** False for a viewer — the database refuses their writes either way, but
       the UI shouldn't offer buttons that are only going to be rejected. */
   canEdit: boolean;
@@ -94,14 +107,19 @@ type Props = {
 const PAGE_SIZE = 25;
 const LOCATION_TYPES: LocationType[] = ["AIRPORT", "STATION", "HOTEL", "VENUE", "OTHER"];
 
-export default function TransportTab({ eventId, canEdit, vendors, guests }: Props) {
-  const [sub, setSub] = useState<"live" | "rides" | "drivers" | "fleet" | "places">("live");
+export default function TransportTab({ eventId, eventName, canEdit, vendors, guests }: Props) {
+  const [sub, setSub] = useState<"live" | "rides" | "drivers" | "fleet" | "shifts" | "places">("live");
 
   const [locations, setLocations] = useState<AuthorizedLocation[]>([]);
   const [vehicles, setVehicles] = useState<FleetVehicle[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [positions, setPositions] = useState<Record<string, DriverLocation>>({});
   const [rides, setRides] = useState<Ride[]>([]);
+  const [shifts, setShifts] = useState<DriverShift[]>([]);
+  const [coverage, setCoverage] = useState<TransportCoverage | null>(null);
+  // Set once, if 20260914 hasn't been applied yet, so the tab explains itself
+  // instead of showing an empty roster that looks like lost data.
+  const [shiftsUnavailable, setShiftsUnavailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -135,18 +153,41 @@ export default function TransportTab({ eventId, canEdit, vendors, guests }: Prop
   const [plRadius, setPlRadius] = useState("250");
   const [plType, setPlType] = useState<LocationType>("HOTEL");
 
+  // roster form
+  const [shDriver, setShDriver] = useState("");
+  const [shFrom, setShFrom] = useState("");
+  const [shTo, setShTo] = useState("");
+  const [shStart, setShStart] = useState("06:00");
+  const [shEnd, setShEnd] = useState("23:00");
+  const [shNotes, setShNotes] = useState("");
+
+  // booking-window override
+  const [winStart, setWinStart] = useState("");
+  const [winEnd, setWinEnd] = useState("");
+  const [winBuffer, setWinBuffer] = useState("2");
+
   const [reassignRide, setReassignRide] = useState<Ride | null>(null);
   const [reassignDriver, setReassignDriver] = useState("");
 
   // ---- loading ------------------------------------------------------------
   const loadAll = useCallback(async () => {
-    const [l, v, d, p, r] = await Promise.all([
+    const [l, v, d, p, r, sh, cov] = await Promise.all([
       supabase.from("authorized_locations").select("*").eq("event_id", eventId).order("name"),
       supabase.from("fleet_vehicles").select("*").eq("event_id", eventId).order("vehicle_name"),
       supabase.from("drivers").select("*").eq("event_id", eventId).order("name"),
       supabase.from("driver_locations").select("*").eq("event_id", eventId),
       supabase.from("rides").select("*").eq("event_id", eventId).order("scheduled_time"),
+      supabase.from("driver_shifts").select("*").eq("event_id", eventId).order("work_date"),
+      supabase.rpc("admin_transport_coverage", { p_event: eventId }),
     ]);
+    // Rosters and coverage arrive with 20260914. Until it is applied the rest
+    // of the tab has to keep working, so their errors are recorded rather than
+    // raised — the Shifts tab says what to run.
+    setShiftsUnavailable(!!sh.error || !!cov.error);
+    setShifts(sh.error ? [] : ((sh.data as DriverShift[]) || []));
+    setCoverage(
+      cov.error ? null : ((Array.isArray(cov.data) ? cov.data[0] : cov.data) as TransportCoverage | null)
+    );
     const firstError = l.error || v.error || d.error || p.error || r.error;
     if (firstError) {
       setError(firstError.message);
@@ -167,6 +208,16 @@ export default function TransportTab({ eventId, canEdit, vendors, guests }: Prop
     const t = setInterval(loadAll, 20000);
     return () => clearInterval(t);
   }, [loadAll]);
+
+  // Seed the window form from whatever is actually in force. Only an explicit
+  // override goes into the date boxes — a derived window leaves them blank, so
+  // saving without touching them doesn't silently pin it.
+  useEffect(() => {
+    if (!coverage) return;
+    setWinStart(coverage.is_override ? coverage.window_start || "" : "");
+    setWinEnd(coverage.is_override ? coverage.window_end || "" : "");
+    setWinBuffer(String(coverage.buffer_days ?? 2));
+  }, [coverage]);
 
   // Broadcast gives sub-second marker movement; the 20s poll above is the
   // fallback if a project has Realtime broadcast turned off.
@@ -225,6 +276,43 @@ export default function TransportTab({ eventId, canEdit, vendors, guests }: Prop
     locations.forEach((l) => (m[l.id] = l));
     return m;
   }, [locations]);
+
+  const shiftsByDriver = useMemo(() => {
+    const m: Record<string, DriverShift[]> = {};
+    shifts.forEach((sh) => {
+      (m[sh.driver_id] ||= []).push(sh);
+    });
+    return m;
+  }, [shifts]);
+
+  const shiftByDriverDate = useMemo(() => {
+    const m: Record<string, DriverShift> = {};
+    shifts.forEach((sh) => (m[`${sh.driver_id}|${sh.work_date}`] = sh));
+    return m;
+  }, [shifts]);
+
+  // The columns of the roster grid: the days the booking window covers, so
+  // the family rosters exactly the span guests can book within.
+  const rosterDates = useMemo(() => {
+    if (coverage?.window_start && coverage?.window_end) {
+      return datesBetween(coverage.window_start, coverage.window_end, 45);
+    }
+    const hires = vehicles.filter((v) => v.hire_start && v.hire_end);
+    if (hires.length > 0) {
+      const from = hires.map((v) => v.hire_start!).sort()[0];
+      const to = hires.map((v) => v.hire_end!).sort().slice(-1)[0];
+      return datesBetween(from, to, 45);
+    }
+    return [];
+  }, [coverage, vehicles]);
+
+  const carsByDate = useMemo(() => {
+    const m: Record<string, number> = {};
+    (coverage?.covered_dates || []).forEach((d, i) => {
+      m[d] = coverage?.cars_per_date?.[i] ?? 0;
+    });
+    return m;
+  }, [coverage]);
 
   const guestById = useMemo(() => {
     const m: Record<string, GuestLite> = {};
@@ -477,6 +565,80 @@ export default function TransportTab({ eventId, canEdit, vendors, guests }: Prop
     loadAll();
   }
 
+  // ---- roster ---------------------------------------------------------------
+  async function applyShifts(e: React.FormEvent) {
+    e.preventDefault();
+    if (!shFrom || !shTo) {
+      setError("Give the first and last day these hours apply to.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    // "All drivers" is the common case at this scale — one set of hours, the
+    // whole fleet — so it is one loop rather than a separate RPC.
+    const targets = shDriver ? [shDriver] : drivers.filter((d) => d.is_active).map((d) => d.driver_id);
+    if (targets.length === 0) {
+      setBusy(false);
+      setError("There are no active drivers to roster.");
+      return;
+    }
+    for (const id of targets) {
+      const { error: e2 } = await supabase.rpc("admin_set_driver_shifts", {
+        p_driver: id,
+        p_from: shFrom,
+        p_to: shTo,
+        p_start: shStart,
+        p_end: shEnd,
+        p_notes: shNotes || null,
+      });
+      if (e2) {
+        setBusy(false);
+        setError(e2.message);
+        return;
+      }
+    }
+    setBusy(false);
+    setShNotes("");
+    setNotice(
+      `Hours set for ${targets.length === 1 ? driverById[targets[0]]?.name || "1 driver" : `${targets.length} drivers`}.`
+    );
+    loadAll();
+  }
+
+  async function clearShifts(driverId: string, from: string, to: string) {
+    const { error: e } = await supabase.rpc("admin_clear_driver_shifts", {
+      p_driver: driverId,
+      p_from: from,
+      p_to: to,
+    });
+    if (e) setError(e.message);
+    loadAll();
+  }
+
+  async function saveWindow(e: React.FormEvent) {
+    e.preventDefault();
+    // Both blank means "go back to deriving it from the ceremony dates", which
+    // is the state most events should be in.
+    if ((winStart && !winEnd) || (winEnd && !winStart)) {
+      setError("Set both ends of the window, or clear both to go back to the ceremony dates.");
+      return;
+    }
+    setBusy(true);
+    const { error: e2 } = await supabase.rpc("admin_set_transport_window", {
+      p_event: eventId,
+      p_start: winStart || null,
+      p_end: winEnd || null,
+      p_buffer: Number(winBuffer) || 0,
+    });
+    setBusy(false);
+    if (e2) {
+      setError(e2.message);
+      return;
+    }
+    setNotice(winStart ? "Booking window pinned." : "Booking window back to the ceremony dates.");
+    loadAll();
+  }
+
   async function savePlace(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -509,18 +671,95 @@ export default function TransportTab({ eventId, canEdit, vendors, guests }: Prop
     loadAll();
   }
 
-  function driveLink(d: Driver) {
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    return `${origin}/drive/${d.driver_token}`;
+  // A driver with no token has no page to open. That only happens if the
+  // transport migration hasn't finished, but saying so beats a link to
+  // /drive/undefined, which is what the row used to build.
+  function driveLink(d: Driver): string | null {
+    if (!d.driver_token) return null;
+    return `${siteOrigin()}/drive/${d.driver_token}`;
+  }
+
+  function driverMessage(d: Driver): string {
+    const link = driveLink(d);
+    return [
+      `Namaste ${d.name}, this is your driver page for the ${eventName}.`,
+      "",
+      "Open it on your phone and keep it open while you drive — your trips, the guest's name and turn-by-turn directions all appear here.",
+      "",
+      link,
+      "",
+      "Your 4-digit PIN comes in a separate message.",
+    ].join("\n");
+  }
+
+  function openDriverPage(d: Driver) {
+    const link = driveLink(d);
+    if (!link) {
+      setError(`${d.name} has no driver link yet — apply the transport migration, then reload.`);
+      return;
+    }
+    window.open(link, "_blank", "noreferrer");
   }
 
   async function copyDriveLink(d: Driver) {
+    const link = driveLink(d);
+    if (!link) {
+      setError(`${d.name} has no driver link yet — apply the transport migration, then reload.`);
+      return;
+    }
     try {
-      await navigator.clipboard.writeText(driveLink(d));
+      await navigator.clipboard.writeText(link);
       setNotice(`Driver link for ${d.name} copied.`);
     } catch {
-      setError("Couldn't copy — long-press the link instead.");
+      // clipboard is blocked outside a secure context, and on a plain-http
+      // preview build that is every time. Fall back to the share sheet, and
+      // failing that show the link so it can be selected by hand.
+      const shared = await shareDriverLink(d);
+      if (!shared) setError(`Couldn't copy. The link is: ${link}`);
     }
+  }
+
+  // The OS share sheet reaches WhatsApp, SMS and everything else the phone has,
+  // and unlike wa.me it doesn't need a phone number we may never have recorded.
+  async function shareDriverLink(d: Driver): Promise<boolean> {
+    const link = driveLink(d);
+    if (!link || typeof navigator === "undefined" || !navigator.share) return false;
+    try {
+      await navigator.share({ title: `Driver page for ${d.name}`, text: driverMessage(d) });
+      return true;
+    } catch {
+      return false; // the driver dismissed the sheet, or it isn't available
+    }
+  }
+
+  function sendDriverLinkOnWhatsApp(d: Driver) {
+    const link = driveLink(d);
+    if (!link) {
+      setError(`${d.name} has no driver link yet — apply the transport migration, then reload.`);
+      return;
+    }
+    // toWhatsAppDigits returns null for a missing or unusable number. Passing
+    // that straight through opens WhatsApp on its contact picker instead of
+    // hiding the action, which is what used to happen and read as a bug.
+    const digits = toWhatsAppDigits(d.phone);
+    if (!digits) {
+      setNotice(`No usable number for ${d.name} — pick them in WhatsApp, or add their phone here first.`);
+    }
+    window.open(whatsappUrl(digits, driverMessage(d)), "_blank", "noreferrer");
+  }
+
+  // Sent on its own, deliberately: a link and the PIN that unlocks it should
+  // never travel in the same message.
+  function sendDriverPinOnWhatsApp(d: Driver) {
+    const digits = toWhatsAppDigits(d.phone);
+    window.open(
+      whatsappUrl(
+        digits,
+        `${d.name}, your 4-digit PIN for the driver page is: `
+      ),
+      "_blank",
+      "noreferrer"
+    );
   }
 
   // ---- render -------------------------------------------------------------
@@ -558,6 +797,7 @@ export default function TransportTab({ eventId, canEdit, vendors, guests }: Prop
             ["rides", "Rides"],
             ["drivers", "Drivers"],
             ["fleet", "Fleet"],
+            ["shifts", "Shifts"],
             ["places", "Places"],
           ] as const
         ).map(([key, lbl]) => (
@@ -862,6 +1102,7 @@ export default function TransportTab({ eventId, canEdit, vendors, guests }: Prop
                   <th style={th}>Name</th>
                   <th style={th}>Phone</th>
                   <th style={th}>Vehicle</th>
+                  <th style={th}>Hours</th>
                   <th style={th}>Last seen</th>
                   <th style={th}>Total km</th>
                   <th style={th}>Status</th>
@@ -870,12 +1111,14 @@ export default function TransportTab({ eventId, canEdit, vendors, guests }: Prop
               </thead>
               <tbody>
                 {pagedDrivers.pageItems.length === 0 && driverQuery ? (
-                  <NoMatches colSpan={7} query={driverQuery} />
+                  <NoMatches colSpan={8} query={driverQuery} />
                 ) : (
                   pagedDrivers.pageItems.map((d) => {
                     const pos = positions[d.driver_id];
                     const v = vehicleById[d.vehicle_id || ""];
                     const digits = toWhatsAppDigits(d.phone);
+                    const today = shiftByDriverDate[`${d.driver_id}|${istToday()}`];
+                    const rosterDays = (shiftsByDriver[d.driver_id] || []).length;
                     return (
                       <tr key={d.driver_id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
                         <td style={td}>{d.name}</td>
@@ -888,6 +1131,20 @@ export default function TransportTab({ eventId, canEdit, vendors, guests }: Prop
                             </>
                           ) : (
                             <span style={{ color: "var(--color-danger-fg)" }}>none — can't be dispatched</span>
+                          )}
+                        </td>
+                        <td style={td}>
+                          {today ? (
+                            <>
+                              {formatShift(today.start_time, today.end_time)}
+                              <div style={{ color: "var(--color-text-muted)", fontSize: 12 }}>today</div>
+                            </>
+                          ) : rosterDays > 0 ? (
+                            <span style={{ color: "var(--color-text-muted)" }}>
+                              off today · {rosterDays} day{rosterDays === 1 ? "" : "s"} set
+                            </span>
+                          ) : (
+                            <span style={{ color: "var(--color-text-muted)" }}>any time</span>
                           )}
                         </td>
                         <td style={td}>{pos ? formatClock(pos.last_updated) : "—"}</td>
@@ -904,7 +1161,6 @@ export default function TransportTab({ eventId, canEdit, vendors, guests }: Prop
                           </span>
                         </td>
                         <td style={td}>
-                          {canEdit && (
                           <DropdownMenu
                             align="right"
                             trigger={(open, toggle) => (
@@ -918,46 +1174,61 @@ export default function TransportTab({ eventId, canEdit, vendors, guests }: Prop
                                 <MoreVertical size={15} />
                               </button>
                             )}
+                            // Opening and sharing a driver's own link is a
+                            // read, so a viewer gets it — the same rule the
+                            // guest list already applies to RSVP links.
                             items={[
+                              // First, because "let me just look at it myself"
+                              // is the thing anyone tries before sending a
+                              // link to a driver — and there was no way to.
+                              { label: "Open driver page", icon: ExternalLink, onClick: () => openDriverPage(d) },
+                              {
+                                label: digits ? "Send link on WhatsApp" : "Send link on WhatsApp (pick contact)",
+                                icon: MessageCircle,
+                                onClick: () => sendDriverLinkOnWhatsApp(d),
+                              },
+                              {
+                                label: "Send PIN separately",
+                                icon: ShieldCheck,
+                                onClick: () => sendDriverPinOnWhatsApp(d),
+                              },
                               { label: "Copy driver link", icon: Copy, onClick: () => copyDriveLink(d) },
-                              ...(digits
+                              ...(canEdit
                                 ? [
                                     {
-                                      label: "Send link on WhatsApp",
-                                      icon: MessageCircle,
-                                      onClick: () =>
-                                        window.open(
-                                          whatsappUrl(
-                                            digits,
-                                            `Namaste ${d.name}, this is your driver page for the Dutta wedding (10-13 Dec 2026). Please open it on your phone and keep it open while you drive: ${driveLink(
-                                              d
-                                            )}`
-                                          ),
-                                          "_blank"
-                                        ),
+                                      label: "Set working hours",
+                                      icon: Clock,
+                                      onClick: () => {
+                                        setSub("shifts");
+                                        setShDriver(d.driver_id);
+                                      },
+                                    },
+                                    {
+                                      label: "Edit / reset PIN",
+                                      icon: Pencil,
+                                      onClick: () => {
+                                        setDriverModal(d.driver_id);
+                                        setDrName(d.name);
+                                        setDrPhone(d.phone || "");
+                                        setDrVehicle(d.vehicle_id || "");
+                                        setDrPin("");
+                                      },
+                                    },
+                                    {
+                                      label: d.is_active ? "Take off duty" : "Put on duty",
+                                      icon: d.is_active ? X : CheckCircle2,
+                                      onClick: () => toggleDriver(d),
+                                    },
+                                    {
+                                      label: "Issue a new link",
+                                      icon: RefreshCw,
+                                      danger: true,
+                                      onClick: () => rotateToken(d),
                                     },
                                   ]
                                 : []),
-                              {
-                                label: "Edit / reset PIN",
-                                icon: Pencil,
-                                onClick: () => {
-                                  setDriverModal(d.driver_id);
-                                  setDrName(d.name);
-                                  setDrPhone(d.phone || "");
-                                  setDrVehicle(d.vehicle_id || "");
-                                  setDrPin("");
-                                },
-                              },
-                              {
-                                label: d.is_active ? "Take off duty" : "Put on duty",
-                                icon: d.is_active ? X : CheckCircle2,
-                                onClick: () => toggleDriver(d),
-                              },
-                              { label: "Issue a new link", icon: RefreshCw, danger: true, onClick: () => rotateToken(d) },
                             ]}
                           />
-                          )}
                         </td>
                       </tr>
                     );
@@ -1095,6 +1366,262 @@ export default function TransportTab({ eventId, canEdit, vendors, guests }: Prop
             onPageChange={pagedVehicles.setPage}
           />
         </div>
+      )}
+
+      {/* ---------------- SHIFTS ---------------- */}
+      {sub === "shifts" && (
+        <>
+          <div style={card}>
+            <SectionHeader
+              icon={CalendarRange}
+              title="When guests can book"
+              help="A guest can only ask for a cab on a day that falls inside this window AND has a hired car with a rostered driver on it. Everything else the form simply won't offer."
+            />
+
+            {shiftsUnavailable ? (
+              <p style={{ marginTop: 12, marginBottom: 0, fontSize: 13.5, color: "var(--color-warning-fg)", display: "flex", gap: 8 }}>
+                <AlertCircle size={15} style={{ marginTop: 1, flexShrink: 0 }} />
+                Working hours and the booking window need{" "}
+                <code>supabase/migrations/20260914_driver_shifts_booking_window.sql</code>. Until it&apos;s applied,
+                drivers are treated as available around the clock and guests can book any date.
+              </p>
+            ) : (
+              <>
+                <div style={{ display: "flex", gap: 22, flexWrap: "wrap", marginTop: 14, fontSize: 13.5 }}>
+                  <div>
+                    <div style={{ color: "var(--color-text-muted)", fontSize: 12, textTransform: "uppercase", letterSpacing: 0.3 }}>
+                      Window
+                    </div>
+                    <div style={{ fontSize: 15, marginTop: 3 }}>
+                      {coverage?.window_start && coverage?.window_end
+                        ? `${formatShiftDate(coverage.window_start)} → ${formatShiftDate(coverage.window_end)}`
+                        : "Not set — guests can pick any date"}
+                    </div>
+                    <div style={{ color: "var(--color-text-faint)", fontSize: 12, marginTop: 3 }}>
+                      {coverage?.window_source === "override"
+                        ? "pinned by hand"
+                        : coverage?.window_source === "ceremonies"
+                        ? `from your ceremony dates, ± ${coverage.buffer_days} days`
+                        : coverage?.window_source === "wedding_date"
+                        ? `from the wedding date, ± ${coverage.buffer_days} days`
+                        : coverage?.window_source === "fleet"
+                        ? "from the vehicle hire dates"
+                        : "no ceremony dates and no hire dates to work from"}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ color: "var(--color-text-muted)", fontSize: 12, textTransform: "uppercase", letterSpacing: 0.3 }}>
+                      Days a guest can actually book
+                    </div>
+                    <div style={{ fontSize: 15, marginTop: 3 }}>
+                      {(coverage?.covered_dates?.length || 0) > 0
+                        ? `${coverage!.covered_dates.length} of ${rosterDates.length || coverage!.covered_dates.length}`
+                        : "none"}
+                    </div>
+                    <div style={{ color: "var(--color-text-faint)", fontSize: 12, marginTop: 3 }}>
+                      {(coverage?.covered_dates?.length || 0) === 0
+                        ? "no car on hire with a rostered driver"
+                        : `${Math.max(...(coverage!.cars_per_date || [0]))} cars at the busiest`}
+                    </div>
+                  </div>
+                </div>
+
+                {(coverage?.covered_dates?.length || 0) === 0 && (
+                  <p style={{ marginTop: 14, marginBottom: 0, fontSize: 13, color: "var(--color-danger-fg)", display: "flex", gap: 8 }}>
+                    <AlertCircle size={15} style={{ marginTop: 1, flexShrink: 0 }} />
+                    No guest can book a cab right now. Check that a vehicle&apos;s hire dates cover these days, that a
+                    driver is assigned to it, and that they are rostered.
+                  </p>
+                )}
+
+                {canEdit && (
+                  <form onSubmit={saveWindow} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end", marginTop: 18 }}>
+                    <div>
+                      <label style={{ display: "block", fontSize: 12, color: "var(--color-text-muted)", marginBottom: 4 }}>
+                        Pin from
+                      </label>
+                      <input type="date" style={{ ...input, width: 165 }} value={winStart} onChange={(e) => setWinStart(e.target.value)} />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", fontSize: 12, color: "var(--color-text-muted)", marginBottom: 4 }}>
+                        to
+                      </label>
+                      <input type="date" style={{ ...input, width: 165 }} value={winEnd} onChange={(e) => setWinEnd(e.target.value)} />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", fontSize: 12, color: "var(--color-text-muted)", marginBottom: 4 }}>
+                        Or days either side
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={30}
+                        style={{ ...input, width: 110 }}
+                        value={winBuffer}
+                        onChange={(e) => setWinBuffer(e.target.value)}
+                      />
+                    </div>
+                    <button className="btn-anim" style={btn} disabled={busy} type="submit">
+                      {busy ? <Loader2 size={14} className="spin" /> : <CheckCircle2 size={14} />} Save window
+                    </button>
+                    {coverage?.is_override && (
+                      <button
+                        type="button"
+                        className="btn-anim"
+                        style={btnGhost}
+                        onClick={() => {
+                          setWinStart("");
+                          setWinEnd("");
+                        }}
+                      >
+                        Clear the pin
+                      </button>
+                    )}
+                  </form>
+                )}
+              </>
+            )}
+          </div>
+
+          {canEdit && !shiftsUnavailable && (
+            <div style={{ ...card, marginTop: 16 }}>
+              <SectionHeader
+                icon={CalendarClock}
+                title="Set working hours"
+                help="One set of hours across a run of days. A driver with no hours at all is treated as available around the clock — set hours for one and only those hours count. An end time before the start is an overnight shift."
+              />
+              <form onSubmit={applyShifts} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end", marginTop: 14 }}>
+                <div>
+                  <label style={{ display: "block", fontSize: 12, color: "var(--color-text-muted)", marginBottom: 4 }}>Driver</label>
+                  <select style={{ ...input, width: 190 }} value={shDriver} onChange={(e) => setShDriver(e.target.value)}>
+                    <option value="">All active drivers</option>
+                    {drivers.map((d) => (
+                      <option key={d.driver_id} value={d.driver_id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: 12, color: "var(--color-text-muted)", marginBottom: 4 }}>From</label>
+                  <input type="date" required style={{ ...input, width: 165 }} value={shFrom} onChange={(e) => setShFrom(e.target.value)} />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: 12, color: "var(--color-text-muted)", marginBottom: 4 }}>To</label>
+                  <input type="date" required style={{ ...input, width: 165 }} value={shTo} onChange={(e) => setShTo(e.target.value)} />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: 12, color: "var(--color-text-muted)", marginBottom: 4 }}>Starts</label>
+                  <input type="time" required style={{ ...input, width: 125 }} value={shStart} onChange={(e) => setShStart(e.target.value)} />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: 12, color: "var(--color-text-muted)", marginBottom: 4 }}>Ends</label>
+                  <input type="time" required style={{ ...input, width: 125 }} value={shEnd} onChange={(e) => setShEnd(e.target.value)} />
+                </div>
+                <input
+                  style={{ ...input, width: 190 }}
+                  maxLength={200}
+                  placeholder="note (optional)"
+                  value={shNotes}
+                  onChange={(e) => setShNotes(e.target.value)}
+                />
+                <button className="btn-anim" style={btn} disabled={busy} type="submit">
+                  {busy ? <Loader2 size={14} className="spin" /> : <Clock size={14} />} Apply hours
+                </button>
+              </form>
+              {shStart >= shEnd && shStart !== shEnd && (
+                <p style={{ marginTop: 10, marginBottom: 0, fontSize: 12.5, color: "var(--color-text-muted)" }}>
+                  {shStart} – {shEnd} runs overnight and finishes the following morning.
+                </p>
+              )}
+            </div>
+          )}
+
+          <div style={{ ...card, marginTop: 16 }}>
+            <SectionHeader
+              icon={Clock}
+              title="Roster"
+              help="Blank means no hours set, which the dispatcher reads as available all day. A day with no car on hire is greyed out — no guest can book it whatever the roster says."
+            />
+            {drivers.length === 0 ? (
+              <p style={{ marginTop: 12, marginBottom: 0, fontSize: 13, color: "var(--color-text-muted)" }}>
+                No drivers yet — add one on the Drivers tab.
+              </p>
+            ) : rosterDates.length === 0 ? (
+              <p style={{ marginTop: 12, marginBottom: 0, fontSize: 13, color: "var(--color-text-muted)" }}>
+                Nothing to roster until this wedding has ceremony dates or a vehicle with hire dates.
+              </p>
+            ) : (
+              <div className="scroll-x" style={{ marginTop: 14 }}>
+                <table style={{ borderCollapse: "collapse", fontSize: 12.5 }}>
+                  <thead>
+                    <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
+                      <th style={{ ...th, position: "sticky", left: 0, background: "var(--color-surface)", minWidth: 150 }}>
+                        Driver
+                      </th>
+                      {rosterDates.map((d) => (
+                        <th key={d} style={{ ...th, minWidth: 96, opacity: carsByDate[d] ? 1 : 0.45 }}>
+                          {formatShiftDate(d)}
+                          <div style={{ fontWeight: 400, fontSize: 11, color: "var(--color-text-faint)" }}>
+                            {carsByDate[d] ? `${carsByDate[d]} car${carsByDate[d] === 1 ? "" : "s"}` : "no car"}
+                          </div>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {drivers.map((d) => {
+                      const rostered = (shiftsByDriver[d.driver_id] || []).length > 0;
+                      return (
+                        <tr key={d.driver_id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
+                          <td style={{ ...td, position: "sticky", left: 0, background: "var(--color-surface)" }}>
+                            {d.name}
+                            <div style={{ fontSize: 11, color: rostered ? "var(--color-text-faint)" : "var(--color-warning-fg)" }}>
+                              {rostered ? `${shiftsByDriver[d.driver_id].length} days set` : "no hours — treated as 24h"}
+                            </div>
+                          </td>
+                          {rosterDates.map((date) => {
+                            const sh = shiftByDriverDate[`${d.driver_id}|${date}`];
+                            return (
+                              <td
+                                key={date}
+                                style={{
+                                  ...td,
+                                  textAlign: "center",
+                                  opacity: carsByDate[date] ? 1 : 0.45,
+                                  cursor: canEdit && sh ? "pointer" : "default",
+                                }}
+                                title={
+                                  sh
+                                    ? canEdit
+                                      ? `${formatShift(sh.start_time, sh.end_time)}${sh.notes ? ` · ${sh.notes}` : ""} — click to clear`
+                                      : formatShift(sh.start_time, sh.end_time)
+                                    : "no hours set"
+                                }
+                                onClick={() => canEdit && sh && clearShifts(d.driver_id, date, date)}
+                              >
+                                {sh ? (
+                                  <span
+                                    className="ride-pill"
+                                    style={{ background: "var(--color-success-bg)", color: "var(--color-success-fg)" }}
+                                  >
+                                    {sh.start_time.slice(0, 5)}–{sh.end_time.slice(0, 5)}
+                                  </span>
+                                ) : (
+                                  <span style={{ color: "var(--color-text-faint)" }}>—</span>
+                                )}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
       )}
 
       {/* ---------------- PLACES ---------------- */}

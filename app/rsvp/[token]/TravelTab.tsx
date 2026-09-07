@@ -6,17 +6,23 @@ import { supabase } from "../../../lib/supabaseClient";
 import type { LatLng } from "../../../lib/geo";
 import {
   formatRideTime,
+  formatShiftDate,
+  istLocalDate,
+  istLocalToIso,
   rideStatusColors,
   RIDE_STATUS_LABELS,
   TRAVEL_WINDOW_END,
   TRAVEL_WINDOW_START,
   type AuthorizedLocation,
+  type BookingWindow,
   type GuestRide,
+  type NearbyDrivers,
 } from "../../../lib/transport";
 import {
   AlertCircle,
   Car,
   CheckCircle2,
+  Clock,
   Loader2,
   MapPin,
   Phone,
@@ -99,6 +105,13 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
   const [locations, setLocations] = useState<AuthorizedLocation[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  // What the family can actually serve. Until this loads, and on an older
+  // database where the RPC doesn't exist, the form falls back to the fixed
+  // December window it used before.
+  const [window_, setWindow] = useState<BookingWindow | null>(null);
+  const [nearby, setNearby] = useState<NearbyDrivers | null>(null);
+  const [checkingNearby, setCheckingNearby] = useState(false);
+
   // request form
   const [showForm, setShowForm] = useState(false);
   const [pickup, setPickup] = useState("");
@@ -112,9 +125,10 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
   const [driverPos, setDriverPos] = useState<Record<string, LatLng>>({});
 
   const load = useCallback(async () => {
-    const [ridesRes, locRes] = await Promise.all([
+    const [ridesRes, locRes, winRes] = await Promise.all([
       supabase.rpc("rsvp_transport_lookup", { p_token: token }),
       supabase.rpc("transport_locations", { p_token: token }),
+      supabase.rpc("transport_booking_window", { p_token: token }),
     ]);
     if (ridesRes.error) {
       setError("We couldn't load your travel details right now.");
@@ -122,6 +136,9 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
       setRides((ridesRes.data as GuestRide[]) || []);
     }
     setLocations((locRes.data as AuthorizedLocation[]) || []);
+    if (!winRes.error) {
+      setWindow((Array.isArray(winRes.data) ? winRes.data[0] : winRes.data) as BookingWindow | null);
+    }
     setLoading(false);
   }, [token]);
 
@@ -132,6 +149,58 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
   }, [load]);
 
   const trackable = useMemo(() => rides.filter((r) => r.can_track), [rides]);
+
+  // The bounds the date picker enforces. The database enforces them again on
+  // submit — this is only so a guest isn't offered a date that will be refused.
+  const minDate = window_?.window_start || TRAVEL_WINDOW_START;
+  const maxDate = window_?.window_end || TRAVEL_WINDOW_END;
+
+  const bookableDates = useMemo(() => new Set(window_?.bookable_dates || []), [window_]);
+
+  // A date inside the window that still has no car on it — hire dates ran out,
+  // or nobody is rostered. Worth saying, because from the guest's side the two
+  // look identical and only one of them is their mistake.
+  const chosenDate = istLocalDate(when);
+  const dateUnserved =
+    !!chosenDate && bookableDates.size > 0 && !bookableDates.has(chosenDate);
+
+  // Named in full up to eight days, then as a range — a wedding week reads as
+  // a list, a fortnight-long hire would otherwise be a wall of dates.
+  const servedDatesLabel = useMemo(() => {
+    const days = window_?.bookable_dates || [];
+    if (days.length === 0) return "";
+    if (days.length <= 8) return days.map((d) => formatShiftDate(d)).join(", ");
+    return `${formatShiftDate(days[0])} to ${formatShiftDate(days[days.length - 1])}`;
+  }, [window_]);
+
+  // Nearby cars, refreshed when the pickup point or the time changes. Debounced
+  // because `when` fires on every keystroke inside the datetime input.
+  useEffect(() => {
+    const whenIso = istLocalToIso(when);
+    if (!showForm || !pickup || !whenIso) {
+      setNearby(null);
+      return;
+    }
+    let cancelled = false;
+    setCheckingNearby(true);
+    const t = setTimeout(async () => {
+      const { data, error: rpcError } = await supabase.rpc("transport_nearby_drivers", {
+        p_token: token,
+        p_pickup: pickup,
+        p_when: whenIso,
+        p_party: party,
+      });
+      if (cancelled) return;
+      setCheckingNearby(false);
+      // Absent on an older database — the card simply doesn't appear.
+      setNearby(rpcError ? null : ((Array.isArray(data) ? data[0] : data) as NearbyDrivers | null));
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+      setCheckingNearby(false);
+    };
+  }, [showForm, pickup, when, party, token]);
 
   // Poll the driver's position for any ride that is actually under way. The
   // RPC itself refuses outside that window, so there is nothing to leak here.
@@ -173,9 +242,11 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
       p_token: token,
       p_pickup: pickup,
       p_dropoff: dropoff,
-      // The datetime-local value is wall-clock Kolkata time, which is what the
-      // whole app runs on.
-      p_when: when ? new Date(when).toISOString() : null,
+      // The datetime-local value is wall-clock Kolkata time — what the label
+      // says and what the whole app runs on. `new Date(value)` would resolve
+      // it against the guest's own device zone instead, so a guest booking
+      // from London used to send a time five and a half hours out.
+      p_when: istLocalToIso(when),
       p_party: party,
       p_ref: ref || null,
     });
@@ -478,14 +549,32 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
               type="datetime-local"
               style={input}
               required
-              min={`${TRAVEL_WINDOW_START}T00:00`}
-              max={`${TRAVEL_WINDOW_END}T23:59`}
+              min={`${minDate}T00:00`}
+              max={`${maxDate}T23:59`}
               value={when}
               onChange={(e) => setWhen(e.target.value)}
             />
             <div style={{ fontSize: 12, color: "var(--color-text-faint)", marginTop: 5 }}>
-              All times are Kolkata time.
+              All times are Kolkata time. Cabs run {formatShiftDate(minDate)} to {formatShiftDate(maxDate)}.
             </div>
+            {dateUnserved && (
+              <div
+                style={{
+                  display: "flex",
+                  gap: 7,
+                  alignItems: "flex-start",
+                  marginTop: 8,
+                  fontSize: 12.5,
+                  color: "var(--color-warning-fg)",
+                }}
+              >
+                <AlertCircle size={14} style={{ marginTop: 1, flexShrink: 0 }} />
+                <span>
+                  We have no car on the road on {formatShiftDate(chosenDate!)}. Cars run on{" "}
+                  {servedDatesLabel}.
+                </span>
+              </div>
+            )}
           </div>
 
           {maxParty > 1 && (
@@ -520,7 +609,78 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
             </div>
           </div>
 
-          <button type="submit" className="btn-anim" style={btnPrimary} disabled={saving}>
+          {/* What is actually free near the pickup point. Aggregate only — the
+              server returns no driver name, phone or position, and rounds the
+              distance to the nearest half-kilometre. */}
+          {pickup && when && !dateUnserved && (nearby || checkingNearby) && (
+            <div
+              style={{
+                display: "flex",
+                gap: 9,
+                alignItems: "flex-start",
+                padding: "12px 14px",
+                marginBottom: 16,
+                borderRadius: "var(--radius-sm)",
+                fontSize: 13.5,
+                background:
+                  !nearby || checkingNearby
+                    ? "var(--color-surface)"
+                    : nearby.available_count > 0
+                    ? "var(--color-success-bg)"
+                    : "var(--color-warning-bg)",
+                color:
+                  !nearby || checkingNearby
+                    ? "var(--color-text-muted)"
+                    : nearby.available_count > 0
+                    ? "var(--color-success-fg)"
+                    : "var(--color-warning-fg)",
+                border: "1px solid var(--color-border)",
+              }}
+            >
+              {checkingNearby ? (
+                <>
+                  <Loader2 size={15} className="spin" style={{ marginTop: 1, flexShrink: 0 }} />
+                  <span>Checking what&apos;s free…</span>
+                </>
+              ) : nearby && nearby.available_count > 0 ? (
+                <>
+                  <Car size={15} style={{ marginTop: 1, flexShrink: 0 }} />
+                  <span>
+                    <strong>
+                      {nearby.available_count} car{nearby.available_count === 1 ? "" : "s"} free
+                    </strong>
+                    {" at that time"}
+                    {nearby.nearest_km !== null && (
+                      <>
+                        {" "}
+                        — nearest about {nearby.nearest_km} km away
+                        {nearby.eta_minutes !== null && `, roughly ${nearby.eta_minutes} min`}
+                      </>
+                    )}
+                    .
+                    {nearby.fleet_summary && (
+                      <div style={{ opacity: 0.85, marginTop: 3 }}>{nearby.fleet_summary}</div>
+                    )}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Clock size={15} style={{ marginTop: 1, flexShrink: 0 }} />
+                  <span>
+                    No car is free at that time. Try a slot an hour or two either side — the exact hours
+                    our drivers are on the road are shown if you send the request anyway.
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            className="btn-anim"
+            style={{ ...btnPrimary, opacity: dateUnserved ? 0.55 : 1 }}
+            disabled={saving || dateUnserved}
+          >
             {saving ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />}
             {saving ? "Booking…" : "Book my cab"}
           </button>

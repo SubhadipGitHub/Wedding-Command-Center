@@ -5,9 +5,14 @@ import { supabase } from "../../../lib/supabaseClient";
 import { checkGeofence, formatDistance, type LatLng } from "../../../lib/geo";
 import {
   formatRideTime,
+  formatShift,
+  formatShiftDate,
+  istToday,
   navigationUrl,
   rideStatusColors,
   RIDE_STATUS_LABELS,
+  type DriverLinkInfo,
+  type DriverShift,
   type ManifestRide,
 } from "../../../lib/transport";
 import {
@@ -21,6 +26,7 @@ import {
   Phone,
   RefreshCw,
   ShieldAlert,
+  Clock,
   Users2,
   Wifi,
   WifiOff,
@@ -180,7 +186,15 @@ export default function DriverConsole({ token }: { token: string }) {
 
   const [me, setMe] = useState<DriverMe | null>(null);
   const [rides, setRides] = useState<ManifestRide[]>([]);
+  const [shifts, setShifts] = useState<DriverShift[]>([]);
   const [loadingRides, setLoadingRides] = useState(false);
+
+  // What the link itself resolves to, checked before any PIN is typed. Without
+  // this a retired link and a mistyped PIN look identical from the driver's
+  // side, which is exactly why "the driver page won't open" was impossible to
+  // tell apart from "the driver forgot their PIN".
+  const [link, setLink] = useState<DriverLinkInfo | null>(null);
+  const [linkState, setLinkState] = useState<"checking" | "ok" | "retired" | "off" | "error">("checking");
 
   const [fix, setFix] = useState<LatLng | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
@@ -199,6 +213,18 @@ export default function DriverConsole({ token }: { token: string }) {
 
   const activeRide = useMemo(() => rides.find((r) => r.status === "IN_PROGRESS") || null, [rides]);
 
+  // Today by the Kolkata calendar, not the phone's — a driver whose handset is
+  // still on another zone should see the same roster as everyone else.
+  const todayShift = useMemo(() => {
+    const today = istToday();
+    return shifts.find((sh) => sh.work_date === today) || null;
+  }, [shifts]);
+
+  const nextShifts = useMemo(() => {
+    const today = istToday();
+    return shifts.filter((sh) => sh.work_date > today).slice(0, 4);
+  }, [shifts]);
+
   // ---- session restore -----------------------------------------------------
   useEffect(() => {
     try {
@@ -208,6 +234,38 @@ export default function DriverConsole({ token }: { token: string }) {
       /* private mode — the driver just signs in again */
     }
     setChecking(false);
+  }, [token]);
+
+  // ---- does this link still work? -----------------------------------------
+  useEffect(() => {
+    let cancelled = false;
+    async function check() {
+      // A malformed token would make Postgres reject the whole call, so catch
+      // the obvious case here and give the driver a sentence they can act on.
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token)) {
+        if (!cancelled) setLinkState("retired");
+        return;
+      }
+      const { data, error: rpcError } = await supabase.rpc("driver_link_check", { p_token: token });
+      if (cancelled) return;
+      if (rpcError) {
+        // Most likely the migration hasn't been applied yet. Fall through to
+        // the PIN pad rather than blocking a driver who could otherwise work.
+        setLinkState("error");
+        return;
+      }
+      const row = (Array.isArray(data) ? data[0] : data) as DriverLinkInfo | undefined;
+      if (!row) {
+        setLinkState("retired");
+        return;
+      }
+      setLink(row);
+      setLinkState(row.is_active ? "ok" : "off");
+    }
+    check();
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
   // ---- online/offline ------------------------------------------------------
@@ -263,9 +321,10 @@ export default function DriverConsole({ token }: { token: string }) {
   const refresh = useCallback(async () => {
     if (!session) return;
     setLoadingRides(true);
-    const [meRes, ridesRes] = await Promise.all([
+    const [meRes, ridesRes, shiftsRes] = await Promise.all([
       supabase.rpc("driver_me", { p_session: session }),
       supabase.rpc("driver_manifest", { p_session: session }),
+      supabase.rpc("driver_my_shifts", { p_session: session }),
     ]);
     setLoadingRides(false);
 
@@ -278,6 +337,9 @@ export default function DriverConsole({ token }: { token: string }) {
     }
     setMe(meRow as DriverMe);
     setRides((ridesRes.data as ManifestRide[]) || []);
+    // Missing until 20260914 is applied; an empty roster just means no hours
+    // have been set, which is also how the database reads it.
+    setShifts(shiftsRes.error ? [] : ((shiftsRes.data as DriverShift[]) || []));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
 
@@ -573,11 +635,37 @@ export default function DriverConsole({ token }: { token: string }) {
   }
 
   // ---- render --------------------------------------------------------------
-  if (checking) {
+  // `linkState` is still resolving on a first visit; waiting for it stops the
+  // sign-in heading from rendering as "Driver sign in" and then jumping to the
+  // driver's name a moment later.
+  if (checking || (!session && linkState === "checking")) {
     return (
       <div style={shell}>
         <div style={{ ...card, textAlign: "center", color: "var(--color-text-muted)" }}>
           <Loader2 size={22} className="spin" />
+        </div>
+      </div>
+    );
+  }
+
+  // A link that resolves to nothing, or to a driver taken off duty, can never
+  // be signed into — so say so plainly instead of showing a PIN pad that is
+  // going to reject every PIN the driver tries.
+  if (!session && (linkState === "retired" || linkState === "off")) {
+    return (
+      <div style={shell}>
+        <div style={{ ...card, textAlign: "center" }}>
+          <ShieldAlert size={26} style={{ color: "var(--color-danger-fg)" }} />
+          <h1 style={{ fontFamily: "var(--font-heading)", fontSize: 22, margin: "10px 0 8px" }}>
+            {linkState === "off" ? "You're off duty" : "This link no longer works"}
+          </h1>
+          <p style={{ color: "var(--color-text-muted)", fontSize: 14.5, margin: "0 0 4px", lineHeight: 1.5 }}>
+            {linkState === "off"
+              ? `The family has taken you off duty for now${link?.driver_name ? `, ${link.driver_name}` : ""}.
+                 They can put you back on and this page starts working again — nothing needs reinstalling.`
+              : `The family has issued a new link since this one was sent. Ask them to send you the
+                 current one on WhatsApp, then open that instead.`}
+          </p>
         </div>
       </div>
     );
@@ -590,11 +678,28 @@ export default function DriverConsole({ token }: { token: string }) {
           <div style={{ textAlign: "center", marginBottom: 24 }}>
             <Navigation size={26} style={{ color: "var(--color-primary)" }} />
             <h1 style={{ fontFamily: "var(--font-heading)", fontSize: 24, margin: "10px 0 4px" }}>
-              Driver sign in
+              {link ? `Namaste, ${link.driver_name}` : "Driver sign in"}
             </h1>
             <div style={{ color: "var(--color-text-muted)", fontSize: 14 }}>
               Enter the 4-digit PIN the family gave you
             </div>
+            {link?.vehicle_plate && (
+              <div style={{ color: "var(--color-text-faint)", fontSize: 13, marginTop: 6 }}>
+                {link.vehicle_name} · {link.vehicle_plate}
+              </div>
+            )}
+            {link?.locked_until && (
+              <div style={{ color: "var(--color-danger-fg)", fontSize: 13, marginTop: 6 }}>
+                Too many wrong PINs. Try again after{" "}
+                {new Date(link.locked_until).toLocaleTimeString("en-IN", {
+                  timeZone: "Asia/Kolkata",
+                  hour: "numeric",
+                  minute: "2-digit",
+                  hour12: true,
+                })}
+                .
+              </div>
+            )}
           </div>
 
           {error && (
@@ -671,6 +776,31 @@ export default function DriverConsole({ token }: { token: string }) {
             </button>
           </div>
         </div>
+
+        {shifts.length > 0 && (
+          <div style={{ ...card, marginBottom: 14, padding: "13px 16px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13.5 }}>
+              <Clock size={15} style={{ color: "var(--color-primary)", flexShrink: 0 }} />
+              {todayShift ? (
+                <span>
+                  <strong>Today {formatShift(todayShift.start_time, todayShift.end_time)}</strong>
+                  {todayShift.notes ? ` · ${todayShift.notes}` : ""}
+                </span>
+              ) : (
+                <span style={{ color: "var(--color-text-muted)" }}>
+                  You are not rostered today.
+                </span>
+              )}
+            </div>
+            {nextShifts.length > 0 && (
+              <div style={{ fontSize: 12.5, color: "var(--color-text-muted)", marginTop: 6, paddingLeft: 22 }}>
+                {nextShifts
+                  .map((sh) => `${formatShiftDate(sh.work_date)} ${formatShift(sh.start_time, sh.end_time)}`)
+                  .join(" · ")}
+              </div>
+            )}
+          </div>
+        )}
 
         {gpsError && (
           <div
