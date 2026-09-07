@@ -42,8 +42,26 @@ export function toWhatsAppDigits(raw: string | null | undefined): string | null 
   return null;
 }
 
-export function whatsappUrl(digits: string, message: string) {
-  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+// A blank `digits` is legitimate: wa.me with no number opens WhatsApp on its
+// contact picker with the message pre-filled, which is the right fallback for
+// someone whose phone number we never recorded. Silently hiding the option was
+// worse — it looked like the feature was broken.
+export function whatsappUrl(digits: string | null | undefined, message: string) {
+  return `https://wa.me/${digits || ""}?text=${encodeURIComponent(message)}`;
+}
+
+/**
+ * The origin the guest and driver links should point at.
+ *
+ * `window.location.origin` alone means a link copied while the deck is open on
+ * localhost or on a Vercel preview URL is handed to a driver who cannot reach
+ * it. Set NEXT_PUBLIC_SITE_URL to the real domain and every shared link uses
+ * it wherever the deck itself is running.
+ */
+export function siteOrigin(): string {
+  const configured = process.env.NEXT_PUBLIC_SITE_URL;
+  if (configured) return configured.replace(/\/+$/, "");
+  return typeof window !== "undefined" ? window.location.origin : "";
 }
 
 // Every term in the query must appear somewhere in the row's own text.

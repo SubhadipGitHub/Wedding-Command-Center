@@ -5365,6 +5365,7 @@ export default function Home() {
         {dataLoaded && tab === "transport" && activeEventId && (
           <TransportTab
             eventId={activeEventId}
+            eventName={activeEvent?.name || "wedding"}
             canEdit={canEdit}
             vendors={vendors}
             guests={guests}

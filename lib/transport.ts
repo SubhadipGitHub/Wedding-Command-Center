@@ -163,12 +163,127 @@ export function navigationUrl(lat: number, lng: number): string {
   return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
 }
 
-/** The wedding travel window — the same bounds the RSVP form already uses. */
+/** One driver's hours on one day. `end_time` before `start_time` is an
+    overnight shift finishing the following morning. */
+export type DriverShift = {
+  id: string;
+  driver_id: string;
+  work_date: string;
+  start_time: string;
+  end_time: string;
+  notes: string | null;
+};
+
+/** transport_booking_window — the dates a guest may ask for a cab on. */
+export type BookingWindow = {
+  window_start: string | null;
+  window_end: string | null;
+  bookable_dates: string[];
+  time_zone: string;
+};
+
+/** transport_nearby_drivers — deliberately an aggregate. No driver identity,
+    no coordinates, distance in half-kilometre buckets. */
+export type NearbyDrivers = {
+  available_count: number;
+  live_count: number;
+  nearest_km: number | null;
+  eta_minutes: number | null;
+  max_seats: number | null;
+  fleet_summary: string | null;
+};
+
+/** driver_link_check — what a driver's link resolves to before they sign in. */
+export type DriverLinkInfo = {
+  driver_name: string;
+  vehicle_name: string | null;
+  vehicle_plate: string | null;
+  is_active: boolean;
+  locked_until: string | null;
+};
+
+/** admin_transport_coverage — the window in force and the days it covers. */
+export type TransportCoverage = {
+  window_start: string | null;
+  window_end: string | null;
+  window_source: "override" | "ceremonies" | "wedding_date" | "fleet" | "unbounded";
+  buffer_days: number;
+  is_override: boolean;
+  covered_dates: string[];
+  cars_per_date: number[];
+};
+
+/**
+ * The fallback travel window, used only until 20260914 is applied — after
+ * that the real bounds come from transport_booking_window, which derives them
+ * from the event's own ceremony dates and the fleet's hire ranges.
+ */
 export const TRAVEL_WINDOW_START = "2026-12-08";
 export const TRAVEL_WINDOW_END = "2026-12-16";
 
-/** All timestamps in this app are Kolkata time. */
-export const IST_TIME_ZONE = "Asia/Calcutta";
+/** All timestamps in this app are Kolkata time. `Asia/Kolkata` is the
+    canonical zone name; `Asia/Calcutta` is a deprecated alias that a trimmed
+    tzdata build can be missing entirely. */
+export const IST_TIME_ZONE = "Asia/Kolkata";
+
+/** IST is UTC+05:30 all year — India has no daylight saving — so a fixed
+    offset is exact rather than an approximation. */
+const IST_OFFSET = "+05:30";
+
+/**
+ * A `datetime-local` input yields a bare wall-clock string with no zone, and
+ * `new Date(...)` on it resolves against the *browser's* zone. For a guest
+ * booking from London that turned "10 Dec, 2 pm" into 7:30 pm in Kolkata.
+ * Pinning the offset is what makes the value mean what the label says.
+ */
+export function istLocalToIso(value: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value || "");
+  if (!m) return null;
+  const iso = new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00${IST_OFFSET}`);
+  return Number.isNaN(iso.getTime()) ? null : iso.toISOString();
+}
+
+/** The `YYYY-MM-DD` a `datetime-local` value falls on in Kolkata — which is
+    simply its own date part, since the value is already Kolkata wall clock. */
+export function istLocalDate(value: string): string | null {
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(value || "");
+  return m ? m[1] : null;
+}
+
+/** Today in Kolkata as `YYYY-MM-DD`, wherever the browser happens to be. */
+export function istToday(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: IST_TIME_ZONE });
+}
+
+/** "06:00 – 23:00", or "22:00 – 06:00 (next morning)" for an overnight shift. */
+export function formatShift(start: string, end: string): string {
+  const hm = (t: string) => (t || "").slice(0, 5);
+  const overnight = hm(end) <= hm(start);
+  return `${hm(start)} – ${hm(end)}${overnight ? " (next morning)" : ""}`;
+}
+
+/** "Fri 11 Dec" — the roster reads by day, not by full date. */
+export function formatShiftDate(isoDate: string): string {
+  return new Date(`${isoDate}T12:00:00${IST_OFFSET}`).toLocaleDateString("en-IN", {
+    timeZone: IST_TIME_ZONE,
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+}
+
+/** Every date from `start` to `end` inclusive, as `YYYY-MM-DD`. */
+export function datesBetween(start: string, end: string, cap = 400): string[] {
+  const out: string[] = [];
+  if (!start || !end) return out;
+  const cur = new Date(`${start}T12:00:00Z`);
+  const last = new Date(`${end}T12:00:00Z`);
+  while (cur <= last && out.length < cap) {
+    out.push(cur.toISOString().slice(0, 10));
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  return out;
+}
 
 export function formatRideTime(iso: string): string {
   return new Date(iso).toLocaleString("en-IN", {
