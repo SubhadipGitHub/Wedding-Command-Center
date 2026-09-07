@@ -1031,6 +1031,40 @@ video {
   pointer-events: none;
 }
 
+/* A driver is a car seen from above, turned to face its heading — see
+   `pinHtml`. The wrapper stays upright so the name label underneath does too;
+   only the car inside it rotates. */
+.live-map-car-wrap {
+  position: relative;
+  width: 34px;
+  height: 34px;
+}
+.live-map-car {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  /* Matches the marker's own easing between fixes, so a car that turns a
+     corner sweeps round rather than snapping. */
+  transition: transform 600ms ease-out;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.45));
+}
+.live-map-car-wrap .live-map-pin-label {
+  top: 32px;
+}
+
+/* The car the family is following. A ring rather than a colour change, because
+   the colour is already saying whether the driver is on a trip. */
+.live-map-car-wrap.live-map-pin-selected::before,
+.live-map-pin-wrap.live-map-pin-selected::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 2.5px solid var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  animation: pulseSoft 2.2s ease-in-out infinite;
+}
+
 /* ---- transport: status pill, shared by the admin, driver and guest views ---- */
 .ride-pill {
   display: inline-flex;

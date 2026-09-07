@@ -268,6 +268,29 @@ export default function DriverConsole({ token }: { token: string }) {
 
   const activeRide = useMemo(() => rides.find((r) => r.status === "IN_PROGRESS") || null, [rides]);
 
+  // What the driver is doing *now*, first — the runsheet used to be flat time
+  // order, so a trip already under way could sit below two later ones and the
+  // driver had to scroll past tomorrow to find today. A cancelled trip is kept
+  // (the manifest returns it for two hours on purpose) but sinks to the bottom:
+  // it is a notice, not a job.
+  const RIDE_ORDER: Record<string, number> = { IN_PROGRESS: 0, EN_ROUTE: 1, SCHEDULED: 2, CANCELLED: 3 };
+  const sortedRides = useMemo(
+    () =>
+      [...rides].sort((a, b) => {
+        const rank = (RIDE_ORDER[a.status] ?? 2) - (RIDE_ORDER[b.status] ?? 2);
+        if (rank !== 0) return rank;
+        return a.scheduled_time.localeCompare(b.scheduled_time);
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rides]
+  );
+
+  /** The one that is happening, if any — drawn larger and on its own. */
+  const primaryRide = useMemo(
+    () => sortedRides.find((r) => r.status === "IN_PROGRESS" || r.status === "EN_ROUTE") || null,
+    [sortedRides]
+  );
+
   // Today by the Kolkata calendar, not the phone's — a driver whose handset is
   // still on another zone should see the same roster as everyone else.
   const todayShift = useMemo(() => {
@@ -1305,7 +1328,12 @@ export default function DriverConsole({ token }: { token: string }) {
           </div>
         )}
 
-        {rides.map((r) => {
+        {sortedRides.map((r, i) => {
+          // The trip in hand gets the whole top of the screen; everything else
+          // falls below a divider so a driver at a kerb never has to work out
+          // which card is theirs right now.
+          const isPrimary = !!primaryRide && r.ride_id === primaryRide.ride_id;
+          const startsRest = !isPrimary && !!primaryRide && i === 1;
           const pickup: LatLng | null =
             r.pickup_lat !== null && r.pickup_lng !== null ? { lat: r.pickup_lat, lng: r.pickup_lng } : null;
           const dropoff: LatLng | null =
@@ -1322,15 +1350,59 @@ export default function DriverConsole({ token }: { token: string }) {
           const colors = rideStatusColors(r.status);
 
           return (
+            <React.Fragment key={r.ride_id}>
+            {startsRest && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  margin: "20px 4px 10px",
+                  color: "var(--color-text-faint)",
+                  fontSize: 12.5,
+                  textTransform: "uppercase",
+                  letterSpacing: 0.4,
+                  fontWeight: 600,
+                }}
+              >
+                <span style={{ height: 1, flex: 1, background: "var(--color-border)" }} />
+                Next up
+                <span style={{ height: 1, flex: 1, background: "var(--color-border)" }} />
+              </div>
+            )}
             <div
-              key={r.ride_id}
               style={{
                 ...card,
                 marginBottom: 14,
                 opacity: cancelled ? 0.75 : 1,
-                borderColor: cancelled ? "var(--color-danger-fg)" : undefined,
+                borderColor: cancelled
+                  ? "var(--color-danger-fg)"
+                  : isPrimary
+                  ? "var(--color-primary)"
+                  : undefined,
+                borderWidth: isPrimary ? 2 : 1,
+                boxShadow: isPrimary ? "var(--shadow-md)" : undefined,
               }}
             >
+              {isPrimary && (
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                    marginBottom: 10,
+                    padding: "3px 10px",
+                    borderRadius: 999,
+                    background: "var(--gradient-primary)",
+                    color: "var(--color-on-primary)",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    letterSpacing: 0.5,
+                  }}
+                >
+                  <Navigation size={11} /> {r.status === "IN_PROGRESS" ? "ON THIS TRIP" : "ON YOUR WAY"}
+                </div>
+              )}
               {cancelled && (
                 <div
                   style={{
@@ -1516,6 +1588,7 @@ export default function DriverConsole({ token }: { token: string }) {
                 )}
               </div>
             </div>
+            </React.Fragment>
           );
         })}
 

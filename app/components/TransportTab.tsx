@@ -60,6 +60,8 @@ import {
   CalendarClock,
   CalendarRange,
   Car,
+  ChevronLeft,
+  ChevronRight,
   CheckCircle2,
   Clock,
   Copy,
@@ -193,7 +195,15 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
   // has to re-evaluate on its own — otherwise a driver whose shift starts at
   // six is still shown off at ten past.
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [focus, setFocus] = useState<LatLng | null>(null);
+  // Which driver the map is following. An id rather than a point, so the map
+  // keeps up as their fixes arrive — the old `focus` was a one-shot LatLng, so
+  // "Locate" put a moving car in the middle of the screen once and then let it
+  // drive off the edge. Remembered per event, like the sub-tab.
+  const [followDriverId, setFollowDriverId] = useStickyState<string | null>(
+    `wcd.transport.follow.${eventId}`,
+    null,
+    (v): v is string | null => v === null || typeof v === "string"
+  );
 
   // ---- loading ------------------------------------------------------------
   const loadAll = useCallback(async () => {
@@ -433,6 +443,7 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
         sublabel: `${LOCATION_TYPE_LABELS[l.type]} · ${l.radius_meters} m geofence`,
         color: "#b8902e",
         radiusMeters: l.radius_meters,
+        kind: "place",
       })
     );
 
@@ -455,11 +466,49 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
         // A heading off a fix that stopped updating is a direction the car was
         // travelling in some time ago, which reads as live movement. Drop it.
         heading: row.live ? pos.heading : null,
+        kind: "driver",
       });
     });
 
     return out;
   }, [locations, board, nowMs]);
+
+  // ---- following one car --------------------------------------------------
+  // Everyone who can actually be drawn, in the order the board shows them —
+  // this is the list the prev/next arrows step through.
+  const mappable = useMemo(
+    () => board.filter((row) => row.pos && row.duty !== "STOOD_DOWN"),
+    [board]
+  );
+
+  // Drop the follow when that driver stops being drawable (stood down, or the
+  // event was switched) rather than leaving the map pinned to a ghost.
+  //
+  // The empty check is load-order, not tidiness: on a reload the remembered id
+  // is restored an effect before the board has fetched anything, so without it
+  // this fires against an empty list and throws away the choice it was meant to
+  // protect. An empty board means "we don't know yet", never "not there".
+  useEffect(() => {
+    if (!followDriverId || mappable.length === 0) return;
+    if (!mappable.some((row) => row.driver.driver_id === followDriverId)) setFollowDriverId(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mappable, followDriverId]);
+
+  // Recomputed on every fix, which is what makes the map follow rather than
+  // jump once: LiveMap re-centres whenever this object changes identity.
+  const focus: LatLng | null = useMemo(() => {
+    const row = mappable.find((r) => r.driver.driver_id === followDriverId);
+    return row?.pos ? { lat: row.pos.lat, lng: row.pos.lng } : null;
+  }, [mappable, followDriverId]);
+
+  const followIndex = mappable.findIndex((r) => r.driver.driver_id === followDriverId);
+
+  /** Step to the next or previous car, wrapping, and starting from the first. */
+  function stepFollow(delta: number) {
+    if (mappable.length === 0) return;
+    const next = followIndex < 0 ? 0 : (followIndex + delta + mappable.length) % mappable.length;
+    setFollowDriverId(mappable[next].driver.driver_id);
+  }
 
   // ---- filtered + paged lists --------------------------------------------
   const filteredRides = useMemo(
@@ -927,14 +976,64 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
                 title="Where everyone is"
                 help="Gold rings are the geofences a trip can start or end inside. Green pins are drivers on a trip, red free and reporting, amber on the road outside their hours, grey a position that has gone quiet. A driver only appears once their phone has reported in — the board below lists everyone on duty either way."
               />
-              {canEdit && (
-                <button className="btn-anim" style={btnGhost} onClick={runDispatch} disabled={busy}>
-                  {busy ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />} Re-run dispatch
-                </button>
-              )}
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                {/* Step through the cars. On a wedding with eight drivers,
+                    hunting for the right pin among the hotels is the slow way
+                    to answer "where is Ravi?" — this walks the board in the
+                    order it is already sorted, and the map keeps up with
+                    whoever is chosen. */}
+                {mappable.length > 0 && (
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn-anim"
+                      style={{ ...btnGhost, padding: "6px 9px" }}
+                      onClick={() => stepFollow(-1)}
+                      aria-label="Follow the previous driver"
+                    >
+                      <ChevronLeft size={15} />
+                    </button>
+                    <span style={{ fontSize: 12.5, color: "var(--color-text-muted)", minWidth: 96, textAlign: "center" }}>
+                      {followIndex >= 0
+                        ? `${mappable[followIndex].driver.name} · ${followIndex + 1}/${mappable.length}`
+                        : `${mappable.length} on the map`}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-anim"
+                      style={{ ...btnGhost, padding: "6px 9px" }}
+                      onClick={() => stepFollow(1)}
+                      aria-label="Follow the next driver"
+                    >
+                      <ChevronRight size={15} />
+                    </button>
+                    {followIndex >= 0 && (
+                      <button
+                        type="button"
+                        className="btn-anim"
+                        style={{ ...btnGhost, padding: "6px 9px" }}
+                        onClick={() => setFollowDriverId(null)}
+                        title="Stop following"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+                )}
+                {canEdit && (
+                  <button className="btn-anim" style={btnGhost} onClick={runDispatch} disabled={busy}>
+                    {busy ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />} Re-run dispatch
+                  </button>
+                )}
+              </div>
             </div>
             <div style={{ marginTop: 14 }}>
-              <LiveMap markers={markers} height={440} focus={focus} />
+              <LiveMap
+                markers={markers}
+                height={440}
+                focus={focus}
+                selectedId={followDriverId ? `drv:${followDriverId}` : null}
+              />
             </div>
           </div>
 
@@ -984,9 +1083,8 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
                       key={row.driver.driver_id}
                       row={row}
                       now={nowMs}
-                      onLocate={
-                        row.pos ? () => setFocus({ lat: row.pos!.lat, lng: row.pos!.lng }) : undefined
-                      }
+                      onLocate={row.pos ? () => setFollowDriverId(row.driver.driver_id) : undefined}
+                      following={row.driver.driver_id === followDriverId}
                       onSendLink={() => sendDriverLinkOnWhatsApp(row.driver)}
                     />
                   ))}
@@ -1010,9 +1108,10 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
                         now={nowMs}
                         onLocate={
                           row.pos && row.duty !== "STOOD_DOWN"
-                            ? () => setFocus({ lat: row.pos!.lat, lng: row.pos!.lng })
+                            ? () => setFollowDriverId(row.driver.driver_id)
                             : undefined
                         }
+                        following={row.driver.driver_id === followDriverId}
                         onSendLink={() => sendDriverLinkOnWhatsApp(row.driver)}
                       />
                     ))}
@@ -2090,11 +2189,14 @@ function DriverBoardCard({
   now,
   onLocate,
   onSendLink,
+  following = false,
 }: {
   row: DriverBoardRow;
   now: number;
   onLocate?: () => void;
   onSendLink: () => void;
+  /** This is the car the map is following — the button becomes a state, not an action. */
+  following?: boolean;
 }) {
   const at = new Date(now);
   const duty = dutyColors(row.duty);
@@ -2122,6 +2224,8 @@ function DriverBoardCard({
         flexWrap: "wrap",
         alignItems: "center",
         opacity: row.duty === "STOOD_DOWN" ? 0.65 : 1,
+        borderColor: following ? "var(--color-accent)" : "var(--color-border)",
+        background: following ? "var(--color-surface-alt)" : undefined,
       }}
     >
       <div style={{ fontSize: 13.5, minWidth: 0 }}>
@@ -2156,8 +2260,18 @@ function DriverBoardCard({
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {onLocate && (
-          <button type="button" className="btn-anim" style={btnGhost} onClick={onLocate}>
-            <Crosshair size={14} /> Locate
+          <button
+            type="button"
+            className="btn-anim"
+            style={
+              following
+                ? { ...btn, background: "var(--color-accent)", color: "#26201d" }
+                : btnGhost
+            }
+            onClick={onLocate}
+            aria-pressed={following}
+          >
+            <Crosshair size={14} /> {following ? "Following" : "Locate"}
           </button>
         )}
         {!row.pos && row.duty !== "STOOD_DOWN" && (
