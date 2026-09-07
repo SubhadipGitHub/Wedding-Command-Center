@@ -48,6 +48,9 @@ type DriverMe = {
   vehicle_plate: string | null;
   seats: number | null;
   total_kms_completed: number;
+  /** Names the broadcast channel the family's map listens on. Absent until
+      20260915 is applied, and the console falls back to durable pings alone. */
+  event_id?: string | null;
 };
 
 type QueuedPoint = { lat: number; lng: number; t: string };
@@ -206,6 +209,12 @@ export default function DriverConsole({ token }: { token: string }) {
   const [tripPin, setTripPin] = useState("");
   const [tripBusy, setTripBusy] = useState(false);
 
+  // The reporting intervals below read the fix through a ref rather than
+  // closing over the state. Depending on `fix` restarted both timers on every
+  // GPS update, and watchPosition fires far more often than either interval —
+  // so while the car was actually moving, neither one ever reached its tick
+  // and the family's map showed nothing at all.
+  const fixRef = useRef<LatLng | null>(null);
   const headingRef = useRef<number | null>(null);
   const speedRef = useRef<number | null>(null);
   const wakeLockRef = useRef<any>(null);
@@ -432,6 +441,7 @@ export default function DriverConsole({ token }: { token: string }) {
         speedRef.current = Number.isFinite(pos.coords.speed as number)
           ? (pos.coords.speed as number)
           : null;
+        fixRef.current = p;
         setFix(p);
       },
       (err) => {
@@ -453,40 +463,61 @@ export default function DriverConsole({ token }: { token: string }) {
   }, [fix, activeRide, enqueuePoint]);
 
   // Durable position, every 15s.
+  const sendPing = useCallback(() => {
+    const p = fixRef.current;
+    if (!session || !p || !navigator.onLine) return;
+    supabase.rpc("driver_ping", {
+      p_session: session,
+      p_lat: p.lat,
+      p_lng: p.lng,
+      p_heading: headingRef.current,
+      p_speed: speedRef.current,
+    });
+  }, [session]);
+
   useEffect(() => {
     if (!session) return;
-    const t = setInterval(() => {
-      if (!fix || !navigator.onLine) return;
-      supabase.rpc("driver_ping", {
-        p_session: session,
-        p_lat: fix.lat,
-        p_lng: fix.lng,
-        p_heading: headingRef.current,
-        p_speed: speedRef.current,
-      });
-    }, PING_INTERVAL_MS);
+    const t = setInterval(sendPing, PING_INTERVAL_MS);
     return () => clearInterval(t);
-  }, [session, fix]);
+  }, [session, sendPing]);
+
+  // …and one as soon as there is a first fix, so a driver who has just opened
+  // the page appears on the family's map now rather than a quarter-minute
+  // later. `hasFix` flips once, unlike the fix itself.
+  const hasFix = !!fix;
+  useEffect(() => {
+    if (hasFix) sendPing();
+  }, [hasFix, sendPing]);
 
   // Low-latency broadcast, every 3s, so the admin map moves in near real time
   // without a database write per tick.
+  //
+  // The channel is named per event, which is what the family's map listens on.
+  // This used to broadcast on a bare "drivers-live" that nothing subscribed to,
+  // so every one of these sends went nowhere — and it tore the channel down and
+  // resubscribed on each GPS fix besides. Without event_id (an older database)
+  // there is no channel to name, and the 15s ping above carries the position
+  // instead.
+  const driverId = me?.driver_id;
+  const eventId = me?.event_id;
   useEffect(() => {
-    if (!session || !me) return;
-    const channel = supabase.channel("drivers-live", {
+    if (!session || !driverId || !eventId) return;
+    const channel = supabase.channel(`drivers-live:${eventId}`, {
       config: { broadcast: { self: false } },
     });
     channel.subscribe();
     channelRef.current = channel;
 
     const t = setInterval(() => {
-      if (!fix || !navigator.onLine) return;
+      const p = fixRef.current;
+      if (!p || !navigator.onLine) return;
       channel.send({
         type: "broadcast",
         event: "pos",
         payload: {
-          driver_id: me.driver_id,
-          lat: fix.lat,
-          lng: fix.lng,
+          driver_id: driverId,
+          lat: p.lat,
+          lng: p.lng,
           heading: headingRef.current,
           speed: speedRef.current,
           at: new Date().toISOString(),
@@ -499,7 +530,7 @@ export default function DriverConsole({ token }: { token: string }) {
       supabase.removeChannel(channel);
       channelRef.current = null;
     };
-  }, [session, me, fix]);
+  }, [session, driverId, eventId]);
 
   // ---- keep the screen awake while driving --------------------------------
   useEffect(() => {

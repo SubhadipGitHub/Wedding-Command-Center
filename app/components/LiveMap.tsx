@@ -86,6 +86,10 @@ export default function LiveMap({
   const trailRef = useRef<L.Polyline | null>(null);
   const rafRef = useRef<number | null>(null);
   const fittedRef = useRef(false);
+  // The fit has to be retried from the resize observer, which has no access to
+  // the render's props, so the latest markers are parked here.
+  const markersRef = useRef<MapMarker[]>(markers);
+  markersRef.current = markers;
 
   // ---- create the map once ----
   useEffect(() => {
@@ -180,12 +184,45 @@ export default function LiveMap({
       tracked.delete(id);
     });
 
-    if (fitToMarkers && !fittedRef.current && markers.length > 0) {
-      const bounds = L.latLngBounds(markers.map((m) => [m.lat, m.lng] as [number, number]));
-      map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
-      fittedRef.current = true;
-    }
+    if (fitToMarkers) fitOnce(map);
   }, [markers, fitToMarkers]);
+
+  /**
+   * Fit to the markers, but only once the container has a real size.
+   *
+   * Leaflet works out the zoom that fits the bounds into the current pixel
+   * size, so fitting a 0×0 canvas asks for the zoom at which a few kilometres
+   * fit into no pixels at all — which is the whole subcontinent. The map is
+   * created inside a tab that is often still laying out, so that is not a rare
+   * case, and because the fit was recorded as done the view never recovered.
+   */
+  function fitOnce(map: L.Map) {
+    if (fittedRef.current) return;
+    const pts = markersRef.current;
+    if (pts.length === 0) return;
+    const size = map.getSize();
+    if (size.x < 50 || size.y < 50) return; // not laid out yet — the observer retries
+    map.fitBounds(L.latLngBounds(pts.map((m) => [m.lat, m.lng] as [number, number])), {
+      padding: [40, 40],
+      maxZoom: 15,
+    });
+    fittedRef.current = true;
+  }
+
+  // ---- keep Leaflet in step with the container ----
+  useEffect(() => {
+    const map = mapRef.current;
+    const el = containerRef.current;
+    if (!map || !el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      map.invalidateSize();
+      if (fitToMarkers) fitOnce(map);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+    // fitOnce reads its inputs through refs, so it does not need to be a dep
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fitToMarkers]);
 
   // ---- the animation loop ----
   useEffect(() => {
@@ -235,9 +272,13 @@ export default function LiveMap({
   }, [trail]);
 
   // ---- follow a chosen point ----
+  // Panning alone is no help from a zoomed-out view — "locate this driver"
+  // means show me the street, so close in if we are further out than that.
   useEffect(() => {
-    if (!mapRef.current || !focus) return;
-    mapRef.current.panTo([focus.lat, focus.lng], { animate: true, duration: 0.8 });
+    const map = mapRef.current;
+    if (!map || !focus) return;
+    const target = Math.max(map.getZoom(), 15);
+    map.setView([focus.lat, focus.lng], target, { animate: true, duration: 0.8 });
   }, [focus]);
 
   return (

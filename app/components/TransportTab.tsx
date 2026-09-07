@@ -25,24 +25,33 @@ import {
 } from "./ui";
 import {
   datesBetween,
+  DUTY_LABELS,
+  dutyColors,
+  dutyState,
   formatClock,
   formatRideTime,
   formatShift,
   formatShiftDate,
+  formatSince,
+  isFixFresh,
   istToday,
   LOCATION_TYPE_LABELS,
   navigationUrl,
+  nextShiftAfter,
   rideStatusColors,
   RIDE_STATUS_LABELS,
+  shiftCovering,
   type AuthorizedLocation,
   type Driver,
   type DriverLocation,
   type DriverShift,
+  type DutyState,
   type FleetVehicle,
   type LocationType,
   type Ride,
   type TransportCoverage,
 } from "../../lib/transport";
+import type { LatLng } from "../../lib/geo";
 import type { MapMarker } from "./LiveMap";
 import {
   AlertCircle,
@@ -52,6 +61,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Crosshair,
   ExternalLink,
   Loader2,
   MapPin,
@@ -60,6 +70,7 @@ import {
   Navigation,
   Pencil,
   Plus,
+  Radio,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -67,6 +78,7 @@ import {
   Truck,
   UserPlus,
   Users2,
+  WifiOff,
   X,
 } from "lucide-react";
 
@@ -169,6 +181,12 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
   const [reassignRide, setReassignRide] = useState<Ride | null>(null);
   const [reassignDriver, setReassignDriver] = useState("");
 
+  // Duty is a function of the clock, not of anything we fetch, so the board
+  // has to re-evaluate on its own — otherwise a driver whose shift starts at
+  // six is still shown off at ten past.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [focus, setFocus] = useState<LatLng | null>(null);
+
   // ---- loading ------------------------------------------------------------
   const loadAll = useCallback(async () => {
     const [l, v, d, p, r, sh, cov] = await Promise.all([
@@ -208,6 +226,11 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
     const t = setInterval(loadAll, 20000);
     return () => clearInterval(t);
   }, [loadAll]);
+
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(t);
+  }, []);
 
   // Seed the window form from whatever is actually in force. Only an explicit
   // override goes into the date boxes — a derived window leaves them blank, so
@@ -334,6 +357,50 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
     return m;
   }, [rides]);
 
+  // ---- who is actually driving right now ----------------------------------
+  // One row per driver, carrying everything both the map and the board below
+  // it need. Duty comes from the roster the same way dispatch reads it, so a
+  // driver the dispatcher would send is a driver the family can see.
+  const board: DriverBoardRow[] = useMemo(() => {
+    const at = new Date(nowMs);
+    const rank: Record<DutyState, number> = { ON_DUTY: 0, OFF_SHIFT: 1, STOOD_DOWN: 2 };
+    return drivers
+      .map((d) => {
+        const mine = shiftsByDriver[d.driver_id] || [];
+        const pos = positions[d.driver_id];
+        return {
+          driver: d,
+          vehicle: vehicleById[d.vehicle_id || ""],
+          duty: dutyState(d, mine, at),
+          shift: shiftCovering(mine, at),
+          next: nextShiftAfter(mine, at),
+          rostered: mine.length > 0,
+          pos,
+          live: isFixFresh(pos?.last_updated, at),
+          ride: activeRideByDriver[d.driver_id],
+        };
+      })
+      .sort(
+        (a, b) =>
+          rank[a.duty] - rank[b.duty] ||
+          Number(!!b.ride) - Number(!!a.ride) ||
+          Number(b.live) - Number(a.live) ||
+          a.driver.name.localeCompare(b.driver.name)
+      );
+  }, [drivers, shiftsByDriver, positions, vehicleById, activeRideByDriver, nowMs]);
+
+  const boardByDriver = useMemo(() => {
+    const m: Record<string, DriverBoardRow> = {};
+    board.forEach((r) => (m[r.driver.driver_id] = r));
+    return m;
+  }, [board]);
+
+  const onDuty = useMemo(() => board.filter((r) => r.duty === "ON_DUTY"), [board]);
+  // On duty but never heard from: the driver hasn't opened their link, or has
+  // and refused the location prompt. They can still be dispatched, which is
+  // why they belong on the board even though they cannot be on the map.
+  const untracked = useMemo(() => onDuty.filter((r) => !r.pos), [onDuty]);
+
   const needsAttention = useMemo(
     () =>
       rides.filter((r) => r.status === "PENDING_DISPATCH" || r.override_status === "PENDING"),
@@ -361,25 +428,30 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
       })
     );
 
-    drivers.forEach((d) => {
-      const pos = positions[d.driver_id];
-      if (!pos || !d.is_active) return;
-      const onTrip = !!activeRideByDriver[d.driver_id];
+    // A stood-down driver is off the fleet, so off the map. Everyone else who
+    // has ever reported a position gets a pin, stale fix included — the last
+    // place a driver was seen is information, and dropping the pin for it left
+    // the family looking at an empty map with drivers on duty.
+    board.forEach((row) => {
+      const { driver: d, pos } = row;
+      if (!pos || row.duty === "STOOD_DOWN") return;
       out.push({
         id: `drv:${d.driver_id}`,
         lat: pos.lat,
         lng: pos.lng,
-        label: d.name,
-        sublabel: `${vehicleById[d.vehicle_id || ""]?.vehicle_plate || "no vehicle"} · last seen ${formatClock(
-          pos.last_updated
-        )}`,
-        color: onTrip ? "#1e6b1e" : "#8c1c1c",
-        heading: pos.heading,
+        label: row.live ? d.name : `${d.name} (last seen)`,
+        sublabel: `${row.vehicle?.vehicle_plate || "no vehicle"} · ${
+          row.ride ? "on a trip" : DUTY_LABELS[row.duty].toLowerCase()
+        } · ${row.live ? `live, ${formatClock(pos.last_updated)}` : formatSince(pos.last_updated, new Date(nowMs))}`,
+        color: markerColor(row),
+        // A heading off a fix that stopped updating is a direction the car was
+        // travelling in some time ago, which reads as live movement. Drop it.
+        heading: row.live ? pos.heading : null,
       });
     });
 
     return out;
-  }, [locations, drivers, positions, activeRideByDriver, vehicleById]);
+  }, [locations, board, nowMs]);
 
   // ---- filtered + paged lists --------------------------------------------
   const filteredRides = useMemo(
@@ -830,7 +902,11 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
       {sub === "live" && (
         <>
           <div className="stat-grid stat-grid-4" style={{ marginBottom: 20 }}>
-            <Tile label="Drivers on duty" value={drivers.filter((d) => d.is_active).length} />
+            {/* On duty is the roster's answer, not the is_active flag: a driver
+                on the fleet but outside their hours cannot be sent a ride, so
+                counting them here was over-promising by exactly the drivers
+                the map then failed to show. */}
+            <Tile label="Drivers on duty" value={onDuty.length} />
             <Tile label="Trips under way" value={Object.keys(activeRideByDriver).length} />
             <Tile label="Upcoming trips" value={upcoming.length} />
             <Tile label="Needs attention" value={needsAttention.length} />
@@ -841,7 +917,7 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
               <SectionHeader
                 icon={MapIconSafe}
                 title="Where everyone is"
-                help="Gold rings are the geofences a trip can start or end inside. Green pins are drivers on a trip, red are free. Positions stream live; the map also refreshes every 20 seconds."
+                help="Gold rings are the geofences a trip can start or end inside. Green pins are drivers on a trip, red free and reporting, amber on the road outside their hours, grey a position that has gone quiet. A driver only appears once their phone has reported in — the board below lists everyone on duty either way."
               />
               {canEdit && (
                 <button className="btn-anim" style={btnGhost} onClick={runDispatch} disabled={busy}>
@@ -850,8 +926,91 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
               )}
             </div>
             <div style={{ marginTop: 14 }}>
-              <LiveMap markers={markers} height={440} />
+              <LiveMap markers={markers} height={440} focus={focus} />
             </div>
+          </div>
+
+          <div style={{ ...card, marginBottom: 20 }}>
+            <SectionHeader
+              icon={Users2}
+              title="On duty now"
+              help="Everyone the dispatcher can send a ride to at this moment, whether or not their phone is reporting a position. A driver with no hours set is on duty around the clock — that is how dispatch reads an empty roster too."
+            />
+            {onDuty.length === 0 ? (
+              <div style={{ marginTop: 12, fontSize: 13.5, color: "var(--color-text-muted)" }}>
+                {drivers.length === 0
+                  ? "No drivers yet — add one under Drivers, give them a vehicle, and send them their link."
+                  : board.every((r) => r.duty === "STOOD_DOWN")
+                  ? "Every driver is stood down. Put one back on the fleet from the Drivers tab."
+                  : "Nobody is inside their rostered hours right now. Check the Shifts tab — guests cannot book a cab for a time no driver is working."}
+              </div>
+            ) : (
+              <>
+                {untracked.length > 0 && (
+                  <div
+                    style={{
+                      marginTop: 12,
+                      display: "flex",
+                      gap: 9,
+                      alignItems: "flex-start",
+                      padding: "10px 12px",
+                      borderRadius: "var(--radius-sm)",
+                      background: "var(--color-warning-bg)",
+                      color: "var(--color-warning-fg)",
+                      fontSize: 13,
+                    }}
+                  >
+                    <WifiOff size={15} style={{ marginTop: 1, flexShrink: 0 }} />
+                    <span>
+                      {untracked.length === 1
+                        ? `${untracked[0].driver.name} is on duty but has never reported a position`
+                        : `${untracked.length} drivers are on duty but have never reported a position`}
+                      {" — they can still be sent a ride, they just can't be drawn on the map. "}
+                      Send them their driver link and ask them to allow location.
+                    </span>
+                  </div>
+                )}
+                <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+                  {onDuty.map((row) => (
+                    <DriverBoardCard
+                      key={row.driver.driver_id}
+                      row={row}
+                      now={nowMs}
+                      onLocate={
+                        row.pos ? () => setFocus({ lat: row.pos!.lat, lng: row.pos!.lng }) : undefined
+                      }
+                      onSendLink={() => sendDriverLinkOnWhatsApp(row.driver)}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
+
+            {board.some((r) => r.duty !== "ON_DUTY") && (
+              <details style={{ marginTop: 14 }}>
+                <summary style={{ cursor: "pointer", fontSize: 13, color: "var(--color-text-muted)" }}>
+                  {board.filter((r) => r.duty !== "ON_DUTY").length} driver
+                  {board.filter((r) => r.duty !== "ON_DUTY").length === 1 ? "" : "s"} not on duty
+                </summary>
+                <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+                  {board
+                    .filter((r) => r.duty !== "ON_DUTY")
+                    .map((row) => (
+                      <DriverBoardCard
+                        key={row.driver.driver_id}
+                        row={row}
+                        now={nowMs}
+                        onLocate={
+                          row.pos && row.duty !== "STOOD_DOWN"
+                            ? () => setFocus({ lat: row.pos!.lat, lng: row.pos!.lng })
+                            : undefined
+                        }
+                        onSendLink={() => sendDriverLinkOnWhatsApp(row.driver)}
+                      />
+                    ))}
+                </div>
+              </details>
+            )}
           </div>
 
           {needsAttention.length > 0 && (
@@ -1119,6 +1278,9 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
                     const digits = toWhatsAppDigits(d.phone);
                     const today = shiftByDriverDate[`${d.driver_id}|${istToday()}`];
                     const rosterDays = (shiftsByDriver[d.driver_id] || []).length;
+                    const row = boardByDriver[d.driver_id];
+                    const dutyNow: DutyState = row?.duty ?? (d.is_active ? "ON_DUTY" : "STOOD_DOWN");
+                    const dutyPill = dutyColors(dutyNow);
                     return (
                       <tr key={d.driver_id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
                         <td style={td}>{d.name}</td>
@@ -1147,17 +1309,31 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
                             <span style={{ color: "var(--color-text-muted)" }}>any time</span>
                           )}
                         </td>
-                        <td style={td}>{pos ? formatClock(pos.last_updated) : "—"}</td>
+                        <td style={td}>
+                          {pos ? (
+                            <>
+                              {formatClock(pos.last_updated)}
+                              <div
+                                style={{
+                                  color: row?.live ? "var(--color-success-fg)" : "var(--color-text-muted)",
+                                  fontSize: 12,
+                                }}
+                              >
+                                {row?.live ? "live" : formatSince(pos.last_updated, new Date(nowMs))}
+                              </div>
+                            </>
+                          ) : (
+                            <span style={{ color: "var(--color-text-muted)" }}>never</span>
+                          )}
+                        </td>
                         <td style={td}>{Number(d.total_kms_completed || 0).toFixed(1)}</td>
                         <td style={td}>
-                          <span
-                            className="ride-pill"
-                            style={{
-                              background: d.is_active ? "var(--color-success-bg)" : "var(--color-surface-alt)",
-                              color: d.is_active ? "var(--color-success-fg)" : "var(--color-text-muted)",
-                            }}
-                          >
-                            {d.is_active ? "Active" : "Off duty"}
+                          {/* Three states, not two. "Active" used to cover both
+                              a driver working now and one rostered off until
+                              Friday, which is the difference between a ride
+                              being dispatchable and not. */}
+                          <span className="ride-pill" style={{ background: dutyPill.bg, color: dutyPill.fg }}>
+                            {DUTY_LABELS[dutyNow]}
                           </span>
                         </td>
                         <td style={td}>
@@ -1215,7 +1391,10 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
                                       },
                                     },
                                     {
-                                      label: d.is_active ? "Take off duty" : "Put on duty",
+                                      // "Off duty" now means outside rostered
+                                      // hours; this flag is the bigger hammer
+                                      // of taking the driver off the fleet.
+                                      label: d.is_active ? "Stand down" : "Put back on the fleet",
                                       icon: d.is_active ? X : CheckCircle2,
                                       onClick: () => toggleDriver(d),
                                     },
@@ -1865,6 +2044,123 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
       </Modal>
     </div>
   );
+}
+
+/** One driver as the live board sees them: the roster, the last fix and the
+    trip, resolved together so the map and the list below it never disagree. */
+type DriverBoardRow = {
+  driver: Driver;
+  vehicle: FleetVehicle | undefined;
+  duty: DutyState;
+  /** The shift covering right now, if the driver has hours set. */
+  shift: DriverShift | null;
+  /** The next shift starting, for "back on at …". */
+  next: DriverShift | null;
+  /** False when nobody has given this driver hours — dispatch reads that as
+      available around the clock, and so does this board. */
+  rostered: boolean;
+  pos: DriverLocation | undefined;
+  live: boolean;
+  ride: Ride | undefined;
+};
+
+/**
+ * One driver on the live board. Deliberately not a table row: the thing the
+ * family needs at a glance is whether this driver can take a ride and whether
+ * the map is telling the truth about where they are, and those are two
+ * different facts that a "last seen" column alone ran together.
+ */
+function DriverBoardCard({
+  row,
+  now,
+  onLocate,
+  onSendLink,
+}: {
+  row: DriverBoardRow;
+  now: number;
+  onLocate?: () => void;
+  onSendLink: () => void;
+}) {
+  const at = new Date(now);
+  const duty = dutyColors(row.duty);
+  const signal = row.ride
+    ? { icon: Navigation, text: RIDE_STATUS_LABELS[row.ride.status], color: "var(--color-success-fg)" }
+    : row.live
+    ? { icon: Radio, text: `Reporting live · ${formatClock(row.pos!.last_updated)}`, color: "var(--color-success-fg)" }
+    : row.pos
+    ? { icon: Clock, text: `Last seen ${formatSince(row.pos.last_updated, at)}`, color: "var(--color-text-muted)" }
+    : row.duty === "STOOD_DOWN"
+    ? // Off the fleet, so a missing position is expected rather than a problem.
+      { icon: WifiOff, text: "Not tracking", color: "var(--color-text-muted)" }
+    : { icon: WifiOff, text: "Never reported a position", color: "var(--color-warning-fg)" };
+  const SignalIcon = signal.icon;
+
+  return (
+    <div
+      style={{
+        border: "1px solid var(--color-border)",
+        borderRadius: "var(--radius-sm)",
+        padding: "11px 13px",
+        display: "flex",
+        justifyContent: "space-between",
+        gap: 12,
+        flexWrap: "wrap",
+        alignItems: "center",
+        opacity: row.duty === "STOOD_DOWN" ? 0.65 : 1,
+      }}
+    >
+      <div style={{ fontSize: 13.5, minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <strong>{row.driver.name}</strong>
+          <span className="ride-pill" style={{ background: duty.bg, color: duty.fg }}>
+            {DUTY_LABELS[row.duty]}
+          </span>
+          {row.vehicle ? (
+            <span style={{ color: "var(--color-text-muted)" }}>{row.vehicle.vehicle_plate}</span>
+          ) : (
+            <span style={{ color: "var(--color-danger-fg)" }}>no vehicle — can&apos;t be dispatched</span>
+          )}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4, color: signal.color }}>
+          <SignalIcon size={13} style={{ flexShrink: 0 }} />
+          <span>{signal.text}</span>
+        </div>
+        <div style={{ color: "var(--color-text-muted)", marginTop: 3, fontSize: 12.5 }}>
+          {row.shift ? (
+            <>Working {formatShift(row.shift.start_time, row.shift.end_time)} today</>
+          ) : !row.rostered ? (
+            <>No hours set — treated as available around the clock</>
+          ) : row.next ? (
+            <>
+              Back on {formatShiftDate(row.next.work_date)} at {row.next.start_time.slice(0, 5)}
+            </>
+          ) : (
+            <>No further hours rostered</>
+          )}
+        </div>
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {onLocate && (
+          <button type="button" className="btn-anim" style={btnGhost} onClick={onLocate}>
+            <Crosshair size={14} /> Locate
+          </button>
+        )}
+        {!row.pos && row.duty !== "STOOD_DOWN" && (
+          <button type="button" className="btn-anim" style={btnGhost} onClick={onSendLink}>
+            <MessageCircle size={14} /> Send link
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Green on a trip, deep red free and live, muted for a fix that has gone
+    quiet, amber for a driver on the road outside their hours. */
+function markerColor(row: DriverBoardRow): string {
+  if (row.ride) return "#1e6b1e";
+  if (row.duty === "OFF_SHIFT") return "#c2721f";
+  return row.live ? "#8c1c1c" : "#8a7f78";
 }
 
 // Small local copy of the Overview tile, so the transport stats read the same

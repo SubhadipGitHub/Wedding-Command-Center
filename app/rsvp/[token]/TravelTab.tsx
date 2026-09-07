@@ -164,6 +164,13 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
   const dateUnserved =
     !!chosenDate && bookableDates.size > 0 && !bookableDates.has(chosenDate);
 
+  // The right day, but no driver on duty with a big enough car at that hour.
+  // `rsvp_ride_request` refuses this too — checking here as well is what turns
+  // a rejected submit into a slot the guest can simply re-pick. A null `nearby`
+  // is "we couldn't ask", never "nothing free", so it must not block anything.
+  const noneFree = !checkingNearby && !!nearby && nearby.available_count === 0;
+  const cannotBook = dateUnserved || noneFree;
+
   // Named in full up to eight days, then as a range — a wedding week reads as
   // a list, a fortnight-long hire would otherwise be a wall of dates.
   const servedDatesLabel = useMemo(() => {
@@ -667,8 +674,9 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
                 <>
                   <Clock size={15} style={{ marginTop: 1, flexShrink: 0 }} />
                   <span>
-                    No car is free at that time. Try a slot an hour or two either side — the exact hours
-                    our drivers are on the road are shown if you send the request anyway.
+                    <strong>No car is free at that time</strong>, so we can&apos;t take the booking for
+                    that slot. Try an hour or two either side, or a smaller party — anything we can
+                    actually send shows up here as soon as you change the time.
                   </span>
                 </>
               )}
@@ -678,8 +686,8 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
           <button
             type="submit"
             className="btn-anim"
-            style={{ ...btnPrimary, opacity: dateUnserved ? 0.55 : 1 }}
-            disabled={saving || dateUnserved}
+            style={{ ...btnPrimary, opacity: cannotBook ? 0.55 : 1 }}
+            disabled={saving || cannotBook}
           >
             {saving ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />}
             {saving ? "Booking…" : "Book my cab"}
