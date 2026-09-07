@@ -59,6 +59,9 @@ Two things the server tells us that the app surfaces:
 - `app/drive/[token]/` — the public driver console (no sign-in, PIN-gated; see "Transport" below)
 - `app/components/TransportTab.tsx` — the Transport tab: live map, dispatch queue, rides, drivers, fleet, shifts, places
 - `app/components/LiveMap.tsx` — the Leaflet map, imported with `ssr: false` because Leaflet reaches for `window`
+- `app/components/Notifications.tsx` — the bell, its feed and the change-watcher behind it, shared by all three surfaces (see "Notifications and sound")
+- `app/components/useDeckAlerts.ts` — the deck's own two small polls (rides, RSVPs) that feed that bell from wherever the family happens to be
+- `app/components/DriverPhoto.tsx` — the driver's face, in the three places it appears; falls back to their initials on the brand gradient
 - `app/components/ui.tsx` — the modals, pagers, search boxes and dropdowns shared across tabs. `DropdownMenu` renders its panel through a portal on `<body>`, positioned `fixed` from the trigger's rect: every long table here sits in a `.scroll-x` wrapper, and `overflow-x: auto` makes the browser compute `overflow-y` to `auto` as well, so an absolutely-positioned menu on the last row was clipped at the container's edge — a `z-index` can't escape an overflow ancestor. It flips above the trigger when there's no room below and clamps to the viewport.
 - `app/layout.tsx` — root layout, font loading
 - `app/globals.css` — design tokens, animations, layout shell
@@ -66,6 +69,9 @@ Two things the server tells us that the app surfaces:
 - `lib/eventAccess.ts` — the role vocabulary and the capability checks the UI uses
 - `lib/passwordPolicy.ts` — the password rules, and the mapping from Supabase's weak-password reasons to something readable
 - `lib/theme.ts` — the theme choice, its storage, and the pre-paint script that stops a flash
+- `lib/sticky.ts` — `useStickyState`: the tab you were on, kept in `localStorage` and restored after a reload
+- `lib/notify.ts` — the chime (synthesised, no audio file), the sound and pop-up preferences, and the browser-notification bridge
+- `lib/photo.ts` — downscales a camera capture to a 320px square `data:` URL on the device, for the driver's photo
 - `lib/ui.ts` — the inline styles shared between `page.tsx` and the components above
 - `lib/format.ts` — currency, payment-status and row-filtering helpers, shared with the Transport tab
 - `lib/transport.ts` — the transport types, status labels, the Google Maps deep link and the Kolkata time helpers (`istLocalToIso` converts a `datetime-local` value without going through the browser's own zone)
@@ -76,7 +82,7 @@ Two things the server tells us that the app surfaces:
 - `hotels`, `room_bookings` (one row per accommodation booking, date-range based), `room_assignments` (guest ↔ booking, whole-stay or per-night), `guests`, `vendors`, `timeline_events`
 - `timeline_events` is one row per ceremony, keyed by the same slug stored in `guests.events_invited`. Alongside the venue/date/dress-code detail it carries `hero_image_url` — a link to a hosted photo that becomes the banner for that ceremony on the guest's RSVP page. Leave it blank and the page draws its own illustration for the ceremony instead.
 - A guest is linked to a room through their **party**: the Rooms tab assigns `parties` to numbered slots in `room_assignments`, and `guests.party_id` is what ties a person to that. (An older per-guest path sets `room_assignments.guest_id` directly; both are honoured.) `hotels.location` is free text — either an address or a pasted map link — and both the admin and the guest page turn it into a Maps URL at render time.
-- Transport adds `authorized_locations` (geofenced pickup/drop-off points), `fleet_vehicles` (a hired car and what it costs), `drivers`, `driver_shifts` (one driver's hours on one day), `driver_locations` (one row per driver, upserted), `driver_sessions`, `rides`, `ride_guests` (a guest on a ride, and their PIN) and `ride_route_points` (the breadcrumb trail). All nine carry `event_id` and sit behind the same per-role policies as everything else. `events` also carries `transport_window_start` / `transport_window_end` / `transport_buffer_days`, which decide the dates a guest may book within.
+- Transport adds `authorized_locations` (geofenced pickup/drop-off points), `fleet_vehicles` (a hired car and what it costs), `drivers` (including `photo_url`, the driver's own photograph — see "The driver's photo"), `driver_shifts` (one driver's hours on one day), `driver_locations` (one row per driver, upserted), `driver_sessions`, `rides`, `ride_guests` (a guest on a ride, and their PIN) and `ride_route_points` (the breadcrumb trail). All nine carry `event_id` and sit behind the same per-role policies as everything else. `events` also carries `transport_window_start` / `transport_window_end` / `transport_buffer_days`, which decide the dates a guest may book within.
 - `room_blocks_archived_20260901` is a leftover archive table from an earlier per-date booking model — safe to drop once the range-booking model has been in use a while
 
 ## Theme and colour
@@ -107,6 +113,94 @@ Only colour tokens are redefined for dark, so a newly added token is never silen
 ### Collapsible sections
 
 `app/CollapsibleSection.tsx` wraps `<details>`/`<summary>`, so keyboard and screen-reader behaviour come for free and the content is in the HTML before hydration. The default differs by screen: **open on desktop, folded below 860px**, decided once on mount and then left to the reader — reopening on resize would fight whatever they had just chosen.
+
+## Remembering where you were
+
+Every surface here is a set of tabs over live data that people leave open: the deck on a laptop at the
+venue, an invitation while a guest waits at arrivals, a console on a driver's dashboard. A reload used to
+drop all three back on the first tab, which is worst exactly where it matters most — a driver whose phone
+reloads mid-shift, or a guest who pulls to refresh while watching their cab.
+
+`useStickyState` (in `lib/sticky.ts`) is `useState` that survives a reload. What it remembers, and under
+which key:
+
+| Surface | What | Key |
+| --- | --- | --- |
+| Deck | the sidebar tab | `wcd.tab.<account id>` |
+| Deck | Rooms: floor-plan map vs. list | `wcd.rooms.view.<account id>` |
+| Deck | Transport: live / rides / drivers / fleet / shifts / places | `wcd.transport.sub.<event id>` |
+| Invitation | Your details vs. Travel & cab | `wcd.rsvp.pane.<rsvp token>` |
+| Driver console | Your trips vs. Profile | `wcd.driver.view.<driver token>` |
+
+Per browser, like the theme, and for the same reason: a guest link and a driver link have no account to
+hang a preference on, and "which tab am I on" is a property of the screen in your hand. The deck's own
+two are keyed on the account rather than the event — the tabs are identical across events, and the
+question is about the person.
+
+Storage is read in an effect rather than in the initial state. These are client components but Next still
+renders them on the server first, and reading `localStorage` during that render is a hydration mismatch —
+the server cannot know what this browser remembers. So the first paint is the fallback and the remembered
+value lands a frame later, before anything the reader can act on has finished loading. A stored value
+that is no longer one of the choices (a tab renamed since) fails the caller's guard and falls back.
+
+## Notifications and sound
+
+Everything in this app already updates itself, and did so **silently**. The moment that actually
+mattered — a guest booked a cab, your driver set off, you were given a trip, a driver is stuck at a
+geofence waiting for someone to unlock it — went unnoticed until somebody happened to glance down.
+
+Three levels, loudest last, each off unless the reader opts in:
+
+1. **The bell**, with an unread count, in the deck hero, the invitation banner and the driver's header.
+   Always on, costs nothing, and its list survives a reload.
+2. **A chime.** On by default — it is the point of the feature — and switchable per browser from inside
+   the bell's panel. Synthesised with the Web Audio API rather than shipped as a file: nothing to host,
+   nothing to fetch on hotel wifi, and it works on a driver's phone with no signal. Browsers refuse to
+   play audio until the page has been interacted with, so each surface unlocks the audio context on the
+   first tap or key press.
+3. **A real operating-system notification.** Strictly opt-in, and asked for only on the reader's own
+   click — never on page load, which is the prompt everyone dismisses by reflex and can then never be
+   shown again. Fired only when the tab is in the background; an alert about something already on screen
+   is noise.
+
+### What rings, and what deliberately doesn't
+
+| Surface | Rings for |
+| --- | --- |
+| Deck | a cab booked or requested with nobody free, a driver asking for a geofence unlock, a cab cancelled, an RSVP reply |
+| Invitation | your cab booked, a driver assigned or changed, they're on the way, the trip started, your cab cancelled by the family |
+| Driver console | a trip assigned, a trip cancelled under you, an override approved or refused |
+
+`EN_ROUTE`, `IN_PROGRESS` and `COMPLETED` on the deck are the system working — the map shows them, and a
+chime for each would make the useful ones unhearable. A status the driver changed themselves is never
+chimed back at them, and a guest cancelling their own cab is not announced to them as though the family
+had done it (`TravelTab` tells the page it was their own hand).
+
+### Why nothing replays on a reload
+
+`useChangeAlerts` treats **the first list it sees as a baseline**: recorded, nothing announced. Without
+that, a reload would replay every status a ride has ever been in, and the page already shows the current
+state — an alert for it would be a lie about when it happened. Each notice also carries the identity of
+*the thing that happened* rather than of the row (`ride:<id>:EN_ROUTE`, not `ride:<id>`), so a poll that
+sees the same state twice rings once.
+
+### Where the watching happens
+
+On the deck, deliberately **not** in the Transport tab. That tab already polls everything on the list,
+but only while it is open — and the whole reason to ring a bell is that somebody is looking at the guest
+list instead. `useDeckAlerts` is a pair of tiny polls on the page shell: rides every 25 seconds (a driver
+stuck at a geofence is a person standing still until the family answers), RSVPs every two minutes, four
+or five columns each, no joins. Nothing it fetches is rendered, so it can never disagree with the tab.
+
+The guest's rides moved up to `RsvpForm` for the same reason: alerts about a cab have to keep arriving
+while the guest is reading the other pane, and `TravelTab` is unmounted then. `TravelTab` still owns the
+pickup points, the booking window, the nearby-cars check and the map; it is handed the rides and asks the
+page for a reload after it books or cancels. The Travel & cab tab also grows a live dot when a car is
+actually moving, so that is visible from the details pane without opening it.
+
+Feeds are scoped per reader — `wcd.notices.admin.<account>.<event>`, `wcd.notices.guest.<token>`,
+`wcd.notices.driver.<token>` — so two weddings in one deck don't pool their alerts and two guests on the
+same phone don't share a list.
 
 ## Events, sharing and permissions
 
@@ -176,6 +270,7 @@ Applied in filename order. There is no migration runner — paste the file into 
 | `20260914_driver_shifts_booking_window.sql` | 2026-09-07 |
 | `20260915_driver_live_position_channel.sql` | 2026-09-07 |
 | `20260916_guest_cancel_en_route.sql` | 2026-09-07 |
+| `20260917_driver_profile_photo.sql` | not yet |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -222,6 +317,15 @@ afterwards. Applying it a second time is harmless.
 `20260916_guest_cancel_en_route.sql` lets a guest cancel after the driver has set off, and — the half
 that makes that safe — stops the cancelled trip vanishing off the driver's runsheet without a word. Adds
 `rides.cancelled_at`, so the manifest can age a cancellation out instead of showing it for ever.
+
+`20260917_driver_profile_photo.sql` adds `drivers.photo_url` and the driver's own way of setting it —
+see **The driver's photo** below for where the image lives and why it is not in Storage. One new
+function on the anon surface (`driver_set_photo`, session-gated exactly like every other `driver_*`),
+and two widened return types: `driver_me` gains `photo_url`, `rsvp_transport_lookup` gains
+`driver_photo_url`. Both of those are a `drop function` then a `create` — a return type cannot gain a
+column through `create or replace` — which drops their grants with them, so the file re-grants `anon`
+and `authenticated` afterwards. Everything degrades quietly without it: the console says photos are not
+switched on for this wedding, and every circle falls back to initials.
 
 **The authorisation hole.** `event_role()` returns `NULL` for someone who is not a member of an event.
 `NULL in ('owner', 'admin', 'editor')` is `NULL`, not false — so `can_write_event()` returned `NULL`
@@ -326,6 +430,34 @@ admin map moves in near real time, and a durable upsert into `driver_locations` 
 map also polls every 20 seconds, so it still works if Broadcast is off. Route points queue in
 `localStorage` when the phone loses signal and flush when it comes back, which is why the trip distance
 is computed from the trail on the server rather than trusted from the device.
+
+### The driver's photo
+
+A guest at arrivals is told a name, a car and a plate, and then has to work out which of forty identical
+white sedans is theirs. The PIN handshake settles who gets *in* the car, but only after they have already
+walked up to a stranger. The photograph is the piece that was missing from the front of that exchange.
+
+The driver takes it themselves, in **Profile** on their own console — `capture="user"` opens the front
+camera straight away on a phone and falls back to a file picker on a laptop. It is theirs to change or
+remove at any time, and nobody else can set it.
+
+**Where the image lives.** Not in Supabase Storage. The driver console holds no Supabase session at all
+— it is PIN-gated through `SECURITY DEFINER` functions on the anon key — so an upload would mean either
+a publicly writable bucket or a second auth path for one photograph. Instead `lib/photo.ts` centre-crops
+and downscales the capture to a 320px square JPEG on the device and `driver_set_photo` stores the result
+as a `data:` URL on `drivers.photo_url`: twenty-odd kilobytes, no bucket, no policies, and it travels
+with the row through the three functions that already carry everything else. The full-size original never
+leaves the phone. The column also accepts an ordinary `https` link, so a family that would rather host
+the images elsewhere can paste one in and nothing changes.
+
+Two guards, both server-side because the client is not the authority: 200 000 characters (about 150 KB)
+and a format check that accepts only `data:image/png|jpeg|webp;base64,…` or `https://…` — an SVG
+carrying script and a `javascript:` URL are both refused rather than stored and later rendered into
+three different pages.
+
+Who sees it: the driver, behind their PIN; a guest, but only on a ride of their own that this driver is
+assigned to (`rsvp_transport_lookup` is still reached solely through the guest's own token); and the
+family, who can already read the whole `drivers` table under RLS, in the Drivers table.
 
 ### Seeing who is on duty
 

@@ -53,6 +53,8 @@ import {
 } from "../../lib/transport";
 import type { LatLng } from "../../lib/geo";
 import type { MapMarker } from "./LiveMap";
+import DriverPhoto from "./DriverPhoto";
+import { oneOf, useStickyState } from "../../lib/sticky";
 import {
   AlertCircle,
   CalendarClock,
@@ -120,7 +122,13 @@ const PAGE_SIZE = 25;
 const LOCATION_TYPES: LocationType[] = ["AIRPORT", "STATION", "HOTEL", "VENUE", "OTHER"];
 
 export default function TransportTab({ eventId, eventName, canEdit, vendors, guests }: Props) {
-  const [sub, setSub] = useState<"live" | "rides" | "drivers" | "fleet" | "shifts" | "places">("live");
+  // Remembered per event (lib/sticky.ts): someone working the roster all
+  // morning should not be dropped back on the map by every reload.
+  const [sub, setSub] = useStickyState<"live" | "rides" | "drivers" | "fleet" | "shifts" | "places">(
+    `wcd.transport.sub.${eventId}`,
+    "live",
+    oneOf("live", "rides", "drivers", "fleet", "shifts", "places")
+  );
 
   const [locations, setLocations] = useState<AuthorizedLocation[]>([]);
   const [vehicles, setVehicles] = useState<FleetVehicle[]>([]);
@@ -1283,7 +1291,14 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
                     const dutyPill = dutyColors(dutyNow);
                     return (
                       <tr key={d.driver_id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                        <td style={td}>{d.name}</td>
+                        <td style={td}>
+                          {/* The driver sets this themselves in their console;
+                              it is the same picture the guest is shown. */}
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 9 }}>
+                            <DriverPhoto name={d.name} photoUrl={d.photo_url} size={30} />
+                            {d.name}
+                          </span>
+                        </td>
                         <td style={td}>{d.phone || "—"}</td>
                         <td style={td}>
                           {v ? (
