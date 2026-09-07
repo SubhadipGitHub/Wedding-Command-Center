@@ -306,3 +306,141 @@ export function formatClock(iso: string | null): string {
     hour12: true,
   });
 }
+
+// ---------------------------------------------------------------------------
+// Who is actually driving right now
+// ---------------------------------------------------------------------------
+// These mirror `driver_on_duty()` in 20260914 and the ten-minute liveness
+// window `transport_supply()` uses. Dispatch decides on the server; the family
+// app has to be able to say the same thing without a round trip, otherwise the
+// live board and the dispatcher disagree about who is on the road — which is
+// exactly what "I can't see the driver on duty" looks like from the outside.
+
+/** IST wall clock at `at` — the date and time the roster is written in. */
+export function istWallClock(at: Date = new Date()): { date: string; time: string } {
+  return {
+    date: at.toLocaleDateString("en-CA", { timeZone: IST_TIME_ZONE }),
+    // hourCycle h23 rather than hour12:false: the latter renders midnight as
+    // "24:00" on some ICU builds, which would compare after every shift end.
+    time: new Intl.DateTimeFormat("en-GB", {
+      timeZone: IST_TIME_ZONE,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).format(at),
+  };
+}
+
+/** `YYYY-MM-DD` a whole number of days either side of another. */
+export function shiftDate(isoDate: string, days: number): string {
+  const d = new Date(`${isoDate}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+const hm = (t: string) => (t || "").slice(0, 5);
+
+/** Does this shift cover `date`/`time` (both IST)? An end before the start is
+    an overnight shift, so it also covers the small hours of the next day. */
+function shiftCovers(s: DriverShift, date: string, time: string): boolean {
+  const start = hm(s.start_time);
+  const end = hm(s.end_time);
+  if (end > start) return s.work_date === date && time >= start && time < end;
+  if (end < start) {
+    return (
+      (s.work_date === date && time >= start) ||
+      (s.work_date === shiftDate(date, -1) && time < end)
+    );
+  }
+  return false; // start === end is rejected by the table's own check constraint
+}
+
+/** The shift a driver is inside right now, or null. Null with an empty roster
+    means "no hours set", not "off" — see `isOnDutyAt`. */
+export function shiftCovering(shifts: DriverShift[], at: Date = new Date()): DriverShift | null {
+  const { date, time } = istWallClock(at);
+  return shifts.find((s) => shiftCovers(s, date, time)) || null;
+}
+
+/**
+ * Mirror of the SQL `driver_on_duty()`. A driver with no rostered hours at all
+ * is available around the clock — that is what let the roster be added without
+ * standing down every driver already in the database, and dispatch still works
+ * that way, so the board must too.
+ */
+export function isOnDutyAt(shifts: DriverShift[], at: Date = new Date()): boolean {
+  if (shifts.length === 0) return true;
+  return shiftCovering(shifts, at) !== null;
+}
+
+/** The next shift starting after `at`, for "back on at …". */
+export function nextShiftAfter(shifts: DriverShift[], at: Date = new Date()): DriverShift | null {
+  const { date, time } = istWallClock(at);
+  return (
+    shifts
+      .filter((s) => s.work_date > date || (s.work_date === date && hm(s.start_time) > time))
+      .sort((a, b) =>
+        a.work_date === b.work_date
+          ? hm(a.start_time).localeCompare(hm(b.start_time))
+          : a.work_date.localeCompare(b.work_date)
+      )[0] || null
+  );
+}
+
+/**
+ * `STOOD_DOWN` is the `is_active` flag — the family has taken this driver off
+ * the fleet entirely. `OFF_SHIFT` is a driver who is on the fleet but outside
+ * their rostered hours. Only `ON_DUTY` can be dispatched a ride.
+ */
+export type DutyState = "ON_DUTY" | "OFF_SHIFT" | "STOOD_DOWN";
+
+export function dutyState(
+  driver: Pick<Driver, "is_active">,
+  shifts: DriverShift[],
+  at: Date = new Date()
+): DutyState {
+  if (!driver.is_active) return "STOOD_DOWN";
+  return isOnDutyAt(shifts, at) ? "ON_DUTY" : "OFF_SHIFT";
+}
+
+export const DUTY_LABELS: Record<DutyState, string> = {
+  ON_DUTY: "On duty",
+  OFF_SHIFT: "Off shift",
+  STOOD_DOWN: "Stood down",
+};
+
+export function dutyColors(state: DutyState): { bg: string; fg: string } {
+  switch (state) {
+    case "ON_DUTY":
+      return { bg: "var(--color-success-bg)", fg: "var(--color-success-fg)" };
+    case "OFF_SHIFT":
+      return { bg: "var(--color-warning-bg)", fg: "var(--color-warning-fg)" };
+    default:
+      return { bg: "var(--color-surface-alt)", fg: "var(--color-text-muted)" };
+  }
+}
+
+/** A fix older than this is history, not a position. Ten minutes is what
+    `transport_supply()` counts as live, so the map agrees with dispatch. */
+export const FIX_FRESH_MS = 10 * 60 * 1000;
+
+export function isFixFresh(lastUpdated: string | null | undefined, at: Date = new Date()): boolean {
+  if (!lastUpdated) return false;
+  const t = new Date(lastUpdated).getTime();
+  return Number.isFinite(t) && at.getTime() - t < FIX_FRESH_MS;
+}
+
+/** "just now", "6 min ago", "3 h ago", "2 days ago" — how stale a fix is
+    matters more on this board than the clock time it arrived at. */
+export function formatSince(iso: string | null | undefined, at: Date = new Date()): string {
+  if (!iso) return "never";
+  const ms = at.getTime() - new Date(iso).getTime();
+  if (!Number.isFinite(ms)) return "never";
+  const mins = Math.floor(ms / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} day${days === 1 ? "" : "s"} ago`;
+}

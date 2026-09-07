@@ -174,6 +174,7 @@ Applied in filename order. There is no migration runner — paste the file into 
 | `20260912_tighten_function_grants.sql` | 2026-09-06 |
 | `20260913_transport_fleet.sql` | 2026-09-07 |
 | `20260914_driver_shifts_booking_window.sql` | **not applied yet** |
+| `20260915_driver_live_position_channel.sql` | **not applied yet** |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -207,6 +208,11 @@ from the event instead of hard-coding it, and gives a guest an honest answer abo
 closes an authorisation hole found while writing it — see below. Everything in it is additive: a driver
 with no hours is treated as available around the clock, so the fleet keeps working exactly as before
 until someone actually sets a roster.
+
+`20260915_driver_live_position_channel.sql` is one function: `driver_me` now also returns the driver's
+`event_id`, so the console can name the Realtime channel the family's map actually listens on. It is
+small but it is what makes live tracking work at all — see **Seeing who is on duty** below. Everything
+else about the function is unchanged, and the console degrades to 15-second durable pings without it.
 
 **The authorisation hole.** `event_role()` returns `NULL` for someone who is not a member of an event.
 `NULL in ('owner', 'admin', 'editor')` is `NULL`, not false — so `can_write_event()` returned `NULL`
@@ -312,6 +318,48 @@ map also polls every 20 seconds, so it still works if Broadcast is off. Route po
 `localStorage` when the phone loses signal and flush when it comes back, which is why the trip distance
 is computed from the trail on the server rather than trusted from the device.
 
+### Seeing who is on duty
+
+The Live view answers two questions that used to be tangled together: **who can be sent a ride**, and
+**where they are**. They are not the same question, and a map alone can only ever answer the second.
+
+**On duty** is the roster's answer, not the `is_active` flag: a driver on the fleet but outside their
+rostered hours cannot be dispatched, so counting them as on duty over-promised by exactly the drivers
+the map then failed to show. `lib/transport.ts` mirrors `driver_on_duty()` — including the rule that a
+driver with no hours at all is available around the clock — so the board and the dispatcher never
+disagree about who is driving. The Drivers table says the same three things: **on duty**, **off shift**,
+**stood down**.
+
+Under the map, **On duty now** lists every driver the dispatcher could send a ride to *right now*,
+whether or not their phone is reporting. A driver who has never opened their link has no position and
+cannot be a pin — there is nowhere honest to draw them — so they are on the board instead, with a
+**Send link** button, and a banner counts them. That was the whole complaint the board exists to
+answer: drivers on duty, and an empty map.
+
+Pins now include a driver whose fix has gone stale, drawn muted and labelled *last seen*, rather than
+being dropped from the map entirely; a stale fix keeps its coordinates but loses its heading arrow,
+which otherwise reads as live movement in a direction the car took some time ago. Green is on a trip,
+red free and reporting, amber on the road outside their hours, grey gone quiet. **Locate** on a board
+row centres the map on that driver.
+
+**Three bugs kept the map empty even when a driver was on the road.** Worth knowing, because each one
+hid the next:
+
+1. Both reporting timers in the driver console — the 15-second `driver_ping` and the 3-second broadcast
+   — listed the current GPS fix in their effect dependencies, so each new fix tore the interval down and
+   started it again. `watchPosition` fires far more often than either interval, so **while the car was
+   actually moving neither timer ever reached its tick**. A parked driver reported; a driving one did
+   not. The fix is a ref: the timers are stable and read the latest fix when they fire, plus one ping
+   the moment the first fix arrives so a driver appears as soon as they open the page.
+2. The console broadcast on a channel named `drivers-live`; the map listens on `drivers-live:<event_id>`.
+   Every send went nowhere. `driver_me` now returns the event id (migration `20260915`), which is what
+   the console was missing to name the channel — and naming it per event is also what keeps one wedding
+   from listening to another's cars.
+3. `fitBounds` was being called on a container Leaflet still measured as 0×0, because the map is created
+   inside a tab that is often mid-layout. Fitting bounds into no pixels asks for the zoom at which a few
+   kilometres fit into nothing, which is the whole subcontinent — and the fit was recorded as done, so
+   the view never recovered. It now waits for a real size and retries from a `ResizeObserver`.
+
 ### Working hours
 
 `driver_shifts` holds one row per driver per day: a start time, an end time and an optional note. An end
@@ -382,6 +430,13 @@ bypassed by anyone who opens devtools, so the database is what actually decides.
 answers **only while that ride is `EN_ROUTE` or `IN_PROGRESS`**. A guest can watch the car that is
 coming for them and nothing else — not a driver's whereabouts between jobs, and not another guest's
 ride. Verified both ways.
+
+Nothing on the board above reaches the guest portal. The nearest a guest gets is the aggregate from
+`transport_nearby_drivers` — how many cars, the nearest to the nearest half-kilometre, a rough ETA — and
+when that answer is **zero** the Book button is now disabled rather than left to fail on submit.
+`rsvp_ride_request` refused it either way; disabling the button is what turns a rejection into a slot
+the guest can simply re-pick. A null answer means "we couldn't ask", never "nothing free", so an older
+database or a failed call never blocks a booking.
 
 ### Setting it up
 
