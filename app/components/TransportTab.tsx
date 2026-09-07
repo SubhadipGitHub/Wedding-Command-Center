@@ -33,6 +33,7 @@ import {
   formatShift,
   formatShiftDate,
   formatSince,
+  CANCELLED_BY_LABELS,
   isFixFresh,
   istToday,
   LOCATION_TYPE_LABELS,
@@ -571,25 +572,54 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
     loadAll();
   }
 
-  async function cancelRide(rideId: string) {
-    if (!window.confirm("Cancel this ride?")) return;
-    const { error: e } = await supabase.from("rides").update({ status: "CANCELLED" }).eq("ride_id", rideId);
-    if (e) setError(e.message);
+  /**
+   * Call a ride off, and say who did and why.
+   *
+   * This used to be a raw update of `status` and nothing else — which left
+   * `cancelled_at` null, and `driver_manifest`'s two-hour "you don't need to
+   * go" window keys on exactly that. So a ride the family cancelled reached no
+   * driver at all: they simply found the job gone off their runsheet. 20260918
+   * fixes that for any writer with a trigger; going through the function as
+   * well is what records the reason, which the trigger cannot invent.
+   */
+  async function cancelRide(ride: Ride) {
+    const underWay = ride.status === "IN_PROGRESS";
+    const reason = window.prompt(
+      underWay
+        ? "This trip is under way — the guest is in the car. Cancel it anyway? Tell the driver why:"
+        : "Cancel this ride? A short reason (the driver sees the cancellation either way):",
+      ""
+    );
+    if (reason === null) return; // they backed out of the prompt
+
+    const { data, error: e } = await supabase.rpc("admin_cancel_ride", {
+      p_ride_id: ride.ride_id,
+      p_reason: reason,
+    });
+    if (e) {
+      setError(e.message);
+    } else if (data === false) {
+      setError("That ride had already finished or been cancelled.");
+    }
     loadAll();
   }
 
   async function saveReassign() {
     if (!reassignRide) return;
-    const driver = driverById[reassignDriver];
-    const { error: e } = await supabase
-      .from("rides")
-      .update({
-        driver_id: reassignDriver || null,
-        vehicle_id: driver?.vehicle_id || null,
-        status: reassignDriver ? "SCHEDULED" : "PENDING_DISPATCH",
-      })
-      .eq("ride_id", reassignRide.ride_id);
-    if (e) setError(e.message);
+    // Through the function rather than a raw update: the vehicle now comes off
+    // the driver's own row server-side, so a tab left open since the fleet was
+    // last edited can no longer pin a car to a driver who has since changed it.
+    const { data, error: e } = await supabase.rpc("admin_assign_ride", {
+      p_ride_id: reassignRide.ride_id,
+      p_driver: reassignDriver || null,
+    });
+    if (e) {
+      setError(e.message);
+    } else if (data === "DRIVER_NOT_IN_EVENT") {
+      setError("That driver isn't on this wedding's fleet any more — reload and try again.");
+    } else if (data === "NOT_FOUND") {
+      setError("That ride no longer exists.");
+    }
     setReassignRide(null);
     setReassignDriver("");
     loadAll();
@@ -1262,6 +1292,15 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
                               override requested
                             </div>
                           )}
+                          {/* Who called it off. A ride cancelled before
+                              20260918 has no honest answer, so it says nothing
+                              rather than guessing. */}
+                          {r.status === "CANCELLED" && r.cancelled_by && (
+                            <div style={{ color: "var(--color-text-muted)", fontSize: 11.5, marginTop: 4 }}>
+                              {CANCELLED_BY_LABELS[r.cancelled_by]}
+                              {r.cancelled_reason ? ` · ${r.cancelled_reason}` : ""}
+                            </div>
+                          )}
                         </td>
                         <td style={td}>
                           {r.status === "COMPLETED" ? (
@@ -1310,7 +1349,7 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
                                   loadAll();
                                 },
                               },
-                              { label: "Cancel ride", icon: Trash2, danger: true, onClick: () => cancelRide(r.ride_id) },
+                              { label: "Cancel ride", icon: Trash2, danger: true, onClick: () => cancelRide(r) },
                             ]}
                           />
                           )}

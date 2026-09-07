@@ -273,6 +273,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260915_driver_live_position_channel.sql` | 2026-09-07 |
 | `20260916_guest_cancel_en_route.sql` | 2026-09-07 |
 | `20260917_driver_profile_photo.sql` | 2026-09-07 |
+| `20260918_ride_cancellation_attribution.sql` | 2026-09-07 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -328,6 +329,44 @@ and two widened return types: `driver_me` gains `photo_url`, `rsvp_transport_loo
 column through `create or replace` — which drops their grants with them, so the file re-grants `anon`
 and `authenticated` afterwards. Everything degrades quietly without it: the console says photos are not
 switched on for this wedding, and every circle falls back to initials.
+
+`20260918_ride_cancellation_attribution.sql` records **who** called a ride off, and fixes a live bug
+while it is in there. Adds `rides.cancelled_by` (`GUEST` / `DRIVER` / `FAMILY` / `SYSTEM`),
+`cancelled_by_user_id`, `cancelled_reason`, and `ride_declines` — the record of a driver turning a
+trip down, which is deliberately *not* a cancellation. Also `admin_cancel_ride` and
+`admin_assign_ride`, replacing two raw updates the Transport tab was making.
+
+**The bug.** The family's cancel was a raw PostgREST update that set `status` and nothing else.
+`driver_manifest` keeps a cancelled trip on the runsheet for two hours precisely so it does not
+vanish from under a driver already on the road to it — but that window keys on `cancelled_at`, which
+that update never wrote. So a ride the family cancelled reached **no driver at all**: exactly the
+failure 20260916 fixed for the guest path, still open on ours. A driver halfway to the airport
+simply found the job gone.
+
+**Why a trigger, when this repo puts its rules in functions.** `rides_update` is
+`to authenticated using can_write_event(...)`, so any editor can PATCH a ride straight through
+PostgREST — RLS can refuse a row but it cannot *fill in* a value, and the app itself was doing
+exactly that. `rides_stamp_cancellation` is a BEFORE UPDATE trigger that only ever completes a
+record somebody else started: every field is a `coalesce`, so `rsvp_ride_cancel` and
+`admin_cancel_ride` set their own attribution and pass through untouched, and the function body you
+read stays the truth about the documented path. It also clears the attribution if a cancelled ride
+is ever put back, so it cannot linger and claim a live trip was called off. Not a new pattern in the
+project — 20260911 has two of these, on `room_assignments` and `timeline_events`.
+
+Because the trigger sits under PostgREST, **applying this file fixes the bug on landing**, with no
+client deploy and nothing to coordinate.
+
+`rsvp_ride_cancel` had to change in the same file, not later: it runs on the anon path where
+`auth.uid()` is null, so without an explicit `'GUEST'` the trigger would have stamped every guest
+cancellation `SYSTEM` and the one filter the family actually asked for would have been empty.
+
+Rides cancelled before this migration have `cancelled_by` null. That is on purpose — there is no
+honest answer for them, and the admin lists them as *Cancelled — other* rather than guessing.
+
+`ride_declines` gets a **SELECT-only** policy, narrower than the four-verb loop every other
+transport table gets from 20260913. Nothing in any interface has business writing a decline: it is a
+by-product of the driver console's decline path, which is `SECURITY DEFINER` and bypasses RLS
+anyway. Omitting the other three verbs means PostgREST simply refuses them.
 
 **The authorisation hole.** `event_role()` returns `NULL` for someone who is not a member of an event.
 `NULL in ('owner', 'admin', 'editor')` is `NULL`, not false — so `can_write_event()` returned `NULL`

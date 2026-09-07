@@ -86,6 +86,48 @@ export type Ride = {
   override_requested_at: string | null;
   override_reason: string | null;
   notes: string | null;
+  /** When it was called off. Null on a live ride, and on cancellations made
+      before 20260916 — which is why the driver's manifest window tolerates a
+      null rather than treating it as ancient. */
+  cancelled_at?: string | null;
+  /** Who called it off. Absent until 20260918 is applied; null on rides
+      cancelled before it, which have no honest answer and are not guessed at. */
+  cancelled_by?: CancelledBy | null;
+  cancelled_by_user_id?: string | null;
+  cancelled_reason?: string | null;
+};
+
+/**
+ * Who called a ride off.
+ *
+ * `SYSTEM` is what the database stamps for a cancellation with no signed-in
+ * user behind it — an automated path, or a write that pre-dates the functions.
+ * It is deliberately distinct from `FAMILY`: "we don't know who" and "one of us
+ * did it" are different answers.
+ */
+export type CancelledBy = "GUEST" | "DRIVER" | "FAMILY" | "SYSTEM";
+
+export const CANCELLED_BY_LABELS: Record<CancelledBy, string> = {
+  GUEST: "Cancelled by the guest",
+  DRIVER: "Cancelled by the driver",
+  FAMILY: "Cancelled by us",
+  SYSTEM: "Cancelled",
+};
+
+/**
+ * One row of `ride_declines` — a driver turning a trip down, or handing it back
+ * after accepting it. Not a cancellation: the ride goes back into the pool and
+ * another car takes it, so a ride two drivers declined and a third drove is a
+ * completed trip with a history.
+ */
+export type RideDecline = {
+  id: number;
+  ride_id: string;
+  driver_id: string;
+  /** Turned down before accepting (`DECLINE`) or handed back after (`DROP`). */
+  kind: "DECLINE" | "DROP";
+  declined_at: string;
+  reason: string | null;
 };
 
 /** One row of rsvp_transport_lookup — what a guest sees about their own ride. */
