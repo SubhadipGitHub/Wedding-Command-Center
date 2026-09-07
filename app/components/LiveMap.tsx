@@ -21,10 +21,19 @@ export type MapMarker = {
   sublabel?: string;
   /** Any CSS colour — drives the pin fill. */
   color?: string;
-  /** Degrees, 0 = north. Rotates the arrow when present. */
+  /** Degrees, 0 = north. Turns the car to face the way it is going. */
   heading?: number | null;
   /** Draw a translucent geofence circle of this radius around the point. */
   radiusMeters?: number;
+  /**
+   * What this pin *is*. A `place` is the dot this map has always drawn; a
+   * `driver` is a car, seen from above, turned to face its heading. Drivers and
+   * venues used to be the same coloured circle, which on a map showing four
+   * hotels and three cars is a puzzle rather than a picture.
+   *
+   * Defaults to `place` — every caller says which it means.
+   */
+  kind?: "driver" | "place";
 };
 
 type Props = {
@@ -37,24 +46,68 @@ type Props = {
   zoom?: number;
   /** Fit the viewport to all markers on first paint. */
   fitToMarkers?: boolean;
+  /** Ring the marker with this id — which of the cars is being followed. */
+  selectedId?: string | null;
 };
 
 // Kolkata, so an empty map still lands somewhere useful.
 const DEFAULT_CENTRE: LatLng = { lat: 22.5726, lng: 88.3639 };
 const ANIM_MS = 1400;
 
-function pinHtml(marker: MapMarker) {
-  const color = marker.color || "#8c1c1c";
-  const rotation = typeof marker.heading === "number" ? marker.heading : null;
-  const arrow =
-    rotation === null
-      ? ""
-      : `<div class="live-map-heading" style="transform: rotate(${rotation}deg)"></div>`;
+/**
+ * A car seen from above, nose pointing north, drawn in the marker's colour.
+ *
+ * Deliberately a shape and not a glyph font or an image: it inherits the pin
+ * colour that already encodes duty state, it stays sharp at any zoom, and it
+ * costs no request on a venue's wifi.
+ */
+const CAR_SVG = (color: string) => `
+  <svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true">
+    <g fill="#26201d" opacity=".85">
+      <rect x="4.1" y="6.2" width="2.1" height="4.3" rx=".9"/>
+      <rect x="17.8" y="6.2" width="2.1" height="4.3" rx=".9"/>
+      <rect x="4.1" y="13.6" width="2.1" height="4.3" rx=".9"/>
+      <rect x="17.8" y="13.6" width="2.1" height="4.3" rx=".9"/>
+    </g>
+    <path d="M12 1.5c2.9 0 5 1.9 5.4 4.6l.4 4.1c.2 2 .2 5.7 0 7.7l-.3 3.1c-.2 1.4-1.1 2.4-2.4 2.4H8.9c-1.3 0-2.2-1-2.4-2.4l-.3-3.1c-.2-2-.2-5.7 0-7.7l.4-4.1C7 3.4 9.1 1.5 12 1.5z" fill="${color}"/>
+    <path d="M12 4c1.8 0 3 .9 3.3 2.3l.3 1.3c-2.4-.7-4.8-.7-7.2 0l.3-1.3C9 4.9 10.2 4 12 4z" fill="#fffaf7" opacity=".85"/>
+    <rect x="8.5" y="14.2" width="7" height="3.3" rx="1.2" fill="#fffaf7" opacity=".6"/>
+  </svg>`;
+
+/**
+ * Only ever our own palette or a theme token reaches these pins, but this is
+ * interpolated straight into markup, so anything that isn't recognisably a
+ * colour is dropped rather than trusted.
+ */
+function safeColor(value: string | undefined): string {
+  const fallback = "#8c1c1c";
+  if (!value) return fallback;
+  return /^(#[0-9a-f]{3,8}|var\(--[a-z0-9-]+\)|[a-z]+)$/i.test(value.trim()) ? value.trim() : fallback;
+}
+
+function pinHtml(marker: MapMarker, selected: boolean) {
+  const color = safeColor(marker.color);
+  const ring = selected ? " live-map-pin-selected" : "";
+  const label = `<div class="live-map-pin-label">${escapeHtml(marker.label)}</div>`;
+
+  if (marker.kind === "driver") {
+    // The car body itself carries the heading, so there is no separate arrow —
+    // a triangle above a car pointing the same way is one indicator too many.
+    // Without a fix the car simply sits upright rather than guessing north.
+    const rotation = Number.isFinite(marker.heading as number) ? Number(marker.heading) : 0;
+    return `
+      <div class="live-map-car-wrap${ring}">
+        <div class="live-map-car" style="transform: rotate(${rotation.toFixed(1)}deg)">
+          ${CAR_SVG(color)}
+        </div>
+        ${label}
+      </div>`;
+  }
+
   return `
-    <div class="live-map-pin-wrap">
-      ${arrow}
+    <div class="live-map-pin-wrap${ring}">
       <div class="live-map-pin" style="background:${color}"></div>
-      <div class="live-map-pin-label">${escapeHtml(marker.label)}</div>
+      ${label}
     </div>`;
 }
 
@@ -79,6 +132,7 @@ export default function LiveMap({
   focus,
   zoom = 12,
   fitToMarkers = true,
+  selectedId = null,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -139,11 +193,15 @@ export default function LiveMap({
       const next: LatLng = { lat: m.lat, lng: m.lng };
       const existing = tracked.get(m.id);
 
+      // A car needs more room than a dot, and the anchor has to stay the
+      // centre of the shape or the vehicle drifts off its own position as it
+      // rotates.
+      const size = m.kind === "driver" ? 34 : 22;
       const icon = L.divIcon({
-        html: pinHtml(m),
+        html: pinHtml(m, m.id === selectedId),
         className: "live-map-icon",
-        iconSize: [22, 22],
-        iconAnchor: [11, 11],
+        iconSize: [size, size],
+        iconAnchor: [size / 2, size / 2],
       });
 
       if (existing) {
@@ -185,7 +243,10 @@ export default function LiveMap({
     });
 
     if (fitToMarkers) fitOnce(map);
-  }, [markers, fitToMarkers]);
+    // `selectedId` is a dependency because it changes the icons: re-running
+    // this only re-sets them, and animates from the marker's current position
+    // to the same place, which is a no-op.
+  }, [markers, fitToMarkers, selectedId]);
 
   /**
    * Fit to the markers, but only once the container has a real size.

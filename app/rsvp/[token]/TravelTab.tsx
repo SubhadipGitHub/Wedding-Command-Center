@@ -498,6 +498,7 @@ export default function TravelTab({
                           lng: pos.lng,
                           label: r.driver_name || "Your cab",
                           color: "#8c1c1c",
+                          kind: "driver",
                         },
                       ]}
                     />
