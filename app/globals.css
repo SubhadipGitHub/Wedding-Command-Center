@@ -955,3 +955,176 @@ video {
   color: var(--color-primary);
   box-shadow: var(--shadow-sm);
 }
+
+/* ---- transport: live map ----
+   Leaflet's own stylesheet is imported by LiveMap.tsx; these rules cover the
+   container chrome and the custom divIcon pins. Leaflet's default marker
+   images are skipped entirely, so there are no icon 404s to work around.
+
+   Everything here reads theme tokens rather than hardcoding white, so the map
+   furniture stays legible in dark mode. The OSM tiles themselves are always
+   light — that's the tile server, not us — so pin labels sit on
+   --color-surface, which keeps their text readable either way. */
+.live-map {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--color-surface-alt);
+  z-index: 0; /* keep tiles under the app's modals and dropdowns */
+}
+.live-map .leaflet-control-attribution {
+  font-size: 10px;
+  background: color-mix(in srgb, var(--color-surface) 85%, transparent);
+  color: var(--color-text-muted);
+}
+.live-map .leaflet-control-attribution a {
+  color: var(--color-primary);
+}
+.live-map-icon {
+  background: none;
+  border: none;
+}
+.live-map-pin-wrap {
+  position: relative;
+  width: 22px;
+  height: 22px;
+}
+.live-map-pin {
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  border: 2.5px solid var(--color-surface);
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
+}
+.live-map-heading {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+}
+.live-map-heading::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  margin-left: -4px;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-bottom: 7px solid var(--color-text);
+  opacity: 0.8;
+}
+.live-map-pin-label {
+  position: absolute;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--font-body);
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+  border-radius: 4px;
+  padding: 1px 5px;
+  pointer-events: none;
+}
+
+/* ---- transport: status pill, shared by the admin, driver and guest views ---- */
+.ride-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+
+/* ---- driver console: PIN pad ----
+   Sized for a thumb on a phone propped on a dashboard, which is the only
+   place this screen is ever used. */
+.pin-display {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+.pin-dot {
+  width: 46px;
+  height: 56px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  font-weight: 600;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+.pin-dot.filled {
+  border-color: var(--color-primary);
+}
+.pin-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  max-width: 320px;
+  margin: 0 auto;
+}
+.pin-key {
+  padding: 18px 0;
+  font-size: 22px;
+  font-family: var(--font-body);
+  font-weight: 500;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+  transition: background var(--transition-fast), transform var(--transition-fast);
+  -webkit-tap-highlight-color: transparent;
+}
+.pin-key:active {
+  background: var(--color-surface-alt);
+  transform: scale(0.96);
+}
+.pin-key.muted {
+  border-color: transparent;
+  background: none;
+  font-size: 15px;
+  color: var(--color-text-muted);
+}
+
+/* ---- guest travel tab / admin transport tab: sub-tab switcher ---- */
+.subtab-row {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  margin-bottom: 22px;
+  flex-wrap: wrap;
+}
+.subtab-btn {
+  flex: 1 1 auto;
+  padding: 9px 12px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.subtab-btn.active {
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}

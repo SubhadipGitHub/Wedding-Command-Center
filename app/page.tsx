@@ -3,6 +3,25 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { card, input, btn, btnGhost, th, td } from "../lib/ui";
+import {
+  derivePaymentStatus,
+  filterRows,
+  formatINR,
+  paymentBg,
+  paymentFg,
+  toWhatsAppDigits,
+  whatsappUrl,
+} from "../lib/format";
+import {
+  DropdownMenu,
+  Modal,
+  NoMatches,
+  Pager,
+  SearchInput,
+  SectionHeader,
+  usePagedList,
+} from "./components/ui";
+import TransportTab from "./components/TransportTab";
 import AuthScreen from "./AuthScreen";
 import PasswordField from "./PasswordField";
 import ThemeToggle from "./ThemeToggle";
@@ -85,6 +104,7 @@ import {
   Eye,
   Lock,
   ShieldAlert,
+  Car,
 } from "lucide-react";
 
 type Hotel = { id: string; name: string; location: string | null; contact_name: string | null; contact_phone: string | null };
@@ -260,6 +280,12 @@ const NAV_ITEMS = [
     help: "Vendors, accommodation bookings and their costs, plus every hotel address and map link.",
   },
   {
+    key: "transport" as const,
+    label: "Transport",
+    icon: Car,
+    help: "Cabs, drivers and the live map. Guests book their own airport or station pickup from their invitation, and the nearest free driver is assigned automatically.",
+  },
+  {
     key: "sharing" as const,
     label: "Sharing",
     icon: Share2,
@@ -289,46 +315,10 @@ function dateRangeISO(startISO: string, endISO: string) {
   }
   return out;
 }
-function paymentBg(status: string) {
-  return status === "paid" ? "var(--color-success-bg)" : status === "partial" ? "var(--color-warning-bg)" : "var(--color-danger-bg)";
-}
-function paymentFg(status: string) {
-  return status === "paid" ? "var(--color-success-fg)" : status === "partial" ? "var(--color-warning-fg)" : "var(--color-danger-fg)";
-}
 
-function formatINR(n: number) {
-  return "₹" + Math.round(n).toLocaleString("en-IN");
-}
 
-// Derives a pending/partial/paid status from the two amounts a booking or vendor
-// actually carries, so the pill can't drift out of sync with the numbers.
-function derivePaymentStatus(totalCost: number | null, amountPaid: number): "pending" | "partial" | "paid" {
-  const total = totalCost || 0;
-  const paid = amountPaid || 0;
-  if (total <= 0) return paid > 0 ? "partial" : "pending";
-  if (paid <= 0) return "pending";
-  if (paid >= total) return "paid";
-  return "partial";
-}
 
-// Normalizes a free-text guest/vendor "contact" field into a wa.me-ready digit
-// string. Assumes India (+91) for a bare 10-digit local mobile number, since
-// that's the guest list's default shape; returns null when it doesn't look
-// like a usable phone number at all (an email address, "ask sister", etc.).
-function toWhatsAppDigits(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const digits = raw.replace(/\D/g, "");
-  if (digits.length === 10) return "91" + digits;
-  if (digits.length === 11 && digits.startsWith("0")) return "91" + digits.slice(1);
-  if (digits.length === 12 && digits.startsWith("91")) return digits;
-  if (digits.length === 13 && digits.startsWith("091")) return "91" + digits.slice(3);
-  if (digits.length >= 11 && digits.length <= 15) return digits;
-  return null;
-}
 
-function whatsappUrl(digits: string, message: string) {
-  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
-}
 
 // Fills a saved template for one guest. A template written for a video is
 // still usable without one: a line that holds nothing but {{video}} is dropped
@@ -440,15 +430,6 @@ function mapsUrl(location: string) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(t)}`;
 }
 
-// Every term in the query must appear somewhere in the row's own text.
-function filterRows<T>(rows: T[], query: string, fields: (row: T) => (string | null | undefined)[]): T[] {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (terms.length === 0) return rows;
-  return rows.filter((row) => {
-    const hay = fields(row).filter(Boolean).join(" ").toLowerCase();
-    return terms.every((t) => hay.includes(t));
-  });
-}
 
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -630,92 +611,8 @@ function BulkEditBar({
   );
 }
 
-// Compact search box used above every long table. Filtering is plain
-// case-insensitive substring matching over a row's own text, so a search for
-// "lakeside" or "9836" behaves the way anyone would expect.
-function SearchInput({
-  value,
-  onChange,
-  placeholder,
-  width = 220,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  placeholder: string;
-  width?: number;
-}) {
-  return (
-    <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
-      <Search size={14} color="var(--color-text-faint)" style={{ position: "absolute", left: 9, pointerEvents: "none" }} />
-      <input
-        style={{ ...input, paddingLeft: 29, paddingRight: value ? 28 : 10, width, maxWidth: "100%" }}
-        placeholder={placeholder}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        aria-label={placeholder}
-      />
-      {value && (
-        <button
-          type="button"
-          onClick={() => onChange("")}
-          aria-label="Clear search"
-          style={{
-            position: "absolute",
-            right: 6,
-            border: "none",
-            background: "none",
-            cursor: "pointer",
-            display: "inline-flex",
-            color: "var(--color-text-faint)",
-            padding: 2,
-          }}
-        >
-          <X size={13} />
-        </button>
-      )}
-    </div>
-  );
-}
 
-// Shown in place of a table body when a search filters everything out.
-function NoMatches({ colSpan, query }: { colSpan: number; query: string }) {
-  return (
-    <tr>
-      <td style={{ ...td, color: "var(--color-text-muted)" }} colSpan={colSpan}>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <Search size={14} />
-          Nothing matches “{query}”.
-        </span>
-      </td>
-    </tr>
-  );
-}
 
-// Most callers put this in a `space-between` row beside a search box and an
-// action button. `flex: 1 1 260px` is what makes that row *wrap* on a narrow
-// screen instead of crushing the heading into a one-word-per-line column —
-// the basis is the width below which it takes a line of its own.
-function SectionHeader({
-  icon: Icon,
-  title,
-  help,
-}: {
-  // Widened from `{ size?: number }` so the icon can be told not to shrink;
-  // every caller passes a lucide icon, which takes both.
-  icon: React.ComponentType<{ size?: number; style?: React.CSSProperties }>;
-  title: string;
-  help?: string;
-}) {
-  return (
-    <div style={{ marginBottom: 4, flex: "1 1 260px", minWidth: 0 }}>
-      <h2 style={{ fontSize: 17, margin: 0, display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--font-heading)" }}>
-        <Icon size={18} style={{ flexShrink: 0 }} />
-        {title}
-      </h2>
-      {help && <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", margin: "4px 0 0", lineHeight: 1.55 }}>{help}</p>}
-    </div>
-  );
-}
 
 // ---- modal form building blocks ----
 // Every add/edit dialog is built from these three, so the same rules read the
@@ -928,181 +825,10 @@ function Avatar({ name, seed, size = 32, email, ring }: { name: string; seed: st
   );
 }
 
-// Centered on desktop, bottom-sheet on mobile (see .modal-overlay/.modal-panel
-// in globals.css). Esc closes; clicking the backdrop closes; clicking inside
-// the panel does not.
-function Modal({
-  open,
-  onClose,
-  title,
-  icon: Icon,
-  children,
-  footer,
-  maxWidth = 640,
-}: {
-  open: boolean;
-  onClose: () => void;
-  title: string;
-  icon: React.ComponentType<{ size?: number }>;
-  children: React.ReactNode;
-  footer?: React.ReactNode;
-  maxWidth?: number;
-}) {
-  useEffect(() => {
-    if (!open) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-  if (!open) return null;
-  return (
-    <div className="modal-overlay fade-in" onMouseDown={onClose}>
-      <div className="modal-panel scale-in" style={{ maxWidth }} onMouseDown={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h2 style={{ fontSize: 17, margin: 0, display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--font-heading)" }}>
-            <Icon size={18} />
-            {title}
-          </h2>
-          <button type="button" className="btn-anim" style={{ ...btnGhost, border: "none", padding: 6 }} onClick={onClose} aria-label="Close">
-            <X size={16} />
-          </button>
-        </div>
-        <div className="modal-body">{children}</div>
-        {footer && <div className="modal-footer">{footer}</div>}
-      </div>
-    </div>
-  );
-}
 
-// Simple client-side pagination for a list that's already loaded in full
-// (guests / bookings / vendors tables). Keeps the current page in bounds as
-// the underlying list shrinks (e.g. after a delete) or grows.
-function usePagedList<T>(items: T[], pageSize: number) {
-  const [page, setPage] = useState(1);
-  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
-  const safePage = Math.min(page, totalPages);
-  useEffect(() => {
-    if (page !== safePage) setPage(safePage);
-  }, [safePage, page]);
-  const pageItems = useMemo(
-    () => items.slice((safePage - 1) * pageSize, safePage * pageSize),
-    [items, safePage, pageSize]
-  );
-  return { page: safePage, setPage, totalPages, pageItems, totalItems: items.length };
-}
 
-// Prev/next pager shown under a paginated table. Hidden once everything
-// already fits on one page.
-function Pager({
-  page,
-  totalPages,
-  totalItems,
-  pageSize,
-  onPageChange,
-}: {
-  page: number;
-  totalPages: number;
-  totalItems: number;
-  pageSize: number;
-  onPageChange: (page: number) => void;
-}) {
-  if (totalItems === 0 || totalPages <= 1) return null;
-  const start = (page - 1) * pageSize + 1;
-  const end = Math.min(page * pageSize, totalItems);
-  return (
-    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginTop: 14, flexWrap: "wrap" }}>
-      <span style={{ fontSize: 12.5, color: "var(--color-text-muted)" }}>
-        {start}–{end} of {totalItems}
-      </span>
-      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-        <button
-          type="button"
-          className="btn-anim"
-          style={{ ...btnGhost, padding: "6px 10px" }}
-          disabled={page <= 1}
-          onClick={() => onPageChange(page - 1)}
-          aria-label="Previous page"
-        >
-          <ChevronLeft size={14} />
-        </button>
-        <span style={{ fontSize: 12.5, color: "var(--color-text-muted)", minWidth: 76, textAlign: "center" }}>
-          Page {page} of {totalPages}
-        </span>
-        <button
-          type="button"
-          className="btn-anim"
-          style={{ ...btnGhost, padding: "6px 10px" }}
-          disabled={page >= totalPages}
-          onClick={() => onPageChange(page + 1)}
-          aria-label="Next page"
-        >
-          <ChevronRight size={14} />
-        </button>
-      </div>
-    </div>
-  );
-}
 
-type MenuItem = {
-  label: string;
-  icon: React.ComponentType<{ size?: number }>;
-  onClick: () => void;
-  danger?: boolean;
-  active?: boolean;
-};
 
-// Small self-contained dropdown (Actions menu, per-row kebab menu). Closes on
-// blur (clicking anywhere else) or after an item is chosen.
-function DropdownMenu({
-  trigger,
-  items,
-  align = "left",
-}: {
-  trigger: (open: boolean, toggle: () => void) => React.ReactNode;
-  items: MenuItem[];
-  align?: "left" | "right";
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div
-      style={{ position: "relative", display: "inline-block" }}
-      tabIndex={-1}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false);
-      }}
-    >
-      {trigger(open, () => setOpen((o) => !o))}
-      {open && (
-        <div
-          className="dropdown-menu fade-slide-down"
-          style={{ [align === "right" ? "right" : "left"]: 0 }}
-        >
-          {items.map((it, i) => {
-            const ItemIcon = it.icon;
-            return (
-              <button
-                key={i}
-                type="button"
-                className="dropdown-item"
-                style={{ color: it.danger ? "var(--color-danger-fg)" : "var(--color-text)" }}
-                onClick={() => {
-                  setOpen(false);
-                  it.onClick();
-                }}
-              >
-                <ItemIcon size={14} />
-                {it.label}
-                {it.active && <CheckCircle2 size={13} style={{ marginLeft: "auto" }} />}
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
 
 export default function Home() {
   const [session, setSession] = useState<any>(null);
@@ -1155,7 +881,17 @@ export default function Home() {
   const [gaNotes, setGaNotes] = useState("");
 
   // tabs
-  const [tab, setTab] = useState<"overview" | "calendar" | "rooms" | "events" | "guests" | "vendors" | "sharing" | "profile">("rooms");
+  const [tab, setTab] = useState<
+    | "overview"
+    | "calendar"
+    | "rooms"
+    | "events"
+    | "guests"
+    | "vendors"
+    | "transport"
+    | "sharing"
+    | "profile"
+  >("rooms");
 
   // Rooms tab: floor-plan map (default) vs. compact occupancy list
   const [roomView, setRoomView] = useState<"map" | "list">("map");
@@ -5624,6 +5360,15 @@ export default function Home() {
               </div>
             </CollapsibleSection>
           </div>
+        )}
+
+        {dataLoaded && tab === "transport" && activeEventId && (
+          <TransportTab
+            eventId={activeEventId}
+            canEdit={canEdit}
+            vendors={vendors}
+            guests={guests}
+          />
         )}
 
         {tab === "sharing" && activeEvent && role && (

@@ -2,9 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
-import { CheckCircle2, Loader2, AlertCircle, HeartHandshake, Pencil, Users, Utensils } from "lucide-react";
+import { CheckCircle2, Loader2, AlertCircle, HeartHandshake, Pencil, Users, Utensils, Car } from "lucide-react";
 import ThemeToggle from "../../ThemeToggle";
 import CategoryArt from "./CategoryArt";
+import TravelTab from "./TravelTab";
 import EventCards, { type EventRow } from "./EventCards";
 import StayCard, { type RoomRow } from "./StayCard";
 
@@ -138,6 +139,8 @@ export default function RsvpForm({ token }: { token: string }) {
   // A guest who has already replied lands on their summary; this flips them
   // back to the form when they want to change something.
   const [editing, setEditing] = useState(false);
+  // A guest who is coming can also book their airport/station cab from here.
+  const [pane, setPane] = useState<"details" | "travel">("details");
 
   // form state
   const [status, setStatus] = useState<"confirmed" | "declined">("confirmed");
@@ -359,6 +362,30 @@ export default function RsvpForm({ token }: { token: string }) {
           {header}
           {guestCard}
 
+          {coming && (
+            <div className="subtab-row">
+              <button
+                type="button"
+                className={`subtab-btn${pane === "details" ? " active" : ""}`}
+                onClick={() => setPane("details")}
+              >
+                Your details
+              </button>
+              <button
+                type="button"
+                className={`subtab-btn${pane === "travel" ? " active" : ""}`}
+                onClick={() => setPane("travel")}
+              >
+                <Car size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                Travel &amp; cab
+              </button>
+            </div>
+          )}
+
+          {coming && pane === "travel" ? (
+            <TravelTab token={token} maxParty={MAX_PARTY} />
+          ) : (
+          <>
           <div
             className="fade-slide-up"
             style={{
@@ -466,6 +493,8 @@ export default function RsvpForm({ token }: { token: string }) {
               You replied on {new Date(row.rsvp_submitted_at).toLocaleDateString()}. Keep this link — we&apos;ll add
               details here as they&apos;re confirmed.
             </p>
+          )}
+          </>
           )}
         </div>
       </div>
