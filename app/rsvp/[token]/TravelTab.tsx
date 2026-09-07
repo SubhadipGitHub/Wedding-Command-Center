@@ -9,6 +9,7 @@ import {
   formatShiftDate,
   istLocalDate,
   istLocalToIso,
+  navigationUrl,
   rideStatusColors,
   RIDE_STATUS_LABELS,
   TRAVEL_WINDOW_END,
@@ -25,6 +26,7 @@ import {
   Clock,
   Loader2,
   MapPin,
+  Navigation,
   Phone,
   Plus,
   Radio,
@@ -276,9 +278,31 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
     load();
   }
 
-  async function cancelRide(rideId: string) {
-    if (!window.confirm("Cancel this cab?")) return;
-    await supabase.rpc("rsvp_ride_cancel", { p_token: token, p_ride_id: rideId });
+  /** PENDING_DISPATCH and SCHEDULED are cancellable without anyone having
+      moved. EN_ROUTE means the driver has already set off for you, so the
+      confirmation says so — and the server tells them, rather than the trip
+      just disappearing off their runsheet. IN_PROGRESS is not offered at all:
+      you are in the car by then, and that is a conversation, not a button. */
+  async function cancelRide(r: GuestRide) {
+    const onTheWay = r.status === "EN_ROUTE";
+    const ok = window.confirm(
+      onTheWay
+        ? `${r.driver_name || "Your driver"} is already on the way. Cancel anyway? We'll let them know.`
+        : "Cancel this cab?"
+    );
+    if (!ok) return;
+
+    setError(null);
+    const { data, error: rpcError } = await supabase.rpc("rsvp_ride_cancel", {
+      p_token: token,
+      p_ride_id: r.ride_id,
+    });
+    // The RPC returns false when the ride has moved on underneath us — most
+    // likely the driver started the trip while the confirm box was open. It
+    // used to be ignored, so the button did nothing and said nothing.
+    if (rpcError) setError(rpcError.message);
+    else if (data === false)
+      setError("That cab couldn't be cancelled — your driver may have already started the trip.");
     load();
   }
 
@@ -432,45 +456,77 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
             {r.can_track && (
               <div style={{ marginBottom: 12 }}>
                 {pos ? (
-                  <LiveMap
-                    height={240}
-                    zoom={14}
-                    focus={pos}
-                    markers={[
-                      {
-                        id: r.ride_id,
-                        lat: pos.lat,
-                        lng: pos.lng,
-                        label: r.driver_name || "Your cab",
-                        color: "#8c1c1c",
-                      },
-                    ]}
-                  />
+                  <>
+                    <LiveMap
+                      height={240}
+                      zoom={14}
+                      focus={pos}
+                      markers={[
+                        {
+                          id: r.ride_id,
+                          lat: pos.lat,
+                          lng: pos.lng,
+                          label: r.driver_name || "Your cab",
+                          color: "#8c1c1c",
+                        },
+                      ]}
+                    />
+                    {/* Walking out to meet the car at a kerbside pickup is the
+                        common case, and the in-page map can't hand you turn
+                        directions. This opens wherever the car is right now. */}
+                    <a
+                      href={navigationUrl(pos.lat, pos.lng)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
+                        marginTop: 8,
+                        color: "var(--color-primary)",
+                        textDecoration: "none",
+                        fontWeight: 600,
+                        fontSize: 14,
+                      }}
+                    >
+                      <Navigation size={13} /> Directions to your cab
+                    </a>
+                  </>
                 ) : (
+                  /* A spinner here read as "loading", so it looked broken
+                     after the first minute. The honest answer is that the
+                     driver's phone has not reported a position — which is
+                     about their phone, not about this page. */
                   <div
                     style={{
-                      height: 90,
                       display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
+                      gap: 8,
+                      alignItems: "flex-start",
+                      padding: "12px 14px",
                       background: "var(--color-surface-alt)",
                       borderRadius: "var(--radius-md)",
                       color: "var(--color-text-muted)",
                       fontSize: 13.5,
-                      gap: 8,
                     }}
                   >
-                    <Loader2 size={15} className="spin" /> Waiting for your driver&apos;s location…
+                    <MapPin size={15} style={{ marginTop: 1, flexShrink: 0 }} />
+                    <span>
+                      {r.driver_name || "Your driver"} hasn&apos;t shared a live location yet — their
+                      phone may not have location switched on. The map appears here the moment it does.
+                      {r.driver_phone && " You can call them in the meantime."}
+                    </span>
                   </div>
                 )}
               </div>
             )}
 
-            {(r.status === "PENDING_DISPATCH" || r.status === "SCHEDULED") && (
+            {(r.status === "PENDING_DISPATCH" ||
+              r.status === "SCHEDULED" ||
+              r.status === "EN_ROUTE") && (
               <button
                 type="button"
                 className="btn-anim"
-                onClick={() => cancelRide(r.ride_id)}
+                onClick={() => cancelRide(r)}
                 style={{
                   background: "none",
                   border: "none",
@@ -484,7 +540,8 @@ export default function TravelTab({ token, maxParty }: { token: string; maxParty
                   padding: 0,
                 }}
               >
-                <X size={13} /> Cancel this cab
+                <X size={13} />{" "}
+                {r.status === "EN_ROUTE" ? "Cancel — my driver is on the way" : "Cancel this cab"}
               </button>
             )}
           </div>

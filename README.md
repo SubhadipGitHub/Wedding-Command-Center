@@ -175,6 +175,7 @@ Applied in filename order. There is no migration runner — paste the file into 
 | `20260913_transport_fleet.sql` | 2026-09-07 |
 | `20260914_driver_shifts_booking_window.sql` | 2026-09-07 |
 | `20260915_driver_live_position_channel.sql` | 2026-09-07 |
+| `20260916_guest_cancel_en_route.sql` | 2026-09-07 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -217,6 +218,10 @@ else about the function is unchanged, and the console degrades to 15-second dura
 Because the return type gains a column, it is a `drop function` then a `create` rather than a
 `create or replace` — which drops the grants with it, so the file re-grants `anon` and `authenticated`
 afterwards. Applying it a second time is harmless.
+
+`20260916_guest_cancel_en_route.sql` lets a guest cancel after the driver has set off, and — the half
+that makes that safe — stops the cancelled trip vanishing off the driver's runsheet without a word. Adds
+`rides.cancelled_at`, so the manifest can age a cancellation out instead of showing it for ever.
 
 **The authorisation hole.** `event_role()` returns `NULL` for someone who is not a member of an event.
 `NULL in ('owner', 'admin', 'editor')` is `NULL`, not false — so `can_write_event()` returned `NULL`
@@ -382,6 +387,26 @@ roster grid below shows the whole window at a glance; clicking a cell clears tha
 their own hours at the top of their console, along with the next few days, so they aren't ringing you to
 ask.
 
+### Can the family actually see me?
+
+The driver console's status line used to say **Online**, which is `navigator.onLine` and nothing more —
+it is true of a phone with location switched off, a phone whose session expired, and a phone reporting
+perfectly. Meanwhile the guest page showed a spinner reading *Waiting for your driver's location…*
+for ever, which reads as a page that is broken rather than a phone that is not sharing.
+
+Neither end could tell the difference, so both now say it plainly:
+
+- The console carries a second line under Online: **Sharing your location · 6:28 pm** once a ping has
+  actually landed, **Location not shared yet** when there is a fix but nothing has reached the database,
+  and **Waiting for GPS** when there is no fix at all. A ping that fails raises a banner with the reason.
+- The guest sees *"Ramu hasn't shared a live location yet — their phone may not have location switched
+  on"* instead of a spinner, and a **Directions to your cab** link once there is a position to open.
+
+The console's `driver_ping` result used to be dropped on the floor, so a failing ping and a working one
+looked identical from inside the app. It is now checked: a transport error surfaces its message, and the
+function returning `false` — which is what an expired session looks like — tells the driver to open
+their link again.
+
 ### When a guest can book
 
 The old rule was a literal in the migration: *8–16 December 2026*. A second wedding in the same database
@@ -415,6 +440,27 @@ the distance into half-kilometre buckets with a 0.5 km floor — the guest learn
 where a driver is. Live positions stay behind `ride_driver_position`, which still answers only while
 that guest's own ride is under way. The ETA assumes 25 km/h, a realistic Kolkata average, with a
 five-minute floor so the card never promises the impossible.
+
+### Calling the car off
+
+A guest can cancel while the ride is `PENDING_DISPATCH`, `SCHEDULED` or `EN_ROUTE`. That last one is the
+one that matters: a delayed flight or a lift from someone else almost always turns up *after* the driver
+has tapped "I'm on my way", and until 20260916 the button simply disappeared at that point, leaving the
+telephone as the only option.
+
+`IN_PROGRESS` is deliberately not cancellable from either end of the guest page. The PIN handshake has
+happened and the guest is in the car; ending that journey early is a conversation with the driver, not a
+button on a web page.
+
+Cancelling an `EN_ROUTE` trip has to reach the driver, or they keep driving to an airport for nobody.
+`driver_manifest` therefore also returns a trip cancelled within the last two hours, and the console
+shows it struck through with **"This trip was cancelled — if you're already on your way, turn back."**
+It has no navigation link, no geofence reading and no buttons, and after two hours it drops off the
+runsheet by itself.
+
+The guest's cancel button also now reads the result. `rsvp_ride_cancel` returns false when the ride moved
+on underneath the confirmation dialog — the driver started the trip while it was open — and that used to
+be discarded, so the button appeared to do nothing at all.
 
 ### The two gates on a trip
 

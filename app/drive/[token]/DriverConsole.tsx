@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { supabase } from "../../../lib/supabaseClient";
 import { checkGeofence, formatDistance, type LatLng } from "../../../lib/geo";
 import {
+  formatClock,
   formatRideTime,
   formatShift,
   formatShiftDate,
@@ -22,14 +23,17 @@ import {
   Loader2,
   LogOut,
   MapPin,
+  MapPinOff,
   Navigation,
   Phone,
+  Radio,
   RefreshCw,
   ShieldAlert,
   Clock,
   Users2,
   Wifi,
   WifiOff,
+  XCircle,
 } from "lucide-react";
 
 // The driver's phone. Everything here goes through the SECURITY DEFINER
@@ -201,6 +205,12 @@ export default function DriverConsole({ token }: { token: string }) {
 
   const [fix, setFix] = useState<LatLng | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
+  // Whether the position is actually landing in the database, as opposed to
+  // merely existing on this phone. The two were indistinguishable from both
+  // ends: the console said "Online" (which is only the network) while the
+  // family's map stayed empty and the guest waited on a spinner.
+  const [lastPingAt, setLastPingAt] = useState<string | null>(null);
+  const [pingError, setPingError] = useState<string | null>(null);
   const [online, setOnline] = useState(true);
   const [queueDepth, setQueueDepth] = useState(0);
 
@@ -463,16 +473,33 @@ export default function DriverConsole({ token }: { token: string }) {
   }, [fix, activeRide, enqueuePoint]);
 
   // Durable position, every 15s.
-  const sendPing = useCallback(() => {
+  //
+  // The result used to be dropped on the floor, so a ping that failed — an
+  // expired session, a network refusal, a function that isn't there — looked
+  // exactly like one that worked. Now it is recorded either way, and the
+  // header says which.
+  const sendPing = useCallback(async () => {
     const p = fixRef.current;
     if (!session || !p || !navigator.onLine) return;
-    supabase.rpc("driver_ping", {
+    const { data, error: rpcError } = await supabase.rpc("driver_ping", {
       p_session: session,
       p_lat: p.lat,
       p_lng: p.lng,
       p_heading: headingRef.current,
       p_speed: speedRef.current,
     });
+    if (rpcError) {
+      setPingError(rpcError.message);
+      return;
+    }
+    // The function returns false rather than raising when it won't record the
+    // fix — a session that has expired out from under a page left open.
+    if (data === false) {
+      setPingError("Your sign-in has expired. Sign out and open your link again.");
+      return;
+    }
+    setPingError(null);
+    setLastPingAt(new Date().toISOString());
   }, [session]);
 
   useEffect(() => {
@@ -783,6 +810,28 @@ export default function DriverConsole({ token }: { token: string }) {
                 {online ? "Online" : "Offline — your trip is still being recorded"}
                 {queueDepth > 0 && ` · ${queueDepth} points queued`}
               </div>
+              {/* "Online" is the network and nothing more. This line is the
+                  one that answers "can the family actually see me?", which is
+                  what the guest's waiting spinner is really asking. */}
+              <div
+                style={{
+                  fontSize: 12,
+                  marginTop: 4,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  color: lastPingAt
+                    ? "var(--color-success-fg)"
+                    : "var(--color-warning-fg)",
+                }}
+              >
+                {lastPingAt ? <Radio size={12} /> : <MapPinOff size={12} />}
+                {lastPingAt
+                  ? `Sharing your location · ${formatClock(lastPingAt)}`
+                  : fix
+                  ? "Location not shared yet — the family can't see you"
+                  : "Waiting for GPS — the family can't see you yet"}
+              </div>
             </div>
             <button
               type="button"
@@ -830,6 +879,25 @@ export default function DriverConsole({ token }: { token: string }) {
                   .join(" · ")}
               </div>
             )}
+          </div>
+        )}
+
+        {pingError && (
+          <div
+            style={{
+              ...card,
+              marginBottom: 14,
+              padding: "12px 16px",
+              background: "var(--color-danger-bg)",
+              color: "var(--color-danger-fg)",
+              display: "flex",
+              gap: 8,
+              alignItems: "center",
+              fontSize: 13.5,
+            }}
+          >
+            <AlertCircle size={16} style={{ flexShrink: 0 }} /> Your location isn&apos;t reaching the
+            family: {pingError}
           </div>
         )}
 
@@ -935,14 +1003,48 @@ export default function DriverConsole({ token }: { token: string }) {
             r.pickup_lat !== null && r.pickup_lng !== null ? { lat: r.pickup_lat, lng: r.pickup_lng } : null;
           const dropoff: LatLng | null =
             r.dropoff_lat !== null && r.dropoff_lng !== null ? { lat: r.dropoff_lat, lng: r.dropoff_lng } : null;
-          const target = r.status === "IN_PROGRESS" ? dropoff : pickup;
+          // A trip the guest called off. The manifest keeps returning it for
+          // two hours precisely so it does not vanish out from under a driver
+          // who is already on the road to it — but nothing on it is actionable,
+          // so no navigation, no geofence, no buttons.
+          const cancelled = r.status === "CANCELLED";
+          const target = cancelled ? null : r.status === "IN_PROGRESS" ? dropoff : pickup;
           const radius = (r.status === "IN_PROGRESS" ? r.dropoff_radius : r.pickup_radius) || 250;
           const fence = checkGeofence(fix, target, radius);
           const overridden = r.override_status === "APPROVED";
           const colors = rideStatusColors(r.status);
 
           return (
-            <div key={r.ride_id} style={{ ...card, marginBottom: 14 }}>
+            <div
+              key={r.ride_id}
+              style={{
+                ...card,
+                marginBottom: 14,
+                opacity: cancelled ? 0.75 : 1,
+                borderColor: cancelled ? "var(--color-danger-fg)" : undefined,
+              }}
+            >
+              {cancelled && (
+                <div
+                  style={{
+                    display: "flex",
+                    gap: 8,
+                    alignItems: "flex-start",
+                    padding: "10px 12px",
+                    marginBottom: 12,
+                    borderRadius: "var(--radius-sm)",
+                    background: "var(--color-danger-bg)",
+                    color: "var(--color-danger-fg)",
+                    fontSize: 13.5,
+                  }}
+                >
+                  <XCircle size={15} style={{ marginTop: 1, flexShrink: 0 }} />
+                  <span>
+                    <strong>This trip was cancelled.</strong> You don&apos;t need to go — if
+                    you&apos;re already on your way, turn back.
+                  </span>
+                </div>
+              )}
               <div style={{ display: "flex", justifyContent: "space-between", gap: 10, marginBottom: 12 }}>
                 <div style={{ fontFamily: "var(--font-heading)", fontSize: 16 }}>
                   {formatRideTime(r.scheduled_time)}
@@ -1073,7 +1175,10 @@ export default function DriverConsole({ token }: { token: string }) {
                   </button>
                 )}
 
-                {!fence.inside && !overridden && r.override_status !== "PENDING" && (
+                {/* `cancelled` has no target, so the geofence never reads as
+                    inside — without this guard a called-off trip would still
+                    offer to have the family unlock it. */}
+                {!cancelled && !fence.inside && !overridden && r.override_status !== "PENDING" && (
                   <button
                     type="button"
                     className="btn-anim"
