@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CheckCircle2, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { btnGhost, input, td } from "../../lib/ui";
 
@@ -225,6 +226,27 @@ export type MenuItem = {
 
 // Small self-contained dropdown (Actions menu, per-row kebab menu). Closes on
 // blur (clicking anywhere else) or after an item is chosen.
+const MENU_WIDTH = 200; // matches .dropdown-menu min-width
+const MENU_GAP = 6; // breathing room between the trigger and the panel
+const VIEWPORT_MARGIN = 8; // never let the panel touch the screen edge
+
+/**
+ * A row-actions menu that escapes its scroll container.
+ *
+ * The panel used to be `position: absolute` inside the trigger's wrapper. Every
+ * long table in this app is wrapped in `.scroll-x`, which sets
+ * `overflow-x: auto` — and CSS computes the *other* axis to `auto` as soon as
+ * one axis isn't `visible`, so those containers clip vertically as well as
+ * horizontally. The menu on the last row of a table was therefore cut off at
+ * the container's bottom edge, and no amount of `z-index` fixes it: clipping by
+ * an overflow ancestor happens regardless of stacking order.
+ *
+ * So the panel renders through a portal on `document.body`, positioned `fixed`
+ * from the trigger's own bounding rect. That leaves no overflow ancestor
+ * between it and the viewport. It flips above the trigger when there isn't room
+ * below — which is the common case for the last row on a phone — and clamps to
+ * the viewport on both axes.
+ */
 export function DropdownMenu({
   trigger,
   items,
@@ -235,41 +257,123 @@ export function DropdownMenu({
   align?: "left" | "right";
 }) {
   const [open, setOpen] = useState(false);
-  return (
+  const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  const place = useCallback(() => {
+    const anchor = anchorRef.current;
+    if (!anchor) return;
+    const r = anchor.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    // Measure the panel once it exists; before that, estimate from the item
+    // count so the first paint is already in roughly the right place.
+    const height = panelRef.current?.offsetHeight || items.length * 33 + 12;
+    const width = panelRef.current?.offsetWidth || MENU_WIDTH;
+
+    const below = vh - r.bottom - MENU_GAP - VIEWPORT_MARGIN;
+    const above = r.top - MENU_GAP - VIEWPORT_MARGIN;
+    // Drop down by default; flip up only when that genuinely helps.
+    const flipUp = height > below && above > below;
+
+    const top = flipUp
+      ? Math.max(VIEWPORT_MARGIN, r.top - MENU_GAP - Math.min(height, above))
+      : r.bottom + MENU_GAP;
+
+    const rawLeft = align === "right" ? r.right - width : r.left;
+    const left = Math.min(Math.max(rawLeft, VIEWPORT_MARGIN), vw - width - VIEWPORT_MARGIN);
+
+    setPos({ top, left, maxHeight: Math.max(flipUp ? above : below, 120) });
+  }, [align, items.length]);
+
+  // Position before the browser paints, so the panel never appears in the wrong
+  // spot and jumps.
+  useLayoutEffect(() => {
+    if (!open) return;
+    place();
+  }, [open, place]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    // Anything that moves the trigger invalidates the position. Re-placing on
+    // scroll is cheaper and less surprising than closing, except that a scroll
+    // of the page itself usually means the user has moved on — so re-place for
+    // container scrolls (captured) and let the click-away handle the rest.
+    const onScrollOrResize = () => place();
+    const onPointerDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (anchorRef.current?.contains(t) || panelRef.current?.contains(t)) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+
+    window.addEventListener("scroll", onScrollOrResize, true);
+    window.addEventListener("resize", onScrollOrResize);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("scroll", onScrollOrResize, true);
+      window.removeEventListener("resize", onScrollOrResize);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, place]);
+
+  const panel = (
     <div
-      style={{ position: "relative", display: "inline-block" }}
-      tabIndex={-1}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false);
+      ref={panelRef}
+      className="dropdown-menu fade-slide-down"
+      role="menu"
+      style={{
+        position: "fixed",
+        top: pos?.top ?? -9999,
+        left: pos?.left ?? -9999,
+        maxHeight: pos?.maxHeight,
+        overflowY: "auto",
+        // Hidden until placed, so it never flashes at the top-left corner.
+        visibility: pos ? "visible" : "hidden",
       }}
     >
-      {trigger(open, () => setOpen((o) => !o))}
-      {open && (
-        <div
-          className="dropdown-menu fade-slide-down"
-          style={{ [align === "right" ? "right" : "left"]: 0 }}
-        >
-          {items.map((it, i) => {
-            const ItemIcon = it.icon;
-            return (
-              <button
-                key={i}
-                type="button"
-                className="dropdown-item"
-                style={{ color: it.danger ? "var(--color-danger-fg)" : "var(--color-text)" }}
-                onClick={() => {
-                  setOpen(false);
-                  it.onClick();
-                }}
-              >
-                <ItemIcon size={14} />
-                {it.label}
-                {it.active && <CheckCircle2 size={13} style={{ marginLeft: "auto" }} />}
-              </button>
-            );
-          })}
-        </div>
+      {items.map((it, i) => {
+        const ItemIcon = it.icon;
+        return (
+          <button
+            key={i}
+            type="button"
+            role="menuitem"
+            className="dropdown-item"
+            style={{ color: it.danger ? "var(--color-danger-fg)" : "var(--color-text)" }}
+            onClick={() => {
+              setOpen(false);
+              it.onClick();
+            }}
+          >
+            <ItemIcon size={14} />
+            {it.label}
+            {it.active && <CheckCircle2 size={13} style={{ marginLeft: "auto" }} />}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div ref={anchorRef} style={{ display: "inline-block" }}>
+      {trigger(open, () =>
+        setOpen((o) => {
+          if (o) return false;
+          setPos(null); // re-measure on every open; rows move as tables re-render
+          return true;
+        })
       )}
+      {/* `document` is absent during the server render, so the portal is
+          client-only — the menu is closed on first paint either way. */}
+      {open && typeof document !== "undefined" && createPortal(panel, document.body)}
     </div>
   );
 }
