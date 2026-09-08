@@ -420,11 +420,29 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
   // why they belong on the board even though they cannot be on the map.
   const untracked = useMemo(() => onDuty.filter((r) => !r.pos), [onDuty]);
 
-  const needsAttention = useMemo(
-    () =>
-      rides.filter((r) => r.status === "PENDING_DISPATCH" || r.override_status === "PENDING"),
-    [rides]
-  );
+  /**
+   * Everything waiting on a person.
+   *
+   * The third clause is new: a ride somebody was given and has not confirmed.
+   * Two triggers, whichever fires first — five minutes since it was handed
+   * over, or an hour before the pickup. Elapsed time alone is wrong at both
+   * ends, because a trip tomorrow that nobody has accepted is not urgent and a
+   * trip in forty minutes that nobody has accepted very much is. `assigned_at`
+   * is null on assignments predating 20260919, so those lean on proximity
+   * alone rather than all looking overdue the moment it lands.
+   */
+  const needsAttention = useMemo(() => {
+    const now = nowMs;
+    return rides.filter((r) => {
+      if (r.status === "PENDING_DISPATCH" || r.override_status === "PENDING") return true;
+      if (r.status !== "SCHEDULED" || !r.driver_id || r.accepted_at) return false;
+      const assigned = r.assigned_at ? new Date(r.assigned_at).getTime() : NaN;
+      const pickup = new Date(r.scheduled_time).getTime();
+      const heldTooLong = Number.isFinite(assigned) && now - assigned > 5 * 60 * 1000;
+      const soon = Number.isFinite(pickup) && pickup > now && pickup - now < 60 * 60 * 1000;
+      return heldTooLong || soon;
+    });
+  }, [rides, nowMs]);
 
   const upcoming = useMemo(
     () => rides.filter((r) => r.status === "SCHEDULED" || r.status === "EN_ROUTE" || r.status === "IN_PROGRESS"),
@@ -1188,6 +1206,16 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
                       {r.status === "PENDING_DISPATCH" && (
                         <div style={{ color: "var(--color-danger-fg)", marginTop: 4 }}>
                           No driver was free — add a vehicle, free someone up, or assign by hand.
+                        </div>
+                      )}
+                      {/* Given to somebody who hasn't confirmed. Their console
+                          is chiming at them; this is so the family can decide
+                          to ring them or hand it to someone else. */}
+                      {r.status === "SCHEDULED" && r.driver_id && !r.accepted_at && (
+                        <div style={{ color: "var(--color-warning-fg)", marginTop: 4 }}>
+                          {driverById[r.driver_id]?.name || "The driver"} hasn&apos;t accepted this
+                          trip yet
+                          {r.assigned_at ? ` — given to them ${formatSince(r.assigned_at, new Date(nowMs))}` : ""}.
                         </div>
                       )}
                     </div>

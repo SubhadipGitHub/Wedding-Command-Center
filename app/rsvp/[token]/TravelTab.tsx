@@ -387,7 +387,12 @@ export default function TravelTab({
               </div>
               <span className="ride-pill" style={{ background: colors.bg, color: colors.fg }}>
                 {r.can_track && <Radio size={11} />}
-                {RIDE_STATUS_LABELS[r.status]}
+                {/* "Ramesh is your driver" and "Ramesh has said he is coming"
+                    are different promises, and the guest at arrivals is the one
+                    who can tell them apart. */}
+                {r.status === "SCHEDULED" && r.driver_accepted
+                  ? "Driver confirmed"
+                  : RIDE_STATUS_LABELS[r.status]}
               </span>
             </div>
 

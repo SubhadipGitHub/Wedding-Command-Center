@@ -26,6 +26,10 @@ type AlertRide = {
   override_status: string | null;
   driver_id: string | null;
   scheduled_time: string;
+  /** Absent until 20260919 is applied, in which case there is nothing to
+      escalate and the acceptance rules below simply never fire. */
+  accepted_at?: string | null;
+  assigned_at?: string | null;
 };
 
 type AlertGuest = {
@@ -38,6 +42,29 @@ type AlertGuest = {
 
 const RIDE_POLL_MS = 25000;
 const GUEST_POLL_MS = 120000;
+
+/** Grace before an unanswered assignment is worth a person's attention. */
+const ACCEPT_GRACE_MS = 5 * 60 * 1000;
+/** …unless the pickup is this close, in which case it is worth it immediately. */
+const ACCEPT_URGENT_MS = 60 * 60 * 1000;
+
+/**
+ * Has this assignment gone unanswered long enough to raise?
+ *
+ * Two triggers, whichever fires first. Elapsed time alone is wrong at both
+ * ends: a trip tomorrow that nobody has accepted is not urgent, and a trip in
+ * forty minutes that nobody has accepted very much is. `assigned_at` is null on
+ * assignments made before 20260919, so those fall back to proximity alone
+ * rather than looking overdue the moment the migration lands.
+ */
+function overdueUnaccepted(r: { assigned_at?: string | null; scheduled_time: string }): boolean {
+  const now = Date.now();
+  const assigned = r.assigned_at ? new Date(r.assigned_at).getTime() : NaN;
+  const pickup = new Date(r.scheduled_time).getTime();
+  const heldTooLong = Number.isFinite(assigned) && now - assigned > ACCEPT_GRACE_MS;
+  const soon = Number.isFinite(pickup) && pickup - now < ACCEPT_URGENT_MS && pickup > now;
+  return heldTooLong || soon;
+}
 
 export function useDeckAlerts({
   eventId,
@@ -57,7 +84,7 @@ export function useDeckAlerts({
     if (!eventId) return;
     const { data, error } = await supabase
       .from("rides")
-      .select("ride_id,status,override_status,driver_id,scheduled_time")
+      .select("ride_id,status,override_status,driver_id,scheduled_time,accepted_at,assigned_at")
       .eq("event_id", eventId);
     // A project without the transport migrations, or a viewer without read
     // access, simply never produces an alert. Nothing to say on screen.
@@ -95,7 +122,10 @@ export function useDeckAlerts({
     items: rides,
     enabled: enabled && !!eventId,
     keyOf: (r) => r.ride_id,
-    signatureOf: (r) => `${r.status}|${r.override_status || "NONE"}|${r.driver_id || ""}`,
+    // `accepted_at` is part of the signature or the acceptance below would
+    // never be seen to change: a ride sits at SCHEDULED either way.
+    signatureOf: (r) =>
+      `${r.status}|${r.override_status || "NONE"}|${r.driver_id || ""}|${r.accepted_at ? "y" : "n"}`,
     describe: (r, previous) => {
       const when = formatRideTime(r.scheduled_time);
 
@@ -149,6 +179,31 @@ export function useDeckAlerts({
     },
     onNotice: push,
   });
+
+  // ---- nobody has said they are coming -------------------------------------
+  // Deliberately NOT part of the watcher above. That one is edge-triggered on
+  // a signature, and nothing about an unaccepted ride *changes* as it sits
+  // there — the alert has to fire because time passed, which no diff can see.
+  // So this runs on every poll and leans on the feed's own de-duplication: the
+  // notice id carries the driver, so it is said once per assignment, and
+  // handing the ride to somebody else can legitimately raise it again.
+  //
+  // No automatic reassignment, by decision: this puts it in front of a person.
+  useEffect(() => {
+    if (!enabled || !rides) return;
+    rides.forEach((r) => {
+      if (r.status !== "SCHEDULED" || !r.driver_id || r.accepted_at) return;
+      if (!overdueUnaccepted(r)) return;
+      push({
+        id: `ride:${r.ride_id}:unaccepted:${r.driver_id}`,
+        title: "A driver hasn't accepted their trip",
+        body: `${formatRideTime(r.scheduled_time)} · they have it but haven't confirmed. Transport → Rides.`,
+        tone: "alert",
+      });
+    });
+    // `push` is stable and the rides array is replaced on every poll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rides, enabled]);
 
   // The other thing that arrives on its own. Only the reply itself is worth a
   // chime — a guest the family has just typed in is not news to them, and a

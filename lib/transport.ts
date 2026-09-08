@@ -86,6 +86,16 @@ export type Ride = {
   override_requested_at: string | null;
   override_reason: string | null;
   notes: string | null;
+  /** When the assigned driver agreed to this trip, and who they were when they
+      did. Always read together: a reassignment that failed to clear the
+      timestamp must read as unaccepted, never as accepted by the wrong person.
+      Absent until 20260919 is applied. */
+  accepted_at?: string | null;
+  accepted_by_driver_id?: string | null;
+  /** When the current driver was put on it — the clock an unanswered
+      assignment is aged against. `created_at` is the wrong one: a ride
+      re-dispatched twice was created hours ago and handed over a minute ago. */
+  assigned_at?: string | null;
   /** When it was called off. Null on a live ride, and on cancellations made
       before 20260916 — which is why the driver's manifest window tolerates a
       null rather than treating it as ancient. */
@@ -148,6 +158,10 @@ export type GuestRide = {
   /** So the guest knows which of forty white sedans is theirs before they
       walk up to it. Optional — absent until 20260917 is applied. */
   driver_photo_url?: string | null;
+  /** Whether the driver has actually said they are coming. "Ramesh is your
+      driver" and "Ramesh has confirmed" are different promises, and the guest
+      at arrivals is the one who can tell. Absent until 20260919. */
+  driver_accepted?: boolean;
 };
 
 /** One row of driver_manifest. Note: no PIN — the guest reads that out. */
@@ -168,6 +182,16 @@ export type ManifestRide = {
   guest_names: string | null;
   guest_phone: string | null;
   override_status: OverrideStatus;
+  /** Has this driver agreed to the trip? Derived server-side from
+      `accepted_at` *and* the driver it was given to, so a stale timestamp left
+      by a reassignment reads as false — the safe direction. Absent until
+      20260919 is applied, and the console treats absent as "already accepted"
+      so an un-migrated project keeps working exactly as before. */
+  accepted?: boolean;
+  /** When this driver was put on the ride — the clock the family ages an
+      unanswered assignment against. */
+  assigned_at?: string | null;
+  cancelled_by?: CancelledBy | null;
 };
 
 export const RIDE_STATUS_LABELS: Record<RideStatus, string> = {

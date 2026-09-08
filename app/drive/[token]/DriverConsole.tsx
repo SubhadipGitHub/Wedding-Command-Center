@@ -48,6 +48,7 @@ import {
   useChangeAlerts,
   useNotificationFeed,
 } from "../../components/Notifications";
+import { playChime } from "../../../lib/notify";
 
 // The driver's phone. Everything here goes through the SECURITY DEFINER
 // functions in 20260913_transport_fleet.sql — this page never touches a table
@@ -244,6 +245,9 @@ export default function DriverConsole({ token }: { token: string }) {
     oneOf("trips", "profile")
   );
 
+  // Which trip is mid-accept, so its own button spins rather than all of them.
+  const [acceptingId, setAcceptingId] = useState<string | null>(null);
+
   // profile photo
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -288,6 +292,18 @@ export default function DriverConsole({ token }: { token: string }) {
   /** The one that is happening, if any — drawn larger and on its own. */
   const primaryRide = useMemo(
     () => sortedRides.find((r) => r.status === "IN_PROGRESS" || r.status === "EN_ROUTE") || null,
+    [sortedRides]
+  );
+
+  /**
+   * Trips this driver has been given but not yet said yes to.
+   *
+   * `accepted` is absent on a project where 20260919 hasn't been applied, and
+   * absent must mean "nothing to accept" — otherwise every driver on an older
+   * database would be nagged for ever about a button that cannot work.
+   */
+  const awaitingAccept = useMemo(
+    () => sortedRides.filter((r) => r.status === "SCHEDULED" && r.accepted === false),
     [sortedRides]
   );
 
@@ -484,6 +500,35 @@ export default function DriverConsole({ token }: { token: string }) {
     },
     onNotice: feed.push,
   });
+
+  // ---- keep asking until they say yes --------------------------------------
+  // The feed cannot do this. `push` de-duplicates by notice id, and nothing
+  // about an unaccepted ride *changes* between polls — so one entry is all it
+  // would ever produce, which is exactly the silence this is meant to break.
+  // The list entry therefore comes from the watcher above, and the repeat is a
+  // plain interval ringing the chime directly.
+  //
+  // It stops the instant the ride is accepted, declined, cancelled or taken
+  // away, because `awaitingAccept` is recomputed from the manifest every poll.
+  const nagCount = awaitingAccept.length;
+  // Through a ref, not a dependency: depending on the switch would restart the
+  // cycle every time it is flipped, and closing over it would leave the tick
+  // ringing after the driver has turned the sound off.
+  const soundOnRef = useRef(feed.soundOn);
+  soundOnRef.current = feed.soundOn;
+
+  useEffect(() => {
+    if (nagCount === 0) return;
+    // One straight away so a driver who has just picked the phone up hears it,
+    // then every twenty seconds. Deliberately not faster: this is a car, and a
+    // sound that arrives too often gets silenced rather than answered.
+    const ring = () => {
+      if (soundOnRef.current) playChime("alert");
+    };
+    ring();
+    const t = setInterval(ring, 20000);
+    return () => clearInterval(t);
+  }, [nagCount]);
 
   // ---- profile photo -------------------------------------------------------
   // Shrunk on the phone before it goes anywhere (lib/photo.ts): the original
@@ -770,8 +815,57 @@ export default function DriverConsole({ token }: { token: string }) {
   // ---- trip actions --------------------------------------------------------
   async function setEnRoute(rideId: string) {
     if (!session) return;
-    await supabase.rpc("driver_set_en_route", { p_session: session, p_ride_id: rideId });
+    // The answer used to be thrown away, so a refusal looked exactly like
+    // success: the notice appeared, nothing changed, and the driver had no
+    // idea why. 20260920 makes this refuse an unaccepted ride, so it has to
+    // say something a driver at a kerb can act on.
+    const { data, error: rpcError } = await supabase.rpc("driver_set_en_route", {
+      p_session: session,
+      p_ride_id: rideId,
+    });
+    if (rpcError) {
+      setError(rpcError.message);
+      return;
+    }
+    if (data === false) {
+      setError("That didn't go through. Tap Accept on the trip first, then try again.");
+      refresh();
+      return;
+    }
     setNotice("The family and your guest can now see you on the map.");
+    refresh();
+  }
+
+  /** Say yes to a trip. Until this happens the console keeps asking. */
+  async function acceptRide(rideId: string) {
+    if (!session) return;
+    setAcceptingId(rideId);
+    setError(null);
+    const { data, error: rpcError } = await supabase.rpc("driver_accept_ride", {
+      p_session: session,
+      p_ride_id: rideId,
+    });
+    setAcceptingId(null);
+    if (rpcError) {
+      // Most likely 20260919 hasn't been applied yet, which is the family's
+      // job and nothing a driver can do about it.
+      setError(
+        /driver_accept_ride/i.test(rpcError.message || "")
+          ? "Accepting isn't switched on for this wedding yet — just drive as usual."
+          : rpcError.message
+      );
+      return;
+    }
+    if (data === "NOT_AUTHORISED") {
+      setError("Your session has ended. Please enter your PIN again.");
+      return;
+    }
+    if (data === "NOT_FOUND") {
+      setError("That trip is no longer yours.");
+      refresh();
+      return;
+    }
+    setNotice("Thank you — the family and your guest know you're coming.");
     refresh();
   }
 
@@ -1343,6 +1437,10 @@ export default function DriverConsole({ token }: { token: string }) {
           // who is already on the road to it — but nothing on it is actionable,
           // so no navigation, no geofence, no buttons.
           const cancelled = r.status === "CANCELLED";
+          // Strictly `=== false`: the column is absent on a project without
+          // 20260919, and absent has to mean "nothing to accept" rather than
+          // hiding every other button behind a control that cannot work.
+          const needsAccept = r.status === "SCHEDULED" && r.accepted === false;
           const target = cancelled ? null : r.status === "IN_PROGRESS" ? dropoff : pickup;
           const radius = (r.status === "IN_PROGRESS" ? r.dropoff_radius : r.pickup_radius) || 250;
           const fence = checkGeofence(fix, target, radius);
@@ -1401,6 +1499,29 @@ export default function DriverConsole({ token }: { token: string }) {
                   }}
                 >
                   <Navigation size={11} /> {r.status === "IN_PROGRESS" ? "ON THIS TRIP" : "ON YOUR WAY"}
+                </div>
+              )}
+
+              {needsAccept && (
+                <div
+                  className="pulse-soft"
+                  style={{
+                    display: "flex",
+                    gap: 8,
+                    alignItems: "flex-start",
+                    padding: "10px 12px",
+                    marginBottom: 12,
+                    borderRadius: "var(--radius-sm)",
+                    background: "var(--color-warning-bg)",
+                    color: "var(--color-warning-fg)",
+                    fontSize: 13.5,
+                  }}
+                >
+                  <AlertCircle size={15} style={{ marginTop: 1, flexShrink: 0 }} />
+                  <span>
+                    <strong>Please accept this trip.</strong> The family is waiting to hear that
+                    you have it — this page will keep reminding you until you do.
+                  </span>
                 </div>
               )}
               {cancelled && (
@@ -1520,13 +1641,33 @@ export default function DriverConsole({ token }: { token: string }) {
                   </a>
                 )}
 
-                {r.status === "SCHEDULED" && (
+                {/* Until this is tapped the console keeps chiming. It is the
+                    only thing offered on an unaccepted trip, so there is
+                    nothing to do first by mistake. */}
+                {needsAccept && (
+                  <button
+                    type="button"
+                    className="btn-anim"
+                    style={btnPrimary}
+                    disabled={acceptingId === r.ride_id}
+                    onClick={() => acceptRide(r.ride_id)}
+                  >
+                    {acceptingId === r.ride_id ? (
+                      <Loader2 size={17} className="spin" />
+                    ) : (
+                      <CheckCircle2 size={17} />
+                    )}
+                    Accept this trip
+                  </button>
+                )}
+
+                {r.status === "SCHEDULED" && !needsAccept && (
                   <button type="button" className="btn-anim" style={btnOutline} onClick={() => setEnRoute(r.ride_id)}>
                     I&apos;m on my way
                   </button>
                 )}
 
-                {(r.status === "SCHEDULED" || r.status === "EN_ROUTE") && (
+                {(r.status === "SCHEDULED" || r.status === "EN_ROUTE") && !needsAccept && (
                   <button
                     type="button"
                     className="btn-anim"
