@@ -245,8 +245,10 @@ export default function DriverConsole({ token }: { token: string }) {
     oneOf("trips", "profile")
   );
 
-  // Which trip is mid-accept, so its own button spins rather than all of them.
+  // Which trip is mid-accept or mid-decline, so its own button spins rather
+  // than all of them.
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
+  const [decliningId, setDecliningId] = useState<string | null>(null);
 
   // profile photo
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -869,6 +871,61 @@ export default function DriverConsole({ token }: { token: string }) {
     refresh();
   }
 
+  /**
+   * Hand a trip back.
+   *
+   * One action for two situations — turning it down before accepting, and
+   * giving it up afterwards — because the effect is identical and the server
+   * works out which it was. Never offered once the trip is under way: the PIN
+   * handshake has happened, the guest is in the car, and that is a
+   * conversation rather than a button.
+   */
+  async function declineRide(ride: ManifestRide) {
+    if (!session) return;
+    const accepted = ride.accepted === true;
+    const reason = window.prompt(
+      accepted
+        ? "Let the family know why you can't do this trip after all:"
+        : "Let the family know why you can't take this trip:"
+    );
+    if (reason === null) return; // they changed their mind about declining
+
+    setDecliningId(ride.ride_id);
+    setError(null);
+    const { data, error: rpcError } = await supabase.rpc("driver_decline_ride", {
+      p_session: session,
+      p_ride_id: ride.ride_id,
+      p_reason: reason,
+    });
+    setDecliningId(null);
+    if (rpcError) {
+      setError(
+        /driver_decline_ride/i.test(rpcError.message || "")
+          ? "Handing a trip back isn't switched on for this wedding yet — please ring the family."
+          : rpcError.message
+      );
+      return;
+    }
+    if (data === "NOT_AUTHORISED") {
+      setError("Your session has ended. Please enter your PIN again.");
+      return;
+    }
+    if (data === "NOT_FOUND") {
+      setError("That trip is no longer yours.");
+      refresh();
+      return;
+    }
+    // OK means another car took it; PENDING means nobody was free and it is
+    // now sitting in the family's queue. That difference matters to a guest
+    // waiting at arrivals, so the driver is told plainly which happened.
+    setNotice(
+      data === "OK"
+        ? "Thank you for saying — another car has taken it."
+        : "Thank you for saying. No other car was free, so the family has been asked to sort it."
+    );
+    refresh();
+  }
+
   async function startTrip() {
     if (!session || !pinForRide) return;
     setTripBusy(true);
@@ -901,6 +958,15 @@ export default function DriverConsole({ token }: { token: string }) {
         return;
       case "NO_GPS":
         setError("We can't read your location yet. Wait for a GPS signal and try again.");
+        return;
+      case "NOT_ACCEPTED":
+        // Its own case, not the catch-all: "that ride isn't available to
+        // start" is the one message that would genuinely confuse a driver
+        // standing at a kerb with the guest in front of them.
+        setPinForRide(null);
+        setTripPin("");
+        setError("Tap Accept on this trip first — then you can start it.");
+        refresh();
         return;
       default:
         setError("That ride isn't available to start.");
@@ -1664,6 +1730,26 @@ export default function DriverConsole({ token }: { token: string }) {
                 {r.status === "SCHEDULED" && !needsAccept && (
                   <button type="button" className="btn-anim" style={btnOutline} onClick={() => setEnRoute(r.ride_id)}>
                     I&apos;m on my way
+                  </button>
+                )}
+
+                {/* Handing it back. Offered before and after accepting — the
+                    wording differs, the effect doesn't — but never once the
+                    trip is under way, because by then the guest is in the car. */}
+                {!cancelled && (r.status === "SCHEDULED" || r.status === "EN_ROUTE") && (
+                  <button
+                    type="button"
+                    className="btn-anim"
+                    style={{
+                      ...btnOutline,
+                      color: "var(--color-text-muted)",
+                      borderColor: "var(--color-border)",
+                    }}
+                    disabled={decliningId === r.ride_id}
+                    onClick={() => declineRide(r)}
+                  >
+                    {decliningId === r.ride_id ? <Loader2 size={16} className="spin" /> : <XCircle size={16} />}
+                    {needsAccept ? "I can't take this trip" : "I can't do this trip"}
                   </button>
                 )}
 

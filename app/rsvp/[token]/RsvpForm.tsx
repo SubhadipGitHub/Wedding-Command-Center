@@ -271,7 +271,10 @@ export default function RsvpForm({ token }: { token: string }) {
         // they have just pressed the button and the page already says so.
         if (r.status !== "SCHEDULED") return null;
         return {
-          id: `ride:${r.ride_id}:assigned`,
+          // Scoped to the driver, not just the ride: the feed de-duplicates by
+          // id, so a ride that is re-dispatched to somebody else would
+          // otherwise never announce the replacement.
+          id: `ride:${r.ride_id}:assigned:${r.driver_name || "?"}`,
           title: "Your cab is booked",
           body: driver || "A driver has been assigned to you.",
           tone: "success",
@@ -282,8 +285,11 @@ export default function RsvpForm({ token }: { token: string }) {
         switch (r.status) {
           case "SCHEDULED":
             return {
-              id: `ride:${r.ride_id}:assigned`,
-              title: "Driver assigned",
+              id: `ride:${r.ride_id}:assigned:${r.driver_name || "?"}`,
+              // Coming back from PENDING_DISPATCH means a driver dropped it
+              // and somebody else has picked it up — worth saying so plainly,
+              // because the guest was told a different name a moment ago.
+              title: wasStatus === "PENDING_DISPATCH" ? "You have a new driver" : "Driver assigned",
               body: driver || "A driver has been assigned to you.",
               tone: "success",
             };
@@ -300,6 +306,17 @@ export default function RsvpForm({ token }: { token: string }) {
               title: "You're on your way",
               body: `To ${r.dropoff_name || "your destination"}.`,
               tone: "info",
+            };
+          case "PENDING_DISPATCH":
+            // Their driver has handed the trip back. The booking is intact and
+            // the system is already looking for another car — but silence here
+            // would leave the guest watching a name quietly change, or not
+            // watching at all.
+            return {
+              id: `ride:${r.ride_id}:redispatch:${wasDriver || "?"}`,
+              title: "We're finding you another car",
+              body: "Your booking is safe — your driver couldn't make it, so we're assigning someone else.",
+              tone: "alert",
             };
           default:
             // COMPLETED and anything new: the card says it, and it is not
