@@ -164,14 +164,152 @@ export async function requestSystemPermission(): Promise<NotificationPermission 
  * Fire one, if it was asked for and the reader is looking at something else.
  * `tag` collapses repeats of the same thing into one item in the tray rather
  * than stacking five of them.
+ *
+ * Goes through the service worker registration rather than `new Notification()`.
+ * The bare constructor is not implemented on Android Chrome at all — it throws
+ * `Illegal constructor`, which is what the old catch here was quietly swallowing
+ * — and Android is the entire point of this. The registration route is also the
+ * one the push handler in `public/sw.js` uses, so a notification the page raises
+ * and one that arrives while the app is shut look identical and share a `tag`.
  */
-export function showSystemNotification(title: string, body: string, tag?: string) {
+export async function showSystemNotification(title: string, body: string, tag?: string) {
   if (!systemNotificationsSupported()) return;
   try {
     if (Notification.permission !== "granted") return;
     if (typeof document !== "undefined" && !document.hidden) return;
-    new Notification(title, { body, tag, icon: "/favicon.ico" });
+    const reg = await navigator.serviceWorker?.ready;
+    if (!reg) return;
+    await reg.showNotification(title, {
+      body,
+      tag,
+      icon: NOTIFICATION_ICON,
+      badge: NOTIFICATION_ICON,
+    });
   } catch {
-    /* some browsers throw here without a service worker; the bell still counts it */
+    /* an alert that will not show is not worth an error on screen; the bell still counts it */
   }
+}
+
+// ---- the installed app, and push -----------------------------------------
+// Everything above works only while a tab is open, which is exactly backwards
+// for the surface that matters most: a driver's phone is in a pocket with the
+// screen off, and that is its normal state rather than an edge case. Reaching
+// it needs a real push subscription, which needs a service worker, which is
+// also what makes the app installable to a home screen.
+
+/** Shown beside a notification in the tray. `/favicon.ico` was never shipped. */
+const NOTIFICATION_ICON = "/icon-192.png";
+
+export const VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || "";
+
+/** Does this browser do push at all, and has the app been given a key to use? */
+export function pushSupported(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    "serviceWorker" in navigator &&
+    "PushManager" in window &&
+    !!VAPID_PUBLIC_KEY
+  );
+}
+
+/**
+ * Register the worker, once, and hand back its registration.
+ *
+ * Safe to call from every surface on every load: registering an already-current
+ * worker is a no-op, and `updateViaCache: "none"` stops the browser serving the
+ * worker from its own HTTP cache, which is the failure that leaves a phone
+ * running a version of `sw.js` nobody can reach to fix.
+ */
+export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof window === "undefined" || !("serviceWorker" in navigator)) return null;
+  try {
+    return await navigator.serviceWorker.register("/sw.js", {
+      scope: "/",
+      updateViaCache: "none",
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The VAPID public key arrives as base64url text and `pushManager.subscribe`
+ * wants raw bytes.
+ */
+// Built over an explicit ArrayBuffer rather than `new Uint8Array(length)`,
+// because the latter is typed `Uint8Array<ArrayBufferLike>` — which could be a
+// SharedArrayBuffer — and `applicationServerKey` will only take a view onto a
+// plain ArrayBuffer.
+function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
+  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
+  const normalised = (base64 + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = window.atob(normalised);
+  const out = new Uint8Array(new ArrayBuffer(raw.length));
+  for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+/** The subscription this browser already has for us, if any. */
+export async function currentPushSubscription(): Promise<PushSubscription | null> {
+  if (!pushSupported()) return null;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    return await reg.pushManager.getSubscription();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Subscribe this browser to push. Assumes permission has already been granted —
+ * the ask belongs on the reader's own click, not here.
+ *
+ * `userVisibleOnly: true` is not optional: Chrome refuses any other value, and
+ * it is a promise that every push shows the reader something. `public/sw.js`
+ * keeps that promise even for a payload it cannot parse.
+ */
+export async function subscribeToPush(): Promise<PushSubscription | null> {
+  if (!pushSupported()) return null;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const existing = await reg.pushManager.getSubscription();
+    if (existing) return existing;
+    return await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Drop this browser's subscription. Returns the endpoint it dropped, to forget server-side. */
+export async function unsubscribeFromPush(): Promise<string | null> {
+  const sub = await currentPushSubscription();
+  if (!sub) return null;
+  const { endpoint } = sub;
+  try {
+    await sub.unsubscribe();
+  } catch {
+    /* already gone as far as the browser is concerned; still worth forgetting */
+  }
+  return endpoint;
+}
+
+/** The two keys a push service needs, pulled off a subscription. */
+export function subscriptionKeys(sub: PushSubscription): { p256dh: string; auth: string } | null {
+  const json = sub.toJSON();
+  const p256dh = json.keys?.p256dh;
+  const auth = json.keys?.auth;
+  return p256dh && auth ? { p256dh, auth } : null;
+}
+
+/** Is this surface running as an installed app rather than in a browser tab? */
+export function isStandalone(): boolean {
+  if (typeof window === "undefined") return false;
+  return (
+    window.matchMedia?.("(display-mode: standalone)").matches ||
+    // What iOS sets instead, since it does not report the display mode.
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true
+  );
 }

@@ -18,6 +18,7 @@ import {
   type ManifestRide,
   HISTORY_OUTCOME_LABELS,
 } from "../../../lib/transport";
+import { InstallPrompt } from "../../components/InstallPrompt";
 import {
   AlertCircle,
   Camera,
@@ -1156,6 +1157,14 @@ export default function DriverConsole({ token }: { token: string }) {
   return (
     <div style={shell}>
       <div style={{ width: "100%", maxWidth: 560 }}>
+        {/* The one surface where installing genuinely changes things: alerts
+            about a new trip reach a phone with the console shut. */}
+        <InstallPrompt
+          surface="driver"
+          label="Install your console"
+          hint="Keep it on your home screen and hear about new trips when it's closed."
+        />
+
         {/* header */}
         <div style={{ ...card, marginBottom: 14, padding: "16px 18px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>

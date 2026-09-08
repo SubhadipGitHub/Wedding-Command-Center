@@ -28,6 +28,7 @@ import {
   useNotificationFeed,
 } from "./components/Notifications";
 import { useDeckAlerts } from "./components/useDeckAlerts";
+import { InstallPrompt } from "./components/InstallPrompt";
 import { oneOf, useStickyState } from "../lib/sticky";
 import AuthScreen from "./AuthScreen";
 import PasswordField from "./PasswordField";
@@ -3092,6 +3093,12 @@ export default function Home() {
             <span>{describeAccessError(loadError, role)}</span>
           </div>
         )}
+
+        <InstallPrompt
+          surface="deck"
+          label="Install the deck"
+          hint="Put it on the home screen and hear about new cab requests when it's closed."
+        />
 
         {weakPassword && (
           <div

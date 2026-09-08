@@ -1302,6 +1302,70 @@ video {
   cursor: not-allowed;
 }
 
+/* ---- install this app ----
+   A single quiet line, not a modal and not a floating card. It appears on a
+   surface being read in a browser and disappears for good once installed or
+   dismissed, so it is allowed to sit in the flow and push the page down rather
+   than covering the thing the reader came for. */
+.install-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px 9px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-accent);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+.install-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.install-copy strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.install-copy span {
+  color: var(--color-text-muted);
+}
+.install-go {
+  flex: 0 0 auto;
+  padding: 7px 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.install-dismiss {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-faint);
+  cursor: pointer;
+}
+.install-dismiss:hover {
+  background: var(--color-surface-alt);
+  color: var(--color-text-muted);
+}
+
 /* ---- driver photo ----
    One circle, three sizes, three places: the driver's own profile tab, the
    guest's ride card and the family's driver table. Kept as a plain <img> in a

@@ -9,6 +9,7 @@ import TravelTab from "./TravelTab";
 import EventCards, { type EventRow } from "./EventCards";
 import StayCard, { type RoomRow } from "./StayCard";
 import { oneOf, useStickyState } from "../../../lib/sticky";
+import { InstallPrompt } from "../../components/InstallPrompt";
 import { RIDE_STATUS_LABELS, type GuestRide } from "../../../lib/transport";
 import {
   NotificationBell,
@@ -697,6 +698,15 @@ export default function RsvpForm({ token }: { token: string }) {
     <div style={shell}>
       <form style={card} onSubmit={submit}>
         {header}
+        {/* Same judgement as the bell above: only a guest who is coming has a
+            cab to be told about, and only they get asked to install anything. */}
+        {row?.rsvp_status === "confirmed" && (
+          <InstallPrompt
+            surface="guest"
+            label="Keep this on your phone"
+            hint="Add your invitation to the home screen for travel updates."
+          />
+        )}
         {guestCard}
         {row?.rsvp_submitted_at && (
           <div style={{ fontSize: 13, color: "var(--color-text-faint)", textAlign: "center", marginTop: -12, marginBottom: 20 }}>

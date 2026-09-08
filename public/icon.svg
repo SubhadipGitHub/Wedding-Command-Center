@@ -1,0 +1,28 @@
+<!--
+  The mark, and the only hand-drawn source for every icon the app ships.
+
+  A "D" for Dutta on the deep red the whole app is built around, in the same
+  gold the stylesheet calls color-accent. Drawn as paths, not set as text:
+  an SVG that says `font-family: Fraunces` renders as whatever the rasteriser
+  happens to have installed, which on a build machine is usually nothing. Paths
+  look the same everywhere.
+
+  Full-bleed, no rounded corners. Every platform masks this itself — Android to
+  a circle or a squircle, iOS to its own superellipse — and a corner radius
+  baked in here would show up as a dark rim inside theirs.
+
+  scripts/make-icons.mjs turns this into the PNGs; edit here, re-run that.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Dutta wedding">
+  <rect width="512" height="512" fill="#a81d2e"/>
+
+  <!-- A hairline of gold just inside the edge. Reads as a printed border on a
+       card at 512, and simply disappears at 48 rather than turning to mud. -->
+  <rect x="26" y="26" width="460" height="460" fill="none" stroke="#e8b73a" stroke-opacity="0.42" stroke-width="7"/>
+
+  <!-- The letter. Outer contour then the counter, evenodd punching one out of
+       the other, so it stays a single shape at any size. -->
+  <path fill="#e8b73a" fill-rule="evenodd"
+        d="M 102 112 L 242 112 C 348 112 410 172 410 256 C 410 340 348 400 242 400 L 102 400 Z
+           M 194 172 L 194 340 L 242 340 C 304 340 338 308 338 256 C 338 204 304 172 242 172 Z"/>
+</svg>
