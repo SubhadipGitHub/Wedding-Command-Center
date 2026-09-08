@@ -202,6 +202,96 @@ Feeds are scoped per reader — `wcd.notices.admin.<account>.<event>`, `wcd.noti
 `wcd.notices.driver.<token>` — so two weddings in one deck don't pool their alerts and two guests on the
 same phone don't share a list.
 
+## Installing it, and alerts when it is shut
+
+Everything above works only while a tab is open, which is exactly backwards for the surface that
+matters most: a driver's phone is in a pocket or on a dashboard with the screen off, and that is its
+normal state rather than an edge case. Reaching it needs a real Web Push subscription — which needs a
+service worker, which is also what makes the app installable.
+
+### Three apps, three manifests
+
+The deck, a driver's console and a guest's invitation share a domain and almost nothing else. A single
+root manifest is the obvious thing to write and it is wrong here: `start_url` would have to be `/`, and
+a driver who installed from their own console link would tap the icon and land on the family's sign-in
+screen — the one page they can never get past.
+
+So each surface declares its own manifest with its own `start_url`, `id` and `scope`: `app/manifest.ts`
+for the deck, and a route handler per token for the other two (Next's manifest file convention is
+root-only, and these have to carry a token). Every driver's link and every guest's link therefore
+installs as its own app that opens where it should.
+
+### The service worker caches nothing
+
+Deliberately. The usual reason to add one is offline support, and here that would be a bug rather than
+a feature: every screen is a live view of something that changes under it, and a driver shown a cached
+runsheet is a driver heading for a trip that was called off twenty minutes ago, with no way to tell.
+When the network is gone the honest answer is the browser's own failure. `public/sw.js` has no `fetch`
+handler at all — only `push` and `notificationclick`.
+
+### One browser, one subscription
+
+There is a single worker at scope `/`, so a browser has exactly **one** push subscription shared by all
+three surfaces. `push_subscriptions` is therefore keyed on `(endpoint, audience)` rather than on
+endpoint alone: a phone signed in as a driver and left open on the deck is subscribed twice, correctly,
+and hears about both. Turning the switch off deletes only that surface's row and leaves the browser's
+subscription alone — unsubscribing would silence the others.
+
+### How a notification actually gets sent
+
+The database decides who should hear something; a Next route does the encrypting.
+
+1. `rides_push_notify()` fires on the ride write, builds the wording, and **gathers the matching
+   subscription rows itself**.
+2. `push_dispatch` posts them to `/api/push` through `pg_net`, with a shared secret.
+3. That route signs with VAPID, encrypts per subscription, and sends.
+
+The route holds **no database credentials of any kind** — that is the point of the split. It needs a
+VAPID private key already; giving it a service-role key as well would turn one leaked environment
+variable into read access over every guest, driver and ride. The worst a stolen shared secret buys is
+sending notifications to endpoints the holder already knew.
+
+Notification tags are the same notice ids the in-app feed dedupes on (`ride:<id>:en-route`), so when
+the app happens to be open the two collapse into one line in the tray instead of saying it twice.
+
+### What it will not do
+
+There is **no repeating nag over push**. The driver console still chimes every twenty seconds while it
+is open and a trip is unaccepted, but that is the open tab doing it. One push per event, by choice.
+
+For the same reason the family's "hasn't accepted after five minutes" escalation stays in-app only: it
+is a time-based condition with no row change to fire a trigger on, and `pg_cron` is not enabled. If it
+turns out to matter, a cron job and a sweep are a small follow-up.
+
+### Setting it up
+
+Three one-time steps. Until they are done everything degrades quietly: the route answers `503`,
+`push_dispatch` returns without posting, and the in-app bell and chime carry on as before.
+
+```bash
+npx web-push generate-vapid-keys
+```
+
+On Vercel, as environment variables:
+
+| | |
+| --- | --- |
+| `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | the public half; ships to the browser by design |
+| `VAPID_PRIVATE_KEY` | secret |
+| `PUSH_SHARED_SECRET` | secret; anything long and random |
+| `PUSH_CONTACT` | optional `mailto:` — sent to Google and Mozilla so they have somebody to complain to |
+
+Then in Supabase, so the trigger knows where to post:
+
+```sql
+select vault.create_secret('https://<the public site>/api/push', 'push_endpoint_url');
+select vault.create_secret('<the same value as PUSH_SHARED_SECRET>', 'push_shared_secret');
+```
+
+Use the **public** production origin. The `*-subhadipgithubs-projects.vercel.app` alias sits behind
+Vercel deployment protection and would swallow every push without saying so. After the first ride
+change, `select * from net._http_response order by created desc limit 5;` should show a 2xx.
+
 ## Events, sharing and permissions
 
 Everything in the deck belongs to an **event** — one wedding. An event is created by a user, who becomes its owner, and it is the unit of sharing: invite someone to an event and they see every guest, vendor, hotel, booking, room assignment and ceremony in it, and nothing from any other event.
@@ -277,6 +367,8 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260919_ride_acceptance.sql` | 2026-09-07 |
 | `20260920_ride_decline_and_gate.sql` | 2026-09-08 |
 | `20260921_driver_ride_history.sql` | 2026-09-08 |
+| `20260922_web_push.sql` | 2026-09-08 |
+| `20260923_ride_push_notify.sql` | 2026-09-08 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -388,6 +480,21 @@ clauses. `driver_decline_ride` and the `transport_supply` exclusion can stay eit
 
 `20260921_driver_ride_history.sql` is one function, `driver_ride_history`, behind the console's
 History tab. Pure addition, nothing existing touched.
+
+`20260922_web_push.sql` is where a Web Push subscription is kept and the three ways it gets there —
+`driver_save_push_subscription` (a driver session), `rsvp_save_push_subscription` (a guest's link
+token), `admin_save_push_subscription` (an account plus `can_write_event`). The table has RLS on with
+**no policies at all**, so PostgREST refuses every verb and those definer functions are the only way
+in; that is stricter than `ride_declines` on purpose, because a push endpoint is a capability rather
+than a fact and not even its owner has a reason to read it back. Keyed on `(endpoint, audience)`
+rather than on endpoint alone — see **One browser, one subscription** below.
+
+`20260923_ride_push_notify.sql` is the trigger that raises one, plus `push_dispatch`, which reads
+its target URL and shared secret from Vault and posts through `pg_net`. **It is applied but inert
+until those two secrets exist**, and returns quietly without them. Its whole body sits in a block
+that swallows every exception: `pg_net` is asynchronous already, but a null dereference while
+building a payload would otherwise abort the ride write that provoked it, and the layer whose job is
+to tell people things is not allowed to lose a dispatch.
 
 **The authorisation hole.** `event_role()` returns `NULL` for someone who is not a member of an event.
 `NULL in ('owner', 'admin', 'editor')` is `NULL`, not false — so `can_write_event()` returned `NULL`

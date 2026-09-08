@@ -8,7 +8,10 @@ import {
   readSoundOn,
   readSystemOn,
   requestSystemPermission,
+  currentPushSubscription,
   showSystemNotification,
+  subscribeToPush,
+  subscriptionKeys,
   systemNotificationsSupported,
   systemPermission,
   unlockAudio,
@@ -20,6 +23,20 @@ import {
 // The bell, its feed, and the machinery that decides something is worth
 // ringing it for. Shared by all three surfaces — see lib/notify.ts for why the
 // alert has three levels and what each of them costs the reader.
+
+/**
+ * How one surface stores and drops a push subscription.
+ *
+ * Each of the three has a different proof of who it is — a driver session, a
+ * guest's link token, an account plus an event — and a different RPC behind it.
+ * Passing that in as a pair of functions keeps this file knowing nothing about
+ * any of them, which is how it already treats every other difference between
+ * the surfaces.
+ */
+export type PushBinding = {
+  save: (endpoint: string, p256dh: string, auth: string) => Promise<unknown>;
+  forget: (endpoint: string) => Promise<unknown>;
+};
 
 export type Notice = {
   /** Identity of the *thing that happened*, not of the row it happened to:
@@ -69,8 +86,16 @@ function isNoticeArray(v: unknown): v is Notice[] {
  * share a list. `scope` is null while that id is still unknown, and the feed
  * simply doesn't persist until it isn't.
  */
-export function useNotificationFeed(scope: string | null): NoticeFeed {
+export function useNotificationFeed(
+  scope: string | null,
+  pushBinding?: PushBinding | null
+): NoticeFeed {
   const key = scope ? `wcd.notices.${scope}` : null;
+  // Held in a ref so a surface can rebuild its binding every render — which it
+  // will, since the binding closes over a session token or an event id — without
+  // re-creating `enableSystem` and every watcher downstream of it.
+  const pushRef = useRef<PushBinding | null | undefined>(pushBinding);
+  pushRef.current = pushBinding;
   const [items, setItems] = useState<Notice[]>([]);
   // Which key the restore below has run for — not a boolean. The scope is null
   // until the account, event or token behind it is known, and with a boolean
@@ -160,21 +185,80 @@ export function useNotificationFeed(scope: string | null): NoticeFeed {
     }
   }, []);
 
-  const enableSystem = useCallback((on: boolean) => {
-    if (!on) {
-      setSystemOnState(false);
-      writeSystemOn(false);
-      return;
-    }
-    // Asked for only here, on the reader's own click — never on load, which is
-    // the prompt everyone dismisses and can then never be shown again.
-    requestSystemPermission().then((result) => {
-      setSystemState(result);
-      const granted = result === "granted";
-      setSystemOnState(granted);
-      writeSystemOn(granted);
-    });
-  }, []);
+  // One switch, not two. "Alerts on my phone" is a single idea to the reader,
+  // and splitting it into a permission toggle and a separate subscribe button
+  // would leave people who granted permission wondering why nothing arrives
+  // when the app is shut. So this does the whole sequence: ask, register the
+  // worker, subscribe, and hand the subscription to the surface to store.
+  const enableSystem = useCallback(
+    (on: boolean) => {
+      if (!on) {
+        setSystemOnState(false);
+        writeSystemOn(false);
+        // Forget the row, but leave the browser's own subscription alone.
+        //
+        // There is one service worker at scope `/`, so a browser has exactly
+        // one push subscription shared by all three surfaces — calling
+        // `pushManager.unsubscribe()` here would silence a driver console
+        // because somebody turned alerts off on the family's deck in the same
+        // browser. The surface's `forget` deletes only its own audience, which
+        // is what actually stops the pushes; a live subscription nobody sends
+        // to costs nothing, and switching back on simply reuses it.
+        currentPushSubscription().then((sub) => {
+          if (sub) pushRef.current?.forget(sub.endpoint).catch(() => {});
+        });
+        return;
+      }
+      // Asked for only here, on the reader's own click — never on load, which is
+      // the prompt everyone dismisses and can then never be shown again.
+      requestSystemPermission().then(async (result) => {
+        setSystemState(result);
+        const granted = result === "granted";
+        setSystemOnState(granted);
+        writeSystemOn(granted);
+        if (!granted) return;
+
+        // Permission alone only buys notifications while a tab is open. The
+        // subscription is what reaches a phone with the app closed, and it is
+        // allowed to fail — an unsupported browser, or a surface that has not
+        // been given a binding — without costing the reader the rest.
+        const binding = pushRef.current;
+        if (!binding) return;
+        const sub = await subscribeToPush();
+        if (!sub) return;
+        const keys = subscriptionKeys(sub);
+        if (!keys) return;
+        await binding.save(sub.endpoint, keys.p256dh, keys.auth).catch(() => {});
+      });
+    },
+    []
+  );
+
+  // Re-confirm what this browser holds, once the surface knows who it is.
+  //
+  // A push endpoint is not stable: browsers rotate them, and they do it without
+  // telling the page or the server. A row stored six weeks ago can be pointing
+  // at an endpoint its own push service has since forgotten, and nothing about
+  // the app looks wrong — the reader has the switch on, and the notifications
+  // silently stop. Re-saving whatever the browser currently has repairs that,
+  // and refreshes `last_seen_at`, which is the column the 90-day prune reads.
+  //
+  // Keyed on `scope` because that is what turns non-null once the driver
+  // session, guest token or event id behind the binding is known.
+  useEffect(() => {
+    if (!systemOn || !scope) return;
+    let cancelled = false;
+    (async () => {
+      const sub = await currentPushSubscription();
+      if (cancelled || !sub) return;
+      const keys = subscriptionKeys(sub);
+      if (!keys) return;
+      await pushRef.current?.save(sub.endpoint, keys.p256dh, keys.auth).catch(() => {});
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [systemOn, scope]);
 
   const unread = useMemo(() => items.filter((n) => !n.read).length, [items]);
 
