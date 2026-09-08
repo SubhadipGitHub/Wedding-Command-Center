@@ -16,6 +16,7 @@ import {
   useAudioUnlock,
   useChangeAlerts,
   useNotificationFeed,
+  type PushBinding,
 } from "../../components/Notifications";
 
 // The only data this page can ever see is the single row behind the token in
@@ -166,7 +167,27 @@ export default function RsvpForm({ token }: { token: string }) {
   const [ridesLoading, setRidesLoading] = useState(true);
   const [ridesError, setRidesError] = useState<string | null>(null);
 
-  const feed = useNotificationFeed(`guest.${token}`);
+  // The guest's link token is their credential, here as everywhere else on
+  // this page. Constant for the life of the surface, so no memo dependency
+  // beyond it.
+  const pushBinding = useMemo<PushBinding>(
+    () => ({
+      save: async (endpoint, p256dh, auth) => {
+        await supabase.rpc("rsvp_save_push_subscription", {
+          p_token: token,
+          p_endpoint: endpoint,
+          p_p256dh: p256dh,
+          p_auth: auth,
+        });
+      },
+      forget: async (endpoint) => {
+        await supabase.rpc("push_forget", { p_endpoint: endpoint, p_audience: "GUEST" });
+      },
+    }),
+    [token]
+  );
+
+  const feed = useNotificationFeed(`guest.${token}`, pushBinding);
   useAudioUnlock();
 
   // form state

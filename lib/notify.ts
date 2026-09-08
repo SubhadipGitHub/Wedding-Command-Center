@@ -283,18 +283,11 @@ export async function subscribeToPush(): Promise<PushSubscription | null> {
   }
 }
 
-/** Drop this browser's subscription. Returns the endpoint it dropped, to forget server-side. */
-export async function unsubscribeFromPush(): Promise<string | null> {
-  const sub = await currentPushSubscription();
-  if (!sub) return null;
-  const { endpoint } = sub;
-  try {
-    await sub.unsubscribe();
-  } catch {
-    /* already gone as far as the browser is concerned; still worth forgetting */
-  }
-  return endpoint;
-}
+// There is deliberately no `unsubscribe` helper here. A browser has one push
+// subscription for the whole origin — one worker, one scope — so dropping it
+// because somebody turned alerts off on one surface would silence the other
+// two in the same browser. Switching off deletes that surface's row instead
+// (`push_forget(endpoint, audience)`), which is what actually stops the pushes.
 
 /** The two keys a push service needs, pulled off a subscription. */
 export function subscriptionKeys(sub: PushSubscription): { p256dh: string; auth: string } | null {

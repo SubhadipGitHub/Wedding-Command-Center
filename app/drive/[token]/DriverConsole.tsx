@@ -50,6 +50,7 @@ import {
   useAudioUnlock,
   useChangeAlerts,
   useNotificationFeed,
+  type PushBinding,
 } from "../../components/Notifications";
 import { playChime } from "../../../lib/notify";
 
@@ -267,7 +268,32 @@ export default function DriverConsole({ token }: { token: string }) {
   // The bell, its feed and its chime. Scoped to this link: two drivers sharing
   // a phone don't share a list, and the driver's own alerts don't follow them
   // into a guest link opened in the same browser.
-  const feed = useNotificationFeed(`driver.${token}`);
+  // How this surface stores a push subscription: through the same signed-in
+  // session every other driver_* call uses. Null until they have signed in,
+  // which is exactly when there is nobody to attribute a subscription to.
+  const pushBinding = useMemo<PushBinding | null>(
+    () =>
+      session
+        ? {
+            save: async (endpoint, p256dh, auth) => {
+              await supabase.rpc("driver_save_push_subscription", {
+                p_session: session,
+                p_endpoint: endpoint,
+                p_p256dh: p256dh,
+                p_auth: auth,
+              });
+            },
+            // Only this browser's DRIVER row. The deck open in the same browser
+            // keeps its own.
+            forget: async (endpoint) => {
+              await supabase.rpc("push_forget", { p_endpoint: endpoint, p_audience: "DRIVER" });
+            },
+          }
+        : null,
+    [session]
+  );
+
+  const feed = useNotificationFeed(`driver.${token}`, pushBinding);
   useAudioUnlock();
 
   // The reporting intervals below read the fix through a ref rather than

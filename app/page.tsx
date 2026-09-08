@@ -26,6 +26,7 @@ import {
   NotificationBell,
   useAudioUnlock,
   useNotificationFeed,
+  type PushBinding,
 } from "./components/Notifications";
 import { useDeckAlerts } from "./components/useDeckAlerts";
 import { InstallPrompt } from "./components/InstallPrompt";
@@ -1149,8 +1150,35 @@ export default function Home() {
   // ---- the bell ------------------------------------------------------------
   // Per account and per event: two weddings in one deck should not pool their
   // alerts, and a shared laptop should not hand one family the other's.
+  // The family's proof is the signed-in account plus the event they are looking
+  // at, so the subscription is stored per event: somebody helping with two
+  // weddings hears about the one they are actually watching. Null until an
+  // event is chosen, which is also when there is nothing to subscribe to.
+  const pushBinding = useMemo<PushBinding | null>(
+    () =>
+      activeEventId
+        ? {
+            save: async (endpoint, p256dh, auth) => {
+              await supabase.rpc("admin_save_push_subscription", {
+                p_event: activeEventId,
+                p_endpoint: endpoint,
+                p_p256dh: p256dh,
+                p_auth: auth,
+              });
+            },
+            // Only the FAMILY row. A driver console open in the same browser
+            // keeps its own.
+            forget: async (endpoint) => {
+              await supabase.rpc("push_forget", { p_endpoint: endpoint, p_audience: "FAMILY" });
+            },
+          }
+        : null,
+    [activeEventId]
+  );
+
   const feed = useNotificationFeed(
-    session?.user?.id && activeEventId ? `admin.${session.user.id}.${activeEventId}` : null
+    session?.user?.id && activeEventId ? `admin.${session.user.id}.${activeEventId}` : null,
+    pushBinding
   );
   useAudioUnlock();
   // Watched from the shell rather than from the Transport tab, so a guest
