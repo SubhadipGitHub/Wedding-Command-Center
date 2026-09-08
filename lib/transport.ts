@@ -86,6 +86,89 @@ export type Ride = {
   override_requested_at: string | null;
   override_reason: string | null;
   notes: string | null;
+  /** When the assigned driver agreed to this trip, and who they were when they
+      did. Always read together: a reassignment that failed to clear the
+      timestamp must read as unaccepted, never as accepted by the wrong person.
+      Absent until 20260919 is applied. */
+  accepted_at?: string | null;
+  accepted_by_driver_id?: string | null;
+  /** When the current driver was put on it — the clock an unanswered
+      assignment is aged against. `created_at` is the wrong one: a ride
+      re-dispatched twice was created hours ago and handed over a minute ago. */
+  assigned_at?: string | null;
+  /** When it was called off. Null on a live ride, and on cancellations made
+      before 20260916 — which is why the driver's manifest window tolerates a
+      null rather than treating it as ancient. */
+  cancelled_at?: string | null;
+  /** Who called it off. Absent until 20260918 is applied; null on rides
+      cancelled before it, which have no honest answer and are not guessed at. */
+  cancelled_by?: CancelledBy | null;
+  cancelled_by_user_id?: string | null;
+  cancelled_reason?: string | null;
+};
+
+/**
+ * Who called a ride off.
+ *
+ * `SYSTEM` is what the database stamps for a cancellation with no signed-in
+ * user behind it — an automated path, or a write that pre-dates the functions.
+ * It is deliberately distinct from `FAMILY`: "we don't know who" and "one of us
+ * did it" are different answers.
+ */
+export type CancelledBy = "GUEST" | "DRIVER" | "FAMILY" | "SYSTEM";
+
+export const CANCELLED_BY_LABELS: Record<CancelledBy, string> = {
+  GUEST: "Cancelled by the guest",
+  DRIVER: "Cancelled by the driver",
+  FAMILY: "Cancelled by us",
+  SYSTEM: "Cancelled",
+};
+
+/**
+ * One row of `ride_declines` — a driver turning a trip down, or handing it back
+ * after accepting it. Not a cancellation: the ride goes back into the pool and
+ * another car takes it, so a ride two drivers declined and a third drove is a
+ * completed trip with a history.
+ */
+export type RideDecline = {
+  id: number;
+  ride_id: string;
+  driver_id: string;
+  /** Turned down before accepting (`DECLINE`) or handed back after (`DROP`). */
+  kind: "DECLINE" | "DROP";
+  declined_at: string;
+  reason: string | null;
+};
+
+/**
+ * One row of `driver_ride_history` — what a driver has already done.
+ *
+ * `status` is the ride's own status, so the shared label and colour maps still
+ * work on it. `outcome` is the *driver-relative* meaning, which is not always
+ * the same thing: a trip they declined and somebody else then completed has
+ * `status: "COMPLETED"` and `outcome: "DECLINED"`.
+ */
+export type DriverHistoryRide = {
+  ride_id: string;
+  status: RideStatus;
+  outcome: "COMPLETED" | "CANCELLED" | "DECLINED" | "DROPPED";
+  occurred_at: string;
+  scheduled_time: string;
+  pickup_name: string | null;
+  dropoff_name: string | null;
+  party_size: number;
+  guest_names: string | null;
+  total_distance_km: number | null;
+  total_duration_minutes: number | null;
+  cancelled_by: CancelledBy | null;
+  decline_reason: string | null;
+};
+
+export const HISTORY_OUTCOME_LABELS: Record<DriverHistoryRide["outcome"], string> = {
+  COMPLETED: "Completed",
+  CANCELLED: "Cancelled",
+  DECLINED: "You turned this down",
+  DROPPED: "You handed this back",
 };
 
 /** One row of rsvp_transport_lookup — what a guest sees about their own ride. */
@@ -106,6 +189,10 @@ export type GuestRide = {
   /** So the guest knows which of forty white sedans is theirs before they
       walk up to it. Optional — absent until 20260917 is applied. */
   driver_photo_url?: string | null;
+  /** Whether the driver has actually said they are coming. "Ramesh is your
+      driver" and "Ramesh has confirmed" are different promises, and the guest
+      at arrivals is the one who can tell. Absent until 20260919. */
+  driver_accepted?: boolean;
 };
 
 /** One row of driver_manifest. Note: no PIN — the guest reads that out. */
@@ -126,6 +213,16 @@ export type ManifestRide = {
   guest_names: string | null;
   guest_phone: string | null;
   override_status: OverrideStatus;
+  /** Has this driver agreed to the trip? Derived server-side from
+      `accepted_at` *and* the driver it was given to, so a stale timestamp left
+      by a reassignment reads as false — the safe direction. Absent until
+      20260919 is applied, and the console treats absent as "already accepted"
+      so an un-migrated project keeps working exactly as before. */
+  accepted?: boolean;
+  /** When this driver was put on the ride — the clock the family ages an
+      unanswered assignment against. */
+  assigned_at?: string | null;
+  cancelled_by?: CancelledBy | null;
 };
 
 export const RIDE_STATUS_LABELS: Record<RideStatus, string> = {
