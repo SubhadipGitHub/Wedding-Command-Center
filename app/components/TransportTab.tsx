@@ -50,6 +50,7 @@ import {
   type FleetVehicle,
   type LocationType,
   type Ride,
+  type RideDecline,
   type TransportCoverage,
 } from "../../lib/transport";
 import type { LatLng } from "../../lib/geo";
@@ -143,6 +144,9 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
   // Set once, if 20260914 hasn't been applied yet, so the tab explains itself
   // instead of showing an empty roster that looks like lost data.
   const [shiftsUnavailable, setShiftsUnavailable] = useState(false);
+  // Every time a driver turned a trip down or handed it back. Powers both the
+  // "Driver dropped out" filter and the badge on the row.
+  const [declines, setDeclines] = useState<RideDecline[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -208,7 +212,7 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
 
   // ---- loading ------------------------------------------------------------
   const loadAll = useCallback(async () => {
-    const [l, v, d, p, r, sh, cov] = await Promise.all([
+    const [l, v, d, p, r, sh, cov, dec] = await Promise.all([
       supabase.from("authorized_locations").select("*").eq("event_id", eventId).order("name"),
       supabase.from("fleet_vehicles").select("*").eq("event_id", eventId).order("vehicle_name"),
       supabase.from("drivers").select("*").eq("event_id", eventId).order("name"),
@@ -216,11 +220,15 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
       supabase.from("rides").select("*").eq("event_id", eventId).order("scheduled_time"),
       supabase.from("driver_shifts").select("*").eq("event_id", eventId).order("work_date"),
       supabase.rpc("admin_transport_coverage", { p_event: eventId }),
+      // Absent until 20260918. Tolerated the same way shifts and coverage are,
+      // so the tab keeps working on a project that hasn't been migrated.
+      supabase.from("ride_declines").select("*").eq("event_id", eventId).order("declined_at", { ascending: false }),
     ]);
     // Rosters and coverage arrive with 20260914. Until it is applied the rest
     // of the tab has to keep working, so their errors are recorded rather than
     // raised — the Shifts tab says what to run.
     setShiftsUnavailable(!!sh.error || !!cov.error);
+    setDeclines(dec.error ? [] : ((dec.data as RideDecline[]) || []));
     setShifts(sh.error ? [] : ((sh.data as DriverShift[]) || []));
     setCoverage(
       cov.error ? null : ((Array.isArray(cov.data) ? cov.data[0] : cov.data) as TransportCoverage | null)
@@ -530,9 +538,78 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
   }
 
   // ---- filtered + paged lists --------------------------------------------
+  /** Declines grouped by ride, for the filter and the row badge. */
+  const declinesByRide = useMemo(() => {
+    const m: Record<string, RideDecline[]> = {};
+    declines.forEach((d) => (m[d.ride_id] = [...(m[d.ride_id] || []), d]));
+    return m;
+  }, [declines]);
+
+  /**
+   * "Show me…" over the rides list.
+   *
+   * `Driver dropped out` is deliberately *orthogonal* to the rest: it spans
+   * every status, because a drop re-dispatches rather than cancelling. Offering
+   * only "Cancelled — driver" would be a bucket that is always empty, which
+   * teaches the family that drivers never drop out — the opposite of the truth.
+   *
+   * Rides cancelled before 20260918 have no attribution and no honest answer,
+   * so they land in "other" rather than being guessed at.
+   */
+  const RIDE_FILTERS = [
+    ["all", "All"],
+    ["live", "Live"],
+    ["awaiting", "Awaiting acceptance"],
+    ["completed", "Completed"],
+    ["cx-guest", "Cancelled — guest"],
+    ["cx-us", "Cancelled — us"],
+    ["cx-other", "Cancelled — other"],
+    ["dropped", "Driver dropped out"],
+  ] as const;
+  type RideFilter = (typeof RIDE_FILTERS)[number][0];
+
+  const [rideFilter, setRideFilter] = useStickyState<RideFilter>(
+    `wcd.transport.rideFilter.${eventId}`,
+    "all",
+    oneOf("all", "live", "awaiting", "completed", "cx-guest", "cx-us", "cx-other", "dropped")
+  );
+
+  const matchesFilter = useCallback(
+    (r: Ride, f: RideFilter) => {
+      switch (f) {
+        case "live":
+          return ["PENDING_DISPATCH", "SCHEDULED", "EN_ROUTE", "IN_PROGRESS"].includes(r.status);
+        case "awaiting":
+          return r.status === "SCHEDULED" && !!r.driver_id && !r.accepted_at;
+        case "completed":
+          return r.status === "COMPLETED";
+        case "cx-guest":
+          return r.status === "CANCELLED" && r.cancelled_by === "GUEST";
+        case "cx-us":
+          return r.status === "CANCELLED" && r.cancelled_by === "FAMILY";
+        case "cx-other":
+          return r.status === "CANCELLED" && r.cancelled_by !== "GUEST" && r.cancelled_by !== "FAMILY";
+        case "dropped":
+          return (declinesByRide[r.ride_id]?.length ?? 0) > 0;
+        default:
+          return true;
+      }
+    },
+    [declinesByRide]
+  );
+
+  const rideFilterCounts = useMemo(() => {
+    const out: Record<string, number> = {};
+    RIDE_FILTERS.forEach(([key]) => {
+      out[key] = rides.filter((r) => matchesFilter(r, key)).length;
+    });
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rides, matchesFilter]);
+
   const filteredRides = useMemo(
     () =>
-      filterRows(rides, rideQuery, (r) => [
+      filterRows(rides.filter((r) => matchesFilter(r, rideFilter)), rideQuery, (r) => [
         driverById[r.driver_id || ""]?.name,
         vehicleById[r.vehicle_id || ""]?.vehicle_plate,
         guestById[r.requested_by_guest_id || ""]?.name,
@@ -541,7 +618,7 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
         r.status,
         r.flight_train_ref,
       ]),
-    [rides, rideQuery, driverById, vehicleById, guestById, locationById]
+    [rides, rideQuery, rideFilter, matchesFilter, driverById, vehicleById, guestById, locationById]
   );
 
   const filteredDrivers = useMemo(
@@ -1262,6 +1339,33 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
             <SearchInput value={rideQuery} onChange={setRideQuery} placeholder="Search guest, driver, place…" width={250} />
           </div>
 
+          {/* Same segmented pattern as the sub-tabs above, counts included — a
+              filter that says how many it would show is one you can trust when
+              it shows none. */}
+          <div className="subtab-row" style={{ marginTop: 12, marginBottom: 0 }}>
+            {RIDE_FILTERS.map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`subtab-btn${rideFilter === key ? " active" : ""}`}
+                style={{ fontSize: 12.5, padding: "7px 10px" }}
+                onClick={() => setRideFilter(key)}
+                title={
+                  key === "dropped"
+                    ? "A driver turned this trip down or handed it back. The trip was re-dispatched — it is not cancelled."
+                    : key === "cx-other"
+                    ? "Cancelled before we started recording who did it, or by the system."
+                    : undefined
+                }
+              >
+                {label}
+                {rideFilterCounts[key] > 0 && (
+                  <span style={{ marginLeft: 5, opacity: 0.65 }}>{rideFilterCounts[key]}</span>
+                )}
+              </button>
+            ))}
+          </div>
+
           <div className="scroll-x" style={{ marginTop: 14 }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 900 }}>
               <thead>
@@ -1276,8 +1380,21 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
                 </tr>
               </thead>
               <tbody>
-                {pagedRides.pageItems.length === 0 && rideQuery ? (
-                  <NoMatches colSpan={7} query={rideQuery} />
+                {pagedRides.pageItems.length === 0 ? (
+                  // Previously this only rendered when a text query was set,
+                  // so filtering to an empty bucket produced a blank tbody
+                  // with no explanation at all.
+                  rideQuery ? (
+                    <NoMatches colSpan={7} query={rideQuery} />
+                  ) : (
+                    <tr>
+                      <td colSpan={7} style={{ ...td, textAlign: "center", color: "var(--color-text-muted)", padding: "26px 8px" }}>
+                        {rideFilter === "all"
+                          ? "No cabs booked yet."
+                          : `No rides under “${RIDE_FILTERS.find(([k]) => k === rideFilter)?.[1]}”.`}
+                      </td>
+                    </tr>
+                  )
                 ) : (
                   pagedRides.pageItems.map((r) => {
                     const colors = rideStatusColors(r.status);
@@ -1315,6 +1432,36 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
                           <span className="ride-pill" style={{ background: colors.bg, color: colors.fg }}>
                             {RIDE_STATUS_LABELS[r.status]}
                           </span>
+                          {/* Who called it off. A ride cancelled before
+                              20260918 has no honest answer, so it says nothing
+                              rather than guessing. */}
+                          {r.status === "CANCELLED" && r.cancelled_by && (
+                            <div style={{ color: "var(--color-text-muted)", fontSize: 11.5, marginTop: 4 }}>
+                              by{" "}
+                              {r.cancelled_by === "GUEST"
+                                ? "the guest"
+                                : r.cancelled_by === "FAMILY"
+                                ? "us"
+                                : r.cancelled_by === "DRIVER"
+                                ? "the driver"
+                                : "the system"}
+                              {r.cancelled_reason ? ` · ${r.cancelled_reason}` : ""}
+                            </div>
+                          )}
+                          {/* A ride declined twice and then completed is a
+                              successful trip with a story, and the story is
+                              worth keeping on the row. */}
+                          {(declinesByRide[r.ride_id]?.length ?? 0) > 0 && (
+                            <div style={{ color: "var(--color-warning-fg)", fontSize: 11.5, marginTop: 4 }}>
+                              {declinesByRide[r.ride_id]
+                                .slice(0, 2)
+                                .map((d) => `${driverById[d.driver_id]?.name || "A driver"} ${d.kind === "DROP" ? "handed it back" : "turned it down"}`)
+                                .join(" · ")}
+                              {declinesByRide[r.ride_id].length > 2
+                                ? ` · +${declinesByRide[r.ride_id].length - 2} more`
+                                : ""}
+                            </div>
+                          )}
                           {r.override_status === "PENDING" && (
                             <div style={{ color: "var(--color-warning-fg)", fontSize: 11.5, marginTop: 4 }}>
                               override requested

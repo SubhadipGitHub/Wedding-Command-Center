@@ -56,7 +56,7 @@ Two things the server tells us that the app surfaces:
 - `app/EventPicker.tsx` — choose which event to open, or start a new one
 - `app/MembersPanel.tsx` — the Sharing tab: who can reach this event and what they may do
 - `app/rsvp/[token]/` — the public, per-guest RSVP form (no sign-in; see "Guest RSVP portal" below)
-- `app/drive/[token]/` — the public driver console (no sign-in, PIN-gated; see "Transport" below)
+- `app/drive/[token]/` — the public driver console: trips, history and profile (no sign-in, PIN-gated; see "Transport" below)
 - `app/components/TransportTab.tsx` — the Transport tab: live map, dispatch queue, rides, drivers, fleet, shifts, places
 - `app/components/LiveMap.tsx` — the Leaflet map, imported with `ssr: false` because Leaflet reaches for `window`
 - `app/components/Notifications.tsx` — the bell, its feed and the change-watcher behind it, shared by all three surfaces (see "Notifications and sound")
@@ -274,6 +274,10 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260916_guest_cancel_en_route.sql` | 2026-09-07 |
 | `20260917_driver_profile_photo.sql` | 2026-09-07 |
 | `20260918_ride_cancellation_attribution.sql` | 2026-09-07 |
+| `20260919_ride_acceptance.sql` | 2026-09-07 |
+| `20260920_ride_decline_and_gate.sql` | **not yet — see below** |
+| `20260921_driver_ride_history.sql` | 2026-09-08 |
+| `20260918_ride_cancellation_attribution.sql` | 2026-09-07 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -329,6 +333,37 @@ and two widened return types: `driver_me` gains `photo_url`, `rsvp_transport_loo
 column through `create or replace` — which drops their grants with them, so the file re-grants `anon`
 and `authenticated` afterwards. Everything degrades quietly without it: the console says photos are not
 switched on for this wedding, and every circle falls back to initials.
+
+`20260918_ride_cancellation_attribution.sql` records **who** called a ride off — `cancelled_by`
+(`GUEST` / `DRIVER` / `FAMILY` / `SYSTEM`), `cancelled_by_user_id`, `cancelled_reason` — and fixes a
+bug that was live: the family's cancel was a raw PostgREST update setting `status` and nothing else,
+so it never wrote `cancelled_at`. `driver_manifest`'s two-hour window keys on exactly that column,
+which meant **a ride the family cancelled reached no driver at all** — the failure 20260916 fixed
+for guests, still open on our own path.
+
+The fix is a `BEFORE UPDATE` trigger rather than another function, because `rides_update` is
+`to authenticated using can_write_event(...)`: any editor can PATCH a ride straight through
+PostgREST, and the app itself did. RLS can refuse a row; it cannot fill in a value. The trigger only
+ever *completes a record somebody else started* — every field is a `coalesce`, so the cancel
+functions set their own attribution and pass through untouched. It also adds `ride_declines` (with a
+deliberately SELECT-only policy) and `admin_cancel_ride` / `admin_assign_ride`, replacing the two
+raw updates.
+
+`20260919_ride_acceptance.sql` makes a driver *agree* to a trip rather than merely be given one —
+see **The acceptance handshake** below. Acceptance is `accepted_at` + `accepted_by_driver_id`, not a
+new status, and the migration's own header explains at length why a status would have been a trap.
+The load-bearing guard is in `dispatch_ride`: `redispatch_due_rides` sweeps every SCHEDULED ride
+inside 90 minutes once a minute while the Transport tab is open, so without an early return for an
+accepted ride, every acceptance would be wiped a minute after it was given.
+
+`20260920_ride_decline_and_gate.sql` lets a driver hand a trip back, and turns acceptance into a
+gate. **Do not apply it until the console carrying the Accept button is deployed** — a driver whose
+phone still has the older bundle would find "I'm on my way" refusing with no button to fix it. Apply
+it when drivers are signing on for the day, not mid-shift, and have the rollback to hand: re-create
+`driver_set_en_route` and `driver_start_trip` without their `accepted` clauses.
+
+`20260921_driver_ride_history.sql` is one function, `driver_ride_history`, behind the console's
+History tab. Pure addition, nothing existing touched.
 
 `20260918_ride_cancellation_attribution.sql` records **who** called a ride off, and fixes a live bug
 while it is in there. Adds `rides.cancelled_by` (`GUEST` / `DRIVER` / `FAMILY` / `SYSTEM`),
@@ -499,6 +534,62 @@ three different pages.
 Who sees it: the driver, behind their PIN; a guest, but only on a ride of their own that this driver is
 assigned to (`rsvp_transport_lookup` is still reached solely through the guest's own token); and the
 family, who can already read the whole `drivers` table under RLS, in the Drivers table.
+
+### The acceptance handshake
+
+`SCHEDULED` has only ever meant "the dispatcher picked you". It has never meant "you know about it",
+and a driver whose phone is face-down in a pocket looks exactly like one already driving to the
+airport — the family finds out which when the guest telephones from arrivals.
+
+So a driver now taps **Accept**. Until they do, their console chimes every twenty seconds, the
+family's dispatch queue shows "hasn't accepted", and — once 20260920 is applied — En route and Start
+trip both refuse. The guest reads "Driver confirmed" rather than just a name.
+
+**Acceptance is a timestamp, not a status.** `accepted_at` with `accepted_by_driver_id` beside it,
+read everywhere as *stamped **and** still the same driver* — so a reassignment that failed to clear
+the timestamp reads as **not** accepted, which is the safe direction. An `ACCEPTED` status value
+would instead have had to be threaded through `dispatch_ride`, both ±90-minute conflict lists in
+`transport_supply`, `rsvp_ride_request`'s cap, `driver_manifest`'s filter, `rsvp_ride_cancel` and two
+colour maps — of which exactly one is caught by a type checker.
+
+**Nothing automatic breaks an acceptance.** `dispatch_ride` returns early on an accepted ride and
+`redispatch_due_rides` skips them, because that sweep runs once a minute from the open Transport tab
+and would otherwise un-accept a three o'clock pickup at one minute past, for ever.
+
+### Handing a trip back
+
+One action, two situations: turning a trip down before accepting, and giving it up afterwards. The
+server records which it was (`DECLINE` or `DROP` in `ride_declines`) from whether it had been
+accepted, and the effect is the same either way — the ride is released, auto-dispatch looks again,
+and the drop stays on the record.
+
+**A decline never cancels.** `rsvp_transport_lookup` hides cancelled rides, so cancelling here would
+make the guest's own booking vanish from their invitation while the family still saw it. It goes to
+`PENDING_DISPATCH`, which the dispatch queue already watches, and the guest is told a new car is
+being found.
+
+**A declined ride is never handed straight back.** `transport_supply` excludes a driver from the
+specific ride they declined — scoped to the ride, never to the driver, so refusing one 3 a.m.
+airport run doesn't take somebody out of the pool for everything else. Without it, dispatch's
+deterministic ranking picks the same person on the very next pass and the two trade the ride until
+one gives up.
+
+If nobody else is free the ride sits in the family's queue and the driver is told so plainly, rather
+than being left to assume someone picked it up.
+
+### Who cancelled, and who dropped out
+
+The Rides tab has a **Show** filter with live counts: All, Live, Awaiting acceptance, Completed,
+Cancelled by guest / by us / other, and **Driver dropped out**.
+
+That last one is deliberately orthogonal to the rest — it spans every status, including COMPLETED,
+because a driver's drop re-dispatches rather than cancelling. A "Cancelled — driver" bucket would be
+structurally almost always empty, which would teach the family that drivers never drop out; the
+opposite of the truth. Declines also show on the row itself, so a ride refused twice and then
+completed reads as the successful trip with a story that it is.
+
+Rides cancelled before 20260918 have no attribution and no honest answer, so they list under
+**other** rather than being backfilled with a guess.
 
 ### Seeing who is on duty
 

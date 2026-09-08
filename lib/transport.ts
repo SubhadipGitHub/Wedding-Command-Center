@@ -140,6 +140,37 @@ export type RideDecline = {
   reason: string | null;
 };
 
+/**
+ * One row of `driver_ride_history` — what a driver has already done.
+ *
+ * `status` is the ride's own status, so the shared label and colour maps still
+ * work on it. `outcome` is the *driver-relative* meaning, which is not always
+ * the same thing: a trip they declined and somebody else then completed has
+ * `status: "COMPLETED"` and `outcome: "DECLINED"`.
+ */
+export type DriverHistoryRide = {
+  ride_id: string;
+  status: RideStatus;
+  outcome: "COMPLETED" | "CANCELLED" | "DECLINED" | "DROPPED";
+  occurred_at: string;
+  scheduled_time: string;
+  pickup_name: string | null;
+  dropoff_name: string | null;
+  party_size: number;
+  guest_names: string | null;
+  total_distance_km: number | null;
+  total_duration_minutes: number | null;
+  cancelled_by: CancelledBy | null;
+  decline_reason: string | null;
+};
+
+export const HISTORY_OUTCOME_LABELS: Record<DriverHistoryRide["outcome"], string> = {
+  COMPLETED: "Completed",
+  CANCELLED: "Cancelled",
+  DECLINED: "You turned this down",
+  DROPPED: "You handed this back",
+};
+
 /** One row of rsvp_transport_lookup — what a guest sees about their own ride. */
 export type GuestRide = {
   ride_id: string;

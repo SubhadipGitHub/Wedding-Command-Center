@@ -13,8 +13,10 @@ import {
   rideStatusColors,
   RIDE_STATUS_LABELS,
   type DriverLinkInfo,
+  type DriverHistoryRide,
   type DriverShift,
   type ManifestRide,
+  HISTORY_OUTCOME_LABELS,
 } from "../../../lib/transport";
 import {
   AlertCircle,
@@ -239,11 +241,17 @@ export default function DriverConsole({ token }: { token: string }) {
 
   // Trips or profile. Remembered per link, so a phone that reloads itself in
   // a pocket comes back where the driver left it rather than at the top.
-  const [view, setView] = useStickyState<"trips" | "profile">(
+  const [view, setView] = useStickyState<"trips" | "history" | "profile">(
     `wcd.driver.view.${token}`,
     "trips",
-    oneOf("trips", "profile")
+    oneOf("trips", "history", "profile")
   );
+
+  // The record, as opposed to the runsheet. Fetched only when the tab is
+  // opened — a driver who never looks never pays for it.
+  const [history, setHistory] = useState<DriverHistoryRide[] | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   // Which trip is mid-accept or mid-decline, so its own button spins rather
   // than all of them.
@@ -531,6 +539,37 @@ export default function DriverConsole({ token }: { token: string }) {
     const t = setInterval(ring, 20000);
     return () => clearInterval(t);
   }, [nagCount]);
+
+  // ---- history -------------------------------------------------------------
+  const loadHistory = useCallback(async () => {
+    if (!session) return;
+    setHistoryLoading(true);
+    const { data, error: rpcError } = await supabase.rpc("driver_ride_history", {
+      p_session: session,
+      p_limit: 40,
+      p_before: null,
+    });
+    setHistoryLoading(false);
+    if (rpcError) {
+      // Absent until 20260921 is applied. Say so rather than showing an empty
+      // list, which reads as "you have never driven anything".
+      setHistoryError(
+        /driver_ride_history/i.test(rpcError.message || "")
+          ? "Your past trips aren't switched on for this wedding yet."
+          : rpcError.message
+      );
+      setHistory([]);
+      return;
+    }
+    setHistoryError(null);
+    setHistory((data as DriverHistoryRide[]) || []);
+  }, [session]);
+
+  useEffect(() => {
+    // Re-fetched on each visit rather than polled: a finished trip does not
+    // change, and the driver came here on purpose.
+    if (view === "history") loadHistory();
+  }, [view, loadHistory]);
 
   // ---- profile photo -------------------------------------------------------
   // Shrunk on the phone before it goes anywhere (lib/photo.ts): the original
@@ -1211,6 +1250,14 @@ export default function DriverConsole({ token }: { token: string }) {
           </button>
           <button
             type="button"
+            className={`subtab-btn${view === "history" ? " active" : ""}`}
+            onClick={() => setView("history")}
+          >
+            <Clock size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+            History
+          </button>
+          <button
+            type="button"
             className={`subtab-btn${view === "profile" ? " active" : ""}`}
             onClick={() => setView("profile")}
           >
@@ -1329,6 +1376,95 @@ export default function DriverConsole({ token }: { token: string }) {
               Cancel
             </button>
           </div>
+        )}
+
+        {view === "history" && (
+          <>
+            {historyError && (
+              <div
+                style={{
+                  ...card,
+                  marginBottom: 14,
+                  padding: "12px 16px",
+                  background: "var(--color-warning-bg)",
+                  color: "var(--color-warning-fg)",
+                  display: "flex",
+                  gap: 8,
+                  alignItems: "center",
+                  fontSize: 13.5,
+                }}
+              >
+                <AlertCircle size={16} style={{ flexShrink: 0 }} /> {historyError}
+              </div>
+            )}
+
+            {historyLoading && history === null && (
+              <div style={{ ...card, textAlign: "center", color: "var(--color-text-muted)" }}>
+                <Loader2 size={18} className="spin" />
+              </div>
+            )}
+
+            {history !== null && history.length === 0 && !historyError && (
+              <div style={{ ...card, textAlign: "center", color: "var(--color-text-muted)", fontSize: 14 }}>
+                Nothing here yet. Trips show up once they're finished.
+              </div>
+            )}
+
+            {(history || []).map((h) => {
+              const good = h.outcome === "COMPLETED";
+              const tone = good
+                ? { bg: "var(--color-success-bg)", fg: "var(--color-success-fg)" }
+                : h.outcome === "CANCELLED"
+                ? { bg: "var(--color-surface-alt)", fg: "var(--color-text-muted)" }
+                : { bg: "var(--color-warning-bg)", fg: "var(--color-warning-fg)" };
+              return (
+                <div
+                  // A trip declined and later driven by the same person is two
+                  // entries, so the ride id alone is not unique here.
+                  key={`${h.ride_id}:${h.outcome}:${h.occurred_at}`}
+                  style={{ ...card, marginBottom: 12, padding: "14px 16px" }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "flex-start" }}>
+                    <div style={{ fontFamily: "var(--font-heading)", fontSize: 15.5 }}>
+                      {formatRideTime(h.scheduled_time)}
+                    </div>
+                    <span className="ride-pill" style={{ background: tone.bg, color: tone.fg }}>
+                      {HISTORY_OUTCOME_LABELS[h.outcome]}
+                    </span>
+                  </div>
+
+                  <div style={{ fontSize: 13.5, color: "var(--color-text-muted)", marginTop: 6 }}>
+                    {h.pickup_name || "—"} → {h.dropoff_name || "—"}
+                    {h.guest_names ? ` · ${h.guest_names}` : ""}
+                  </div>
+
+                  {good && (h.total_distance_km !== null || h.total_duration_minutes !== null) && (
+                    <div style={{ fontSize: 13, color: "var(--color-text)", marginTop: 6 }}>
+                      {h.total_distance_km !== null && <>{Number(h.total_distance_km).toFixed(1)} km</>}
+                      {h.total_distance_km !== null && h.total_duration_minutes !== null && " · "}
+                      {h.total_duration_minutes !== null && <>{h.total_duration_minutes} min</>}
+                    </div>
+                  )}
+
+                  {h.outcome === "CANCELLED" && (
+                    <div style={{ fontSize: 12.5, color: "var(--color-text-faint)", marginTop: 6 }}>
+                      {h.cancelled_by === "GUEST"
+                        ? "The guest called it off."
+                        : h.cancelled_by === "FAMILY"
+                        ? "The family called it off."
+                        : "Called off."}
+                    </div>
+                  )}
+
+                  {h.decline_reason && (
+                    <div style={{ fontSize: 12.5, color: "var(--color-text-faint)", marginTop: 6 }}>
+                      You said: “{h.decline_reason}”
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </>
         )}
 
         {view === "profile" && (
