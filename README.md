@@ -275,9 +275,8 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260917_driver_profile_photo.sql` | 2026-09-07 |
 | `20260918_ride_cancellation_attribution.sql` | 2026-09-07 |
 | `20260919_ride_acceptance.sql` | 2026-09-07 |
-| `20260920_ride_decline_and_gate.sql` | **not yet — see below** |
+| `20260920_ride_decline_and_gate.sql` | 2026-09-08 |
 | `20260921_driver_ride_history.sql` | 2026-09-08 |
-| `20260918_ride_cancellation_attribution.sql` | 2026-09-07 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -334,37 +333,6 @@ column through `create or replace` — which drops their grants with them, so th
 and `authenticated` afterwards. Everything degrades quietly without it: the console says photos are not
 switched on for this wedding, and every circle falls back to initials.
 
-`20260918_ride_cancellation_attribution.sql` records **who** called a ride off — `cancelled_by`
-(`GUEST` / `DRIVER` / `FAMILY` / `SYSTEM`), `cancelled_by_user_id`, `cancelled_reason` — and fixes a
-bug that was live: the family's cancel was a raw PostgREST update setting `status` and nothing else,
-so it never wrote `cancelled_at`. `driver_manifest`'s two-hour window keys on exactly that column,
-which meant **a ride the family cancelled reached no driver at all** — the failure 20260916 fixed
-for guests, still open on our own path.
-
-The fix is a `BEFORE UPDATE` trigger rather than another function, because `rides_update` is
-`to authenticated using can_write_event(...)`: any editor can PATCH a ride straight through
-PostgREST, and the app itself did. RLS can refuse a row; it cannot fill in a value. The trigger only
-ever *completes a record somebody else started* — every field is a `coalesce`, so the cancel
-functions set their own attribution and pass through untouched. It also adds `ride_declines` (with a
-deliberately SELECT-only policy) and `admin_cancel_ride` / `admin_assign_ride`, replacing the two
-raw updates.
-
-`20260919_ride_acceptance.sql` makes a driver *agree* to a trip rather than merely be given one —
-see **The acceptance handshake** below. Acceptance is `accepted_at` + `accepted_by_driver_id`, not a
-new status, and the migration's own header explains at length why a status would have been a trap.
-The load-bearing guard is in `dispatch_ride`: `redispatch_due_rides` sweeps every SCHEDULED ride
-inside 90 minutes once a minute while the Transport tab is open, so without an early return for an
-accepted ride, every acceptance would be wiped a minute after it was given.
-
-`20260920_ride_decline_and_gate.sql` lets a driver hand a trip back, and turns acceptance into a
-gate. **Do not apply it until the console carrying the Accept button is deployed** — a driver whose
-phone still has the older bundle would find "I'm on my way" refusing with no button to fix it. Apply
-it when drivers are signing on for the day, not mid-shift, and have the rollback to hand: re-create
-`driver_set_en_route` and `driver_start_trip` without their `accepted` clauses.
-
-`20260921_driver_ride_history.sql` is one function, `driver_ride_history`, behind the console's
-History tab. Pure addition, nothing existing touched.
-
 `20260918_ride_cancellation_attribution.sql` records **who** called a ride off, and fixes a live bug
 while it is in there. Adds `rides.cancelled_by` (`GUEST` / `DRIVER` / `FAMILY` / `SYSTEM`),
 `cancelled_by_user_id`, `cancelled_reason`, and `ride_declines` — the record of a driver turning a
@@ -402,6 +370,24 @@ honest answer for them, and the admin lists them as *Cancelled — other* rather
 transport table gets from 20260913. Nothing in any interface has business writing a decline: it is a
 by-product of the driver console's decline path, which is `SECURITY DEFINER` and bypasses RLS
 anyway. Omitting the other three verbs means PostgREST simply refuses them.
+
+`20260919_ride_acceptance.sql` makes a driver *agree* to a trip rather than merely be given one —
+see **The acceptance handshake** below. Acceptance is `accepted_at` + `accepted_by_driver_id`, not a
+new status, and the migration's own header explains at length why a status would have been a trap.
+The load-bearing guard is in `dispatch_ride`: `redispatch_due_rides` sweeps every SCHEDULED ride
+inside 90 minutes once a minute while the Transport tab is open, so without an early return for an
+accepted ride, every acceptance would be wiped a minute after it was given.
+
+`20260920_ride_decline_and_gate.sql` lets a driver hand a trip back, and turns acceptance into a
+gate. It was deliberately held back until the console carrying the Accept button was deployed — a
+driver whose phone still had the older bundle would have found "I'm on my way" refusing with no
+button to fix it — and applied on an empty board, with no ride `SCHEDULED` or `EN_ROUTE` anywhere,
+so there was nothing the new gate could refuse. Keep the rollback to hand if a driver ever reports
+being refused: re-create `driver_set_en_route` and `driver_start_trip` without their `accepted`
+clauses. `driver_decline_ride` and the `transport_supply` exclusion can stay either way.
+
+`20260921_driver_ride_history.sql` is one function, `driver_ride_history`, behind the console's
+History tab. Pure addition, nothing existing touched.
 
 **The authorisation hole.** `event_role()` returns `NULL` for someone who is not a member of an event.
 `NULL in ('owner', 'admin', 'editor')` is `NULL`, not false — so `can_write_event()` returned `NULL`
@@ -542,8 +528,7 @@ and a driver whose phone is face-down in a pocket looks exactly like one already
 airport — the family finds out which when the guest telephones from arrivals.
 
 So a driver now taps **Accept**. Until they do, their console chimes every twenty seconds, the
-family's dispatch queue shows "hasn't accepted", and — once 20260920 is applied — En route and Start
-trip both refuse. The guest reads "Driver confirmed" rather than just a name.
+family's dispatch queue shows "hasn't accepted", and En route and Start trip both refuse. The guest reads "Driver confirmed" rather than just a name.
 
 **Acceptance is a timestamp, not a status.** `accepted_at` with `accepted_by_driver_id` beside it,
 read everywhere as *stamped **and** still the same driver* — so a reassignment that failed to clear
