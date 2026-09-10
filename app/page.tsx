@@ -31,6 +31,21 @@ import {
 import { useDeckAlerts } from "./components/useDeckAlerts";
 import { InstallPrompt } from "./components/InstallPrompt";
 import { oneOf, useStickyState } from "../lib/sticky";
+import { downloadCSV } from "../lib/csv";
+import {
+  insertPayloads,
+  readChoice,
+  readEventList,
+  readMoney,
+  readText,
+  readWholeNumber,
+  readYesNo,
+  TEMPLATE_EXAMPLE_NAME,
+  type ImportContext,
+  type ImportField,
+  type ImportPlan,
+} from "../lib/bulkImport";
+import { BulkUploadModal, type BulkUploadResult } from "./components/BulkUploadModal";
 import AuthScreen from "./AuthScreen";
 import PasswordField from "./PasswordField";
 import ThemeToggle from "./ThemeToggle";
@@ -114,6 +129,7 @@ import {
   Lock,
   ShieldAlert,
   Car,
+  UploadCloud,
 } from "lucide-react";
 
 type Hotel = { id: string; name: string; location: string | null; contact_name: string | null; contact_phone: string | null };
@@ -250,6 +266,194 @@ const VENDOR_CATEGORY_ICONS: Record<string, React.ComponentType<{ size?: number;
   transport: Truck,
   other: Building2,
 };
+
+// ---- bulk upload: what a template column means ----
+//
+// One entry per column in the downloadable CSV. `header` is what the reader
+// sees in their spreadsheet, `column` is where it lands, and `accepts` is the
+// line shown under "What each column accepts" in the upload dialog — so the
+// template, the guide and the validation can never drift apart.
+//
+// Name is the identifier in both templates: a name already on the list is an
+// update of that row, a new one is added. A blank cell is left alone on an
+// update and takes `insertDefault` on a new row, which is why a sheet with
+// nothing but Name and Phone is a phone-number update rather than a wipe.
+
+const GUEST_IMPORT_FIELDS: ImportField[] = [
+  {
+    header: "Name",
+    column: "name",
+    required: true,
+    accepts: "Their name. This is what rows are matched on — a name already on the guest list is updated, not added again.",
+    example: TEMPLATE_EXAMPLE_NAME,
+    parse: readText,
+  },
+  {
+    header: "Phone",
+    column: "contact",
+    aliases: ["contact"],
+    accepts: "Phone number with the country code — it's what the WhatsApp shortcuts dial.",
+    example: "+919836000000",
+    parse: readText,
+  },
+  {
+    header: "Side",
+    column: "side",
+    accepts: "bride or groom.",
+    example: "bride",
+    parse: readChoice(
+      [
+        { value: "bride", label: "bride's side" },
+        { value: "groom", label: "groom's side" },
+      ],
+      "side"
+    ),
+  },
+  {
+    header: "Category",
+    column: "category",
+    accepts: `${GUEST_CATEGORIES.join(", ")} — it picks the illustration on their RSVP page.`,
+    example: "family",
+    parse: readChoice(
+      GUEST_CATEGORIES.map((c) => ({ value: c as string, label: c as string })),
+      "category"
+    ),
+  },
+  {
+    header: "Invited count",
+    column: "invited_count",
+    aliases: ["Invited"],
+    accepts: "How many seats to set aside — 1 or more. Rooms and plate counts are sized from this. New guests default to 1.",
+    example: "2",
+    insertDefault: () => 1,
+    parse: readWholeNumber("Invited count", 1),
+  },
+  {
+    header: "RSVP status",
+    column: "rsvp_status",
+    aliases: ["RSVP"],
+    accepts: "pending, confirmed or declined. Their own reply through the invitation link overwrites whatever you set here.",
+    example: "pending",
+    insertDefault: () => "pending",
+    parse: readChoice(
+      [
+        { value: "pending", label: "pending" },
+        { value: "confirmed", label: "confirmed" },
+        { value: "declined", label: "declined" },
+      ],
+      "RSVP status"
+    ),
+  },
+  {
+    header: "Events invited",
+    column: "events_invited",
+    aliases: ["Events"],
+    accepts:
+      "Ceremonies separated by semicolons — “haldi; wedding”. Write all for every ceremony, or none for a guest who isn't invited to any yet. New guests default to all.",
+    example: "sangeet; wedding",
+    insertDefault: (ctx) => ctx.eventOptions.map((o) => o.value),
+    parse: readEventList,
+  },
+  {
+    header: "Out of station",
+    column: "out_of_station",
+    accepts: "yes if they're travelling in. Only those guests are offered a room on their RSVP page. New guests default to no.",
+    example: "yes",
+    insertDefault: () => false,
+    parse: readYesNo("Out of station"),
+  },
+  {
+    header: "Accommodation needed",
+    column: "accommodation_needed",
+    accepts: "yes, no, or unknown until they tell you. Their own RSVP fills this in when they ask for a room.",
+    example: "unknown",
+    parse: readYesNo("Accommodation needed", true),
+  },
+  {
+    header: "Plate preference",
+    column: "plate_preference",
+    accepts: "veg, non-veg, jain — whatever the caterer needs to know.",
+    example: "veg",
+    parse: readText,
+  },
+];
+
+const VENDOR_IMPORT_FIELDS: ImportField[] = [
+  {
+    header: "Name",
+    column: "name",
+    required: true,
+    accepts:
+      "Name it the way you'd recognise it on a bank statement. This is what rows are matched on — a vendor already on the list is updated, not added again.",
+    example: TEMPLATE_EXAMPLE_NAME,
+    parse: readText,
+  },
+  {
+    header: "Category",
+    column: "category",
+    accepts: `${VENDOR_CATEGORIES.join(", ")}. Only accommodation vendors can be linked to a room booking. New vendors default to other.`,
+    example: "venue",
+    insertDefault: () => "other",
+    parse: readChoice(
+      VENDOR_CATEGORIES.map((c) => ({ value: c as string, label: VENDOR_CATEGORY_LABELS[c] })),
+      "category"
+    ),
+  },
+  {
+    header: "Platform",
+    column: "platform",
+    accepts: "Where the booking was made — Airbnb, Booking.com, or direct with the vendor.",
+    example: "direct",
+    parse: readText,
+  },
+  {
+    header: "Contact name",
+    column: "contact_name",
+    accepts: "The person you deal with there.",
+    example: "Mr. Sen",
+    parse: readText,
+  },
+  {
+    header: "Contact phone",
+    column: "contact_phone",
+    accepts: "Phone number with the country code.",
+    example: "+919836000000",
+    parse: readText,
+  },
+  {
+    header: "Booking link",
+    column: "booking_link",
+    accepts: "The URL that shows this booking's live status. It's carried across to any room booking linked to this vendor.",
+    example: "https://example.com/booking/123",
+    parse: readText,
+  },
+  {
+    header: "Total cost",
+    column: "total_cost",
+    accepts: "In ₹. A ₹ sign and commas are fine — “₹1,20,000” reads as 120000.",
+    example: "120000",
+    parse: readMoney("Total cost"),
+  },
+  {
+    header: "Amount paid",
+    column: "amount_paid",
+    accepts: "In ₹, and only what has actually been paid — anything short of the total shows amber across the deck. New vendors default to 0.",
+    example: "40000",
+    insertDefault: () => 0,
+    parse: readMoney("Amount paid"),
+  },
+  {
+    header: "Notes",
+    column: "notes",
+    accepts: "Deposit terms, cancellation window, anything worth remembering.",
+    example: "50% advance paid, balance on the day",
+    parse: readText,
+  },
+];
+
+// Matched rows are updated a few at a time — enough to keep a 200-row file
+// quick without opening 200 connections at once.
+const IMPORT_UPDATE_BATCH = 5;
 
 const NAV_ITEMS = [
   {
@@ -454,24 +658,6 @@ function avatarColor(seed: string) {
   let h = 0;
   for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
   return AVATAR_PALETTE[h % AVATAR_PALETTE.length];
-}
-
-// Minimal CSV export — no dependency. Values are comma/quote/newline-escaped.
-function downloadCSV(filename: string, rows: (string | number | null | undefined)[][]) {
-  const esc = (v: string | number | null | undefined) => {
-    const s = v === null || v === undefined ? "" : String(v);
-    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-  };
-  const csv = rows.map((r) => r.map(esc).join(",")).join("\r\n");
-  const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
 }
 
 // Shared inline styles now live in lib/ui.ts so the sign-in screen and the
@@ -998,6 +1184,9 @@ export default function Home() {
   const [bulkVendorValue, setBulkVendorValue] = useState("");
   const [bulkVendorConfirming, setBulkVendorConfirming] = useState(false);
   const [bulkVendorSaving, setBulkVendorSaving] = useState(false);
+
+  // bulk upload — which list's CSV dialog is open, if any
+  const [bulkUploadKind, setBulkUploadKind] = useState<"guests" | "vendors" | null>(null);
 
   // ---- search filters. `matches` lowercases the haystack once per row and
   // requires every whitespace-separated term to appear somewhere in it, so
@@ -2855,6 +3044,21 @@ export default function Home() {
   }
 
   // ---- bulk edit: vendors ----
+  function exportVendorsCSV() {
+    const header = ["Name", "Category", "Platform", "Contact name", "Contact phone", "Booking link", "Total cost", "Amount paid", "Notes"];
+    const rows = vendors.map((v) => [
+      v.name,
+      v.category,
+      v.platform || "",
+      v.contact_name || "",
+      v.contact_phone || "",
+      v.booking_link || "",
+      v.total_cost ?? "",
+      v.amount_paid ?? 0,
+      v.notes || "",
+    ]);
+    downloadCSV("vendors.csv", [header, ...rows]);
+  }
   function toggleVendorSelect(id: string) {
     setSelectedVendorIds((prev) => {
       const next = new Set(prev);
@@ -2900,6 +3104,66 @@ export default function Home() {
     setBulkVendorConfirming(false);
     setBulkVendorSaving(false);
     await loadAll();
+  }
+
+  // ---- bulk upload: a filled-in CSV template ----
+  //
+  // The dialog has already read the file and shown, row by row, what it will
+  // do; everything below is the writing. New rows go in as one bulk insert —
+  // every object carrying the same set of columns, which is what `insertPayloads`
+  // is for — and each matched row is updated on its own, because a bulk update
+  // would need one statement per distinct set of values anyway.
+  const importContext: ImportContext = useMemo(() => ({ eventOptions }), [eventOptions]);
+
+  async function runImport(
+    table: "guests" | "vendors",
+    fields: ImportField[],
+    plan: ImportPlan,
+    onProgress: (done: number) => void
+  ): Promise<BulkUploadResult> {
+    if (!activeEventId) throw new Error("No wedding is open.");
+    let done = 0;
+    try {
+      // Inserts first: a file that both adds and updates should leave the list
+      // complete even if a later update fails.
+      const toInsert = insertPayloads(fields, plan.creates, importContext).map((row) => ({
+        ...row,
+        event_id: activeEventId,
+        // Vendor ids are generated by the database; guest ids never were.
+        ...(table === "guests" ? { id: nextGuestId() } : {}),
+      }));
+      for (let i = 0; i < toInsert.length; i += 200) {
+        const chunk = toInsert.slice(i, i + 200);
+        const { error } = await supabase.from(table).insert(chunk);
+        if (error) throw new Error(`${error.message} (stopped after writing ${done} row(s))`);
+        done += chunk.length;
+        onProgress(done);
+      }
+
+      for (let i = 0; i < plan.updates.length; i += IMPORT_UPDATE_BATCH) {
+        const chunk = plan.updates.slice(i, i + IMPORT_UPDATE_BATCH);
+        const results = await Promise.all(
+          chunk.map((row) => supabase.from(table).update(row.payload).eq("id", row.targetId!))
+        );
+        const failed = results.find((r) => r.error);
+        if (failed?.error) throw new Error(`${failed.error.message} (stopped after writing ${done} row(s))`);
+        done += chunk.length;
+        onProgress(done);
+      }
+    } finally {
+      // Whatever went in before a failure is already there, so the table has to
+      // catch up either way — and re-uploading the same file then reads those
+      // rows as updates rather than adding them twice.
+      await loadAll();
+    }
+    return { created: plan.creates.length, updated: plan.updates.length };
+  }
+
+  function bulkUploadDone(noun: string, result: BulkUploadResult) {
+    const parts: string[] = [];
+    if (result.created) parts.push(`added ${result.created}`);
+    if (result.updated) parts.push(`updated ${result.updated}`);
+    if (parts.length) setInfoMessage(`Bulk upload: ${parts.join(", ")} ${noun}.`);
   }
 
   if (!authChecked) {
@@ -4189,9 +4453,26 @@ export default function Home() {
               </div>
             </Modal>
 
+            <BulkUploadModal
+              open={bulkUploadKind === "guests"}
+              onClose={() => setBulkUploadKind(null)}
+              title="Bulk upload guests"
+              noun="guest"
+              nounPlural="guests"
+              templateFilename="guest-upload-template.csv"
+              fields={GUEST_IMPORT_FIELDS}
+              existing={guests}
+              ctx={importContext}
+              onApply={async (plan, onProgress) => {
+                const result = await runImport("guests", GUEST_IMPORT_FIELDS, plan, onProgress);
+                bulkUploadDone("guests", result);
+                return result;
+              }}
+            />
+
             <div style={card}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
-                <SectionHeader icon={Users} title="Guests" help="Select rows (via Actions) to bulk-edit RSVP, accommodation, side, category, out-of-station or Party." />
+                <SectionHeader icon={Users} title="Guests" help="Select rows (via Actions) to bulk-edit RSVP, accommodation, side, category, out-of-station or Party. Actions → Bulk upload takes a filled-in CSV and adds or updates the whole list in one go." />
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <SearchInput value={guestQuery} onChange={setGuestQuery} placeholder="Search guests, party, phone…" width={240} />
                   {canEdit && (
@@ -4211,6 +4492,9 @@ export default function Home() {
                         ? [{ label: guestSelectMode ? "Hide select boxes" : "Select rows", icon: ListChecks, active: guestSelectMode, onClick: toggleGuestSelectMode }]
                         : []),
                       { label: "Export guests (CSV)", icon: Download, onClick: exportGuestsCSV },
+                      ...(canEdit
+                        ? [{ label: "Bulk upload (CSV)", icon: UploadCloud, onClick: () => setBulkUploadKind("guests") }]
+                        : []),
                     ]}
                   />
                 </div>
@@ -4795,9 +5079,26 @@ export default function Home() {
               </div>
             </Modal>
 
+            <BulkUploadModal
+              open={bulkUploadKind === "vendors"}
+              onClose={() => setBulkUploadKind(null)}
+              title="Bulk upload vendors"
+              noun="vendor"
+              nounPlural="vendors"
+              templateFilename="vendor-upload-template.csv"
+              fields={VENDOR_IMPORT_FIELDS}
+              existing={vendors}
+              ctx={importContext}
+              onApply={async (plan, onProgress) => {
+                const result = await runImport("vendors", VENDOR_IMPORT_FIELDS, plan, onProgress);
+                bulkUploadDone("vendors", result);
+                return result;
+              }}
+            />
+
             <div style={{ ...card, marginBottom: 20 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
-                <SectionHeader icon={Store} title="Vendors" help="Wedding hall, catering, photography and the rest — with what each costs and what's been paid. Link an accommodation vendor to a booking below to carry its “check status” link across. Tick rows to bulk-edit category, platform, total cost or amount paid." />
+                <SectionHeader icon={Store} title="Vendors" help="Wedding hall, catering, photography and the rest — with what each costs and what's been paid. Link an accommodation vendor to a booking below to carry its “check status” link across. Tick rows to bulk-edit category, platform, total cost or amount paid, or use Actions → Bulk upload to add and update the whole list from a CSV." />
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <SearchInput value={vendorQuery} onChange={setVendorQuery} placeholder="Search vendors, category…" width={230} />
                   {canEdit && (
@@ -4805,6 +5106,20 @@ export default function Home() {
                       <Plus size={14} /> Add vendor
                     </button>
                   )}
+                  <DropdownMenu
+                    align="right"
+                    trigger={(open, toggle) => (
+                      <button type="button" className="btn-anim" style={btnGhost} onClick={toggle}>
+                        Actions <ChevronDown size={13} style={{ transform: open ? "rotate(180deg)" : undefined, transition: "transform 140ms" }} />
+                      </button>
+                    )}
+                    items={[
+                      { label: "Export vendors (CSV)", icon: Download, onClick: exportVendorsCSV },
+                      ...(canEdit
+                        ? [{ label: "Bulk upload (CSV)", icon: UploadCloud, onClick: () => setBulkUploadKind("vendors") }]
+                        : []),
+                    ]}
+                  />
                 </div>
               </div>
               <div style={{ marginTop: 14 }}>

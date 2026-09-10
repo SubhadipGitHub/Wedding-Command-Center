@@ -62,6 +62,7 @@ Two things the server tells us that the app surfaces:
 - `app/components/Notifications.tsx` — the bell, its feed and the change-watcher behind it, shared by all three surfaces (see "Notifications and sound")
 - `app/components/useDeckAlerts.ts` — the deck's own two small polls (rides, RSVPs) that feed that bell from wherever the family happens to be
 - `app/components/DriverPhoto.tsx` — the driver's face, in the three places it appears; falls back to their initials on the brand gradient
+- `app/components/BulkUploadModal.tsx` — the two-step CSV dialog behind Guests → Actions → Bulk upload and the same on Vendors: download the template, drop the filled-in file back, review row by row, then write (see "Bulk upload")
 - `app/components/ui.tsx` — the modals, pagers, search boxes and dropdowns shared across tabs. `DropdownMenu` renders its panel through a portal on `<body>`, positioned `fixed` from the trigger's rect: every long table here sits in a `.scroll-x` wrapper, and `overflow-x: auto` makes the browser compute `overflow-y` to `auto` as well, so an absolutely-positioned menu on the last row was clipped at the container's edge — a `z-index` can't escape an overflow ancestor. It flips above the trigger when there's no room below and clamps to the viewport.
 - `app/layout.tsx` — root layout, font loading
 - `app/globals.css` — design tokens, animations, layout shell
@@ -74,6 +75,8 @@ Two things the server tells us that the app surfaces:
 - `lib/photo.ts` — downscales a camera capture to a 320px square `data:` URL on the device, for the driver's photo
 - `lib/ui.ts` — the inline styles shared between `page.tsx` and the components above
 - `lib/format.ts` — currency, payment-status and row-filtering helpers, shared with the Transport tab
+- `lib/csv.ts` — CSV in and out with no dependency: the escaping every Export button uses, and an RFC 4180 reader that copes with quoted commas, embedded newlines, a BOM and semicolon- or tab-separated files
+- `lib/bulkImport.ts` — what each template column means and what it accepts, plus the planner that turns a parsed file into the list of inserts and updates the dialog previews
 - `lib/transport.ts` — the transport types, status labels, the Google Maps deep link and the Kolkata time helpers (`istLocalToIso` converts a `datetime-local` value without going through the browser's own zone)
 - `lib/geo.ts` — Haversine distance, geofence check and marker interpolation
 
@@ -322,6 +325,65 @@ Three things RLS can't express on its own are functions instead:
 - `transfer_event_ownership(event, new_owner)` — demote-then-promote, in that order, so the one-owner index is never tripped.
 
 A member can always remove themselves (Sharing → Leave). The owner cannot be removed, demoted, or have their role edited by anyone, including an admin — handing the event over is the only way out of being the owner.
+
+## Bulk upload (CSV)
+
+Both long lists can be filled from a spreadsheet: **Guests → Actions → Bulk upload (CSV)** and the same
+menu on **Vendors**. It is two steps and a review, in one dialog.
+
+1. **Get the template.** A CSV with the right headings and one example row, filled with the sort of value
+   each column wants. Behind "What each column accepts" is the same text, column by column — it is
+   generated from the field definitions in `lib/bulkImport.ts`, so the template, the guide and the
+   validation can't drift apart.
+2. **Upload it back.** Drop the file on the dialog or click to pick one. Nothing is written yet: the
+   dialog reads the file and shows, row by row, exactly what it is about to do.
+
+### The name is the identifier
+
+There is no id column to keep track of. A row whose **Name** already exists in this event is an *update*
+of that row; a name that doesn't is a *new* one. Matching ignores case and collapses runs of spaces, so
+`  rina  das ` finds `Rina Das`. That is what makes the same file safe to upload twice — the second pass
+is all updates — and what makes a correction just the same row typed again.
+
+Two consequences worth knowing:
+
+- **A blank cell changes nothing.** On an update the column keeps the value it had, so a sheet filled in
+  with nothing but Name and Phone is a phone-number update and not a wipe of everything else. On a new
+  row a blank takes the same default the Add form would have used (invited count 1, RSVP pending, every
+  ceremony, not travelling in; vendors default to category *other* and ₹0 paid).
+- **If two rows in the event already share a name**, neither can be matched — the upload says so and
+  skips that row rather than guessing which one you meant.
+
+### What the preview tells you
+
+Four counts across the top — *to add*, *to update*, *unchanged*, *to fix* — and then the rows, with the
+ones needing attention first. An update lists which columns it changes. A row that can't be read is
+skipped with its reason and its **line number in the file**, and the rest of the file still goes in: one
+bad date doesn't cost you the other two hundred rows.
+
+Anything else it does quietly:
+
+- Columns it doesn't recognise are named and ignored, so an exported sheet with extra working columns
+  still uploads. (The Vendors export is the import template exactly, so it round-trips as it stands; the
+  Guests export carries some derived columns — room assignment, headcount vs invited — which are read-only
+  and skipped.)
+- The example row deletes itself: it is skipped by name, so forgetting to remove it costs a line in the
+  preview rather than a guest called "Example row".
+- Semicolon- and tab-separated files are read too, because that is what Excel writes on a machine with a
+  comma decimal separator. Quoted commas, embedded newlines and a UTF-8 BOM are all handled.
+- Dropping an `.xlsx` says to export it as CSV first, rather than failing at the parse.
+
+### Writing
+
+New rows go in as one bulk insert, every object carrying the same set of columns — PostgREST reads the
+column list off the first object in a batch, so a batch where one row happens to have a Notes cell and
+the next doesn't would silently drop half the notes. Matched rows are updated a few at a time, since a
+bulk update needs one statement per distinct set of values anyway.
+
+If a write fails partway, whatever went in stays in, the list reloads, and the dialog says so — uploading
+the same file again then reads those rows as updates and carries on from where it stopped. Everything
+here runs as the signed-in account through the ordinary policies, so bulk upload can't reach past what
+that person could do a row at a time: the menu item only appears for an editor or above.
 
 ## Guest RSVP portal
 
