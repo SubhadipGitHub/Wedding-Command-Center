@@ -203,7 +203,7 @@ type Guest = {
   // offered accommodation on their RSVP page.
   out_of_station: boolean | null;
   events_invited: string[] | null;
-  rsvp_status: "pending" | "confirmed" | "declined" | null;
+  rsvp_status: RsvpStatus | null;
   accommodation_needed: boolean | null;
   plate_preference: string | null;
   party_id: string | null;
@@ -245,6 +245,29 @@ const VENDOR_CATEGORIES = ["accommodation", "food", "venue", "photography", "dec
 // The four guest categories. The RSVP page draws a matching illustration for
 // each, so this list and CategoryArt in app/rsvp/[token] move together.
 const GUEST_CATEGORIES = ["family", "friends", "colleagues", "others"] as const;
+
+// Where a guest is in the invitation cycle. `draft` is ours alone — it means
+// nobody has sent them their link yet, and sending it is what ends it. The
+// other three are the reply cycle, and rsvp_submit() in the database only ever
+// writes the last two.
+const RSVP_STATUSES = ["draft", "pending", "confirmed", "declined"] as const;
+type RsvpStatus = (typeof RSVP_STATUSES)[number];
+// A status the guest has already been carried past — sending their link again
+// must not undo a reply, and must not restate a pending they're already in.
+const RSVP_SENT_STATUSES: readonly string[] = ["pending", "confirmed", "declined"];
+// One pill colour per status. Draft is the quiet one on purpose: it is the
+// absence of an invitation, not the absence of a reply, so it shouldn't sit in
+// the table looking as urgent as a guest who hasn't got back to us.
+const RSVP_TONES: Record<string, { bg: string; fg: string }> = {
+  draft: { bg: "var(--color-surface-alt)", fg: "var(--color-text-muted)" },
+  pending: { bg: "var(--color-warning-bg)", fg: "var(--color-warning-fg)" },
+  confirmed: { bg: "var(--color-success-bg)", fg: "var(--color-success-fg)" },
+  declined: { bg: "var(--color-danger-bg)", fg: "var(--color-danger-fg)" },
+};
+// A row written before this column had a vocabulary can still be null. The
+// database backfilled those to draft; read them the same way here so a stale
+// tab and a fresh one agree.
+const rsvpStatus = (g: { rsvp_status: string | null }): string => g.rsvp_status || "draft";
 
 const VENDOR_CATEGORY_LABELS: Record<string, string> = {
   accommodation: "Accommodation",
@@ -334,15 +357,12 @@ const GUEST_IMPORT_FIELDS: ImportField[] = [
     header: "RSVP status",
     column: "rsvp_status",
     aliases: ["RSVP"],
-    accepts: "pending, confirmed or declined. Their own reply through the invitation link overwrites whatever you set here.",
-    example: "pending",
-    insertDefault: () => "pending",
+    accepts:
+      "draft, pending, confirmed or declined. Draft means their link hasn't been sent yet, and is what a new guest starts as. Their own reply through the invitation link overwrites whatever you set here.",
+    example: "draft",
+    insertDefault: () => "draft",
     parse: readChoice(
-      [
-        { value: "pending", label: "pending" },
-        { value: "confirmed", label: "confirmed" },
-        { value: "declined", label: "declined" },
-      ],
+      RSVP_STATUSES.map((s) => ({ value: s as string, label: s as string })),
       "RSVP status"
     ),
   },
@@ -1118,9 +1138,6 @@ export default function Home() {
   const [tBody, setTBody] = useState("");
   const [tVideo, setTVideo] = useState("");
   const [savingTemplate, setSavingTemplate] = useState(false);
-  // Whether this browser can hand a file to another app at all; checked once
-  // because it decides if the "share with video" action is offered.
-  const [canShareFiles, setCanShareFiles] = useState(false);
 
   // profile
   const [profileName, setProfileName] = useState("");
@@ -1160,7 +1177,7 @@ export default function Home() {
   const [gCategory, setGCategory] = useState("");
   const [gOutOfStation, setGOutOfStation] = useState(false);
   const [gInvitedCount, setGInvitedCount] = useState("1");
-  const [gRsvp, setGRsvp] = useState<"pending" | "confirmed" | "declined">("pending");
+  const [gRsvp, setGRsvp] = useState<RsvpStatus>("draft");
   const [gEvents, setGEvents] = useState<string[]>([...EVENTS]);
   const [gAccommodation, setGAccommodation] = useState(""); // "" unknown, "true", "false"
   const [gPlatePref, setGPlatePref] = useState("");
@@ -1426,16 +1443,6 @@ export default function Home() {
 
   // Display name lives in Supabase auth user_metadata, so it survives across
   // devices without needing a profiles table.
-  // Feature-detected once on the client: navigator doesn't exist during SSR,
-  // and desktop browsers report false here.
-  useEffect(() => {
-    try {
-      setCanShareFiles(!!navigator.canShare?.({ files: [new File([""], "probe.mp4", { type: "video/mp4" })] }));
-    } catch {
-      setCanShareFiles(false);
-    }
-  }, []);
-
   useEffect(() => {
     if (session?.user) setProfileName(session.user.user_metadata?.display_name || "");
   }, [session]);
@@ -1717,6 +1724,29 @@ export default function Home() {
     return whatsappUrl(digits, message);
   }
 
+  // Handing the invitation over is the moment it stops being a draft, so the
+  // status follows the action rather than waiting for someone to remember.
+  // Only a guest outside the reply cycle moves: confirmed and declined keep
+  // their answer if the link is sent a second time, and pending is already
+  // where this would put them.
+  //
+  // WhatsApp opens first and synchronously — a window opened after an `await`
+  // is a pop-up as far as the browser is concerned — and the write is
+  // best-effort after it. A viewer can send a link but can't write to the row,
+  // so for them this is just the link.
+  async function sendRsvpOnWhatsApp(g: Guest) {
+    const url = rsvpWhatsAppUrl(g);
+    if (!url) return;
+    window.open(url, "_blank", "noreferrer");
+    if (!canEdit || RSVP_SENT_STATUSES.includes(rsvpStatus(g))) return;
+    const { error } = await supabase.from("guests").update({ rsvp_status: "pending" }).eq("id", g.id);
+    if (error) {
+      setLoadError(`Message opened, but ${g.name} couldn't be moved off draft: ${error.message}`);
+      return;
+    }
+    setGuests((prev) => prev.map((x) => (x.id === g.id ? { ...x, rsvp_status: "pending" } : x)));
+  }
+
   async function copyRsvpLink(g: Guest) {
     const link = rsvpLink(g);
     if (!link) {
@@ -1795,10 +1825,10 @@ export default function Home() {
 
   const guestTotals = useMemo(() => {
     const totalInvited = guests.reduce((s, g) => s + (g.invited_count || 1), 0);
-    const byStatus: Record<string, number> = { pending: 0, confirmed: 0, declined: 0 };
+    const byStatus: Record<string, number> = Object.fromEntries(RSVP_STATUSES.map((s) => [s, 0]));
     let accommodationNeeded = 0;
     guests.forEach((g) => {
-      const st = g.rsvp_status || "pending";
+      const st = rsvpStatus(g);
       byStatus[st] = (byStatus[st] || 0) + 1;
       if (g.accommodation_needed) accommodationNeeded += g.invited_count || 1;
     });
@@ -2239,36 +2269,6 @@ export default function Home() {
     await loadAll();
   }
 
-  // WhatsApp links carry text only, so this is the one route that attaches the
-  // real file: hand it to the phone's share sheet and let them pick WhatsApp.
-  // Needs a direct, CORS-readable file — a YouTube or Drive page can't be
-  // fetched — so every failure falls back to the ordinary addressed link.
-  async function shareRsvpWithVideo(g: Guest) {
-    const message = rsvpMessage(g);
-    const url = activeTemplate?.video_url?.trim();
-    if (!message || !url) return;
-    setLoadError(null);
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`the video URL returned ${res.status}`);
-      const blob = await res.blob();
-      const file = new File([blob], url.split("/").pop()?.split("?")[0] || "invite.mp4", {
-        type: blob.type || "video/mp4",
-      });
-      if (!navigator.canShare?.({ files: [file] })) throw new Error("this browser can't share files");
-      await navigator.share({ files: [file], text: message });
-      setInfoMessage(`Invite video shared for ${g.name}.`);
-    } catch (err: any) {
-      // A cancelled share sheet is not a failure worth shouting about.
-      if (err?.name === "AbortError") return;
-      const link = rsvpWhatsAppUrl(g);
-      if (link) window.open(link, "_blank", "noreferrer");
-      setLoadError(
-        `Couldn't attach the video (${err?.message || err}). Opened the normal WhatsApp message instead — the video link is inside it.`
-      );
-    }
-  }
-
   async function saveHotelLocation(hotelId: string) {
     const value = hotelLocationEdits[hotelId];
     if (value === undefined) return;
@@ -2303,7 +2303,7 @@ export default function Home() {
     setGCategory(g.category || "");
     setGOutOfStation(!!g.out_of_station);
     setGInvitedCount(String(g.invited_count ?? 1));
-    setGRsvp((g.rsvp_status as any) || "pending");
+    setGRsvp(rsvpStatus(g) as RsvpStatus);
     setGEvents(g.events_invited || []);
     setGAccommodation(g.accommodation_needed === null || g.accommodation_needed === undefined ? "" : String(g.accommodation_needed));
     setGPlatePref(g.plate_preference || "");
@@ -2317,7 +2317,7 @@ export default function Home() {
     setGCategory("");
     setGOutOfStation(false);
     setGInvitedCount("1");
-    setGRsvp("pending");
+    setGRsvp("draft");
     setGEvents(eventOptions.length ? eventOptions.map((ev) => ev.value) : [...EVENTS]);
     setGAccommodation("");
     setGPlatePref("");
@@ -2977,7 +2977,7 @@ export default function Home() {
           const d = invitedDelta(g);
           return d === null || d === 0 ? "" : d > 0 ? `+${d} over invited` : `${-d} fewer than invited`;
         })(),
-        g.rsvp_status || "pending",
+        rsvpStatus(g),
         (g.events_invited || []).join(", "),
         g.accommodation_needed === null || g.accommodation_needed === undefined ? "" : g.accommodation_needed ? "yes" : "no",
         needed.length ? `${needed[0]} → ${needed[needed.length - 1]}` : "",
@@ -2993,11 +2993,7 @@ export default function Home() {
       key: "rsvp_status",
       label: "RSVP status",
       type: "select",
-      options: [
-        { value: "pending", label: "Pending" },
-        { value: "confirmed", label: "Confirmed" },
-        { value: "declined", label: "Declined" },
-      ],
+      options: RSVP_STATUSES.map((s) => ({ value: s as string, label: s[0].toUpperCase() + s.slice(1) })),
     },
     {
       key: "accommodation_needed",
@@ -4319,9 +4315,10 @@ export default function Home() {
 
         {dataLoaded && tab === "guests" && (
           <div key="guests" className="fade-slide-up">
-            <div className="stat-grid stat-grid-5">
+            <div className="stat-grid stat-grid-6">
               <Tile label="Guests" value={guestTotals.count} />
               <Tile label="Total invited" value={guestTotals.totalInvited} />
+              <Tile label="Not sent" value={guestTotals.byStatus.draft || 0} />
               <Tile label="Confirmed" value={guestTotals.byStatus.confirmed || 0} />
               <Tile label="Pending" value={guestTotals.byStatus.pending || 0} />
               <Tile label="Need accommodation" value={guestTotals.accommodationNeeded} />
@@ -4372,11 +4369,16 @@ export default function Home() {
                       onChange={(e) => setGInvitedCount(e.target.value)}
                     />
                   </Field>
-                  <Field label="RSVP status" help="Set this yourself for a reply that came by phone or in person. Their own reply through the link overwrites it.">
-                    <select style={{ ...input, width: "100%" }} value={gRsvp} onChange={(e) => setGRsvp(e.target.value as any)}>
-                      <option value="pending">pending</option>
-                      <option value="confirmed">confirmed</option>
-                      <option value="declined">declined</option>
+                  <Field
+                    label="RSVP status"
+                    help="Draft until their link goes out — sending it on WhatsApp moves them to pending on its own. Set confirmed or declined yourself for a reply that came by phone or in person; their own reply through the link overwrites it."
+                  >
+                    <select style={{ ...input, width: "100%" }} value={gRsvp} onChange={(e) => setGRsvp(e.target.value as RsvpStatus)}>
+                      {RSVP_STATUSES.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
                     </select>
                   </Field>
                   <Field label="Events invited to" full group help="Only these appear on their invitation link, with the venue and timing of each. Manage the events themselves on the Events tab.">
@@ -4792,25 +4794,16 @@ export default function Home() {
                             <td style={td}>{g.invited_count ?? 1}</td>
                             <td style={td}>
                               <span
+                                title={rsvpStatus(g) === "draft" ? "Their invitation hasn't been sent yet" : undefined}
                                 style={{
                                   padding: "2px 8px",
                                   borderRadius: 12,
                                   fontSize: 12,
-                                  background:
-                                    g.rsvp_status === "confirmed"
-                                      ? "var(--color-success-bg)"
-                                      : g.rsvp_status === "declined"
-                                      ? "var(--color-danger-bg)"
-                                      : "var(--color-warning-bg)",
-                                  color:
-                                    g.rsvp_status === "confirmed"
-                                      ? "var(--color-success-fg)"
-                                      : g.rsvp_status === "declined"
-                                      ? "var(--color-danger-fg)"
-                                      : "var(--color-warning-fg)",
+                                  background: (RSVP_TONES[rsvpStatus(g)] || RSVP_TONES.pending).bg,
+                                  color: (RSVP_TONES[rsvpStatus(g)] || RSVP_TONES.pending).fg,
                                 }}
                               >
-                                {g.rsvp_status || "pending"}
+                                {rsvpStatus(g)}
                               </span>
                               {g.rsvp_submitted_at && (
                                 <div style={{ fontSize: 11, color: "var(--color-text-faint)", marginTop: 3 }} title={g.rsvp_message || undefined}>
@@ -4948,20 +4941,10 @@ export default function Home() {
                                   ...(rsvpWhatsAppUrl(g)
                                     ? [
                                         {
+                                          // Sending it is also what takes them off draft.
                                           label: "Send RSVP link on WhatsApp",
                                           icon: MessageCircle,
-                                          onClick: () => window.open(rsvpWhatsAppUrl(g)!, "_blank", "noreferrer"),
-                                        },
-                                      ]
-                                    : []),
-                                  // Only worth offering where the phone can actually
-                                  // hand a file to WhatsApp, and only with a video set.
-                                  ...(canShareFiles && activeTemplate?.video_url && rsvpMessage(g)
-                                    ? [
-                                        {
-                                          label: "Send with video",
-                                          icon: Video,
-                                          onClick: () => shareRsvpWithVideo(g),
+                                          onClick: () => sendRsvpOnWhatsApp(g),
                                         },
                                       ]
                                     : []),
@@ -5913,11 +5896,11 @@ export default function Home() {
                   <Field
                     label="Video link"
                     full
-                    help="Optional. A YouTube or Drive link shows as a preview inside the message. Only a direct file link (…/invite.mp4) can also be attached as a real video from your phone."
+                    help="Optional. It travels as a link, so pick one that previews well in WhatsApp — a YouTube or Drive link shows a thumbnail the guest can tap."
                   >
                     <input
                       style={{ ...input, width: "100%" }}
-                      placeholder="https://…/our-invite.mp4"
+                      placeholder="https://youtu.be/…"
                       value={tVideo}
                       onChange={(e) => setTVideo(e.target.value)}
                     />
@@ -6158,9 +6141,8 @@ export default function Home() {
 
               <div style={{ marginTop: 14, fontSize: 12.5, color: "var(--color-text-faint)", lineHeight: 1.6 }}>
                 A WhatsApp link can only carry text, so a video travels as a link in the message — WhatsApp shows it as a
-                preview. {canShareFiles
-                  ? "This device can also attach the file itself: the Guests row menu offers “Send with video” when the active message has one."
-                  : "Attaching the actual file needs a phone — open this deck on your phone and the Guests row menu will offer “Send with video”."}
+                preview card the guest can tap. Point it at something that previews well: a YouTube or Drive link is fine
+                here, and better than a bare file.
               </div>
             </div>
 
