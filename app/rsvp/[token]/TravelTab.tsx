@@ -10,11 +10,11 @@ import {
   formatShiftDate,
   istLocalDate,
   istLocalToIso,
+  istToday,
   navigationUrl,
   rideStatusColors,
   RIDE_STATUS_LABELS,
-  TRAVEL_WINDOW_END,
-  TRAVEL_WINDOW_START,
+  shiftDate,
   type AuthorizedLocation,
   type BookingWindow,
   type GuestRide,
@@ -111,6 +111,8 @@ const rideCard: React.CSSProperties = {
 export default function TravelTab({
   token,
   maxParty,
+  bookingOpen,
+  bookingWindow,
   rides,
   ridesLoading,
   ridesError,
@@ -119,6 +121,15 @@ export default function TravelTab({
 }: {
   token: string;
   maxParty: number;
+  /** The family's switch, resolved by the page above. False means this tab is
+      only here because the guest already has a car coming: show them that,
+      and no way to ask for another. */
+  bookingOpen: boolean;
+  /** What we can serve, from `transport_booking_window`. Owned by the page
+      above for the same reason the rides are — the tab's own existence
+      depends on it, and a component only mounted once you open it cannot
+      decide whether it should be openable. */
+  bookingWindow: BookingWindow | null;
   rides: GuestRide[];
   ridesLoading: boolean;
   ridesError: string | null;
@@ -131,10 +142,6 @@ export default function TravelTab({
   const [locations, setLocations] = useState<AuthorizedLocation[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  // What the family can actually serve. Until this loads, and on an older
-  // database where the RPC doesn't exist, the form falls back to the fixed
-  // December window it used before.
-  const [window_, setWindow] = useState<BookingWindow | null>(null);
   const [nearby, setNearby] = useState<NearbyDrivers | null>(null);
   const [checkingNearby, setCheckingNearby] = useState(false);
 
@@ -151,21 +158,15 @@ export default function TravelTab({
   const [driverPos, setDriverPos] = useState<Record<string, LatLng>>({});
 
   const load = useCallback(async () => {
-    const [locRes, winRes] = await Promise.all([
-      supabase.rpc("transport_locations", { p_token: token }),
-      supabase.rpc("transport_booking_window", { p_token: token }),
-    ]);
+    const locRes = await supabase.rpc("transport_locations", { p_token: token });
     setLocations((locRes.data as AuthorizedLocation[]) || []);
-    if (!winRes.error) {
-      setWindow((Array.isArray(winRes.data) ? winRes.data[0] : winRes.data) as BookingWindow | null);
-    }
     setLoading(false);
   }, [token]);
 
   useEffect(() => {
     load();
-    // Pickup points and the booking window change when the family edits them,
-    // which is rare — the rides themselves are polled by the page above.
+    // Pickup points change when the family edits them, which is rare — the
+    // rides and the booking window are both polled by the page above.
     const t = setInterval(load, 120000);
     return () => clearInterval(t);
   }, [load]);
@@ -174,10 +175,17 @@ export default function TravelTab({
 
   // The bounds the date picker enforces. The database enforces them again on
   // submit — this is only so a guest isn't offered a date that will be refused.
-  const minDate = window_?.window_start || TRAVEL_WINDOW_START;
-  const maxDate = window_?.window_end || TRAVEL_WINDOW_END;
+  // No longer the wedding's own transport window: that gated guests on dates
+  // the family had never deliberately set, and is now a planning aid on the
+  // family's roster instead. What is left is a floor of today and a ceiling a
+  // year out, which is the picker refusing to be silly rather than a rule.
+  const minDate = bookingWindow?.window_start || istToday();
+  const maxDate = bookingWindow?.window_end || shiftDate(istToday(), 365);
 
-  const bookableDates = useMemo(() => new Set(window_?.bookable_dates || []), [window_]);
+  const bookableDates = useMemo(
+    () => new Set(bookingWindow?.bookable_dates || []),
+    [bookingWindow]
+  );
 
   // A date inside the window that still has no car on it — hire dates ran out,
   // or nobody is rostered. Worth saying, because from the guest's side the two
@@ -186,27 +194,36 @@ export default function TravelTab({
   const dateUnserved =
     !!chosenDate && bookableDates.size > 0 && !bookableDates.has(chosenDate);
 
+  // Booking is open, but there is no day in the next year we could send a car
+  // on: no vehicle on hire, or nobody rostered. Before the switch this was
+  // indistinguishable from an older database with no window RPC at all, so it
+  // had to be ignored; now the server says plainly which it is, and a guest
+  // who would otherwise fill in the whole form to be refused at the end can be
+  // told at the top of it.
+  const noServableDays =
+    !!bookingWindow && bookingOpen && (bookingWindow.bookable_dates || []).length === 0;
+
   // The right day, but no driver on duty with a big enough car at that hour.
   // `rsvp_ride_request` refuses this too — checking here as well is what turns
   // a rejected submit into a slot the guest can simply re-pick. A null `nearby`
   // is "we couldn't ask", never "nothing free", so it must not block anything.
   const noneFree = !checkingNearby && !!nearby && nearby.available_count === 0;
-  const cannotBook = dateUnserved || noneFree;
+  const cannotBook = dateUnserved || noneFree || noServableDays;
 
   // Named in full up to eight days, then as a range — a wedding week reads as
   // a list, a fortnight-long hire would otherwise be a wall of dates.
   const servedDatesLabel = useMemo(() => {
-    const days = window_?.bookable_dates || [];
+    const days = bookingWindow?.bookable_dates || [];
     if (days.length === 0) return "";
     if (days.length <= 8) return days.map((d) => formatShiftDate(d)).join(", ");
     return `${formatShiftDate(days[0])} to ${formatShiftDate(days[days.length - 1])}`;
-  }, [window_]);
+  }, [bookingWindow]);
 
   // Nearby cars, refreshed when the pickup point or the time changes. Debounced
   // because `when` fires on every keystroke inside the datetime input.
   useEffect(() => {
     const whenIso = istLocalToIso(when);
-    if (!showForm || !pickup || !whenIso) {
+    if (!showForm || !bookingOpen || !pickup || !whenIso) {
       setNearby(null);
       return;
     }
@@ -229,7 +246,7 @@ export default function TravelTab({
       clearTimeout(t);
       setCheckingNearby(false);
     };
-  }, [showForm, pickup, when, party, token]);
+  }, [showForm, bookingOpen, pickup, when, party, token]);
 
   // Poll the driver's position for any ride that is actually under way. The
   // RPC itself refuses outside that window, so there is nothing to leak here.
@@ -355,7 +372,7 @@ export default function TravelTab({
         </div>
       )}
 
-      {rides.length === 0 && !showForm && (
+      {bookingOpen && rides.length === 0 && !showForm && (
         <div
           style={{
             textAlign: "center",
@@ -584,7 +601,7 @@ export default function TravelTab({
         );
       })}
 
-      {showForm ? (
+      {!bookingOpen ? null : showForm ? (
         <form
           onSubmit={requestCab}
           style={{
@@ -597,6 +614,29 @@ export default function TravelTab({
           <h3 style={{ fontFamily: "var(--font-heading)", fontSize: 18, margin: "0 0 16px" }}>
             Book a cab
           </h3>
+
+          {noServableDays && (
+            <div
+              style={{
+                display: "flex",
+                gap: 8,
+                alignItems: "flex-start",
+                padding: "12px 14px",
+                marginBottom: 16,
+                borderRadius: "var(--radius-sm)",
+                fontSize: 13.5,
+                background: "var(--color-warning-bg)",
+                color: "var(--color-warning-fg)",
+              }}
+            >
+              <AlertCircle size={15} style={{ marginTop: 1, flexShrink: 0 }} />
+              <span>
+                We haven&apos;t any cars on the road yet, so we can&apos;t take a booking just now.
+                Do check back — or tell the family your arrival time and they&apos;ll sort a car out
+                for you.
+              </span>
+            </div>
+          )}
 
           <div style={field}>
             <label style={label} htmlFor="pickup">
@@ -655,7 +695,8 @@ export default function TravelTab({
               onChange={(e) => setWhen(e.target.value)}
             />
             <div style={{ fontSize: 12, color: "var(--color-text-faint)", marginTop: 5 }}>
-              All times are Kolkata time. Cabs run {formatShiftDate(minDate)} to {formatShiftDate(maxDate)}.
+              All times are Kolkata time.
+              {servedDatesLabel && ` We have cars on the road on ${servedDatesLabel}.`}
             </div>
             {dateUnserved && (
               <div
@@ -814,7 +855,9 @@ export default function TravelTab({
           marginBottom: 0,
         }}
       >
-        A driver is assigned automatically. You&apos;ll see their name, car and your PIN here as soon as they are.
+        {bookingOpen
+          ? "A driver is assigned automatically. You'll see their name, car and your PIN here as soon as they are."
+          : "The family has closed cab booking for now. Anything already booked still stands — ring them if something changes."}
       </p>
     </div>
   );

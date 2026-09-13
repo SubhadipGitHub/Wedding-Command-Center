@@ -118,6 +118,11 @@ type Props = {
   /** False for a viewer — the database refuses their writes either way, but
       the UI shouldn't offer buttons that are only going to be rejected. */
   canEdit: boolean;
+  /** Whether guests can ask for a cab at all. The switch itself lives on the
+      Events tab; this board only reports it, because a dispatcher wondering
+      why no requests are coming in deserves the answer on the page they are
+      already looking at. */
+  bookingEnabled: boolean;
   vendors: VendorLite[];
   guests: GuestLite[];
 };
@@ -125,7 +130,14 @@ type Props = {
 const PAGE_SIZE = 25;
 const LOCATION_TYPES: LocationType[] = ["AIRPORT", "STATION", "HOTEL", "VENUE", "OTHER"];
 
-export default function TransportTab({ eventId, eventName, canEdit, vendors, guests }: Props) {
+export default function TransportTab({
+  eventId,
+  eventName,
+  canEdit,
+  bookingEnabled,
+  vendors,
+  guests,
+}: Props) {
   // Remembered per event (lib/sticky.ts): someone working the roster all
   // morning should not be dropped back on the map by every reload.
   const [sub, setSub] = useStickyState<"live" | "rides" | "drivers" | "fleet" | "shifts" | "places">(
@@ -1040,9 +1052,34 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
     </div>
   );
 
+  // Not an error and not dismissible: it is the current state of the wedding,
+  // and it is the first thing to check when the dispatch queue stays empty.
+  const bookingOffNote = !bookingEnabled && (
+    <div
+      style={{
+        ...card,
+        marginBottom: 16,
+        background: "var(--color-warning-bg)",
+        color: "var(--color-warning-fg)",
+        display: "flex",
+        gap: 8,
+        alignItems: "flex-start",
+        fontSize: 13.5,
+      }}
+    >
+      <AlertCircle size={16} style={{ marginTop: 1, flexShrink: 0 }} />
+      <span>
+        Guests can&apos;t book a cab at the moment — the Travel &amp; cab tab is switched off on their
+        invitation. Turn it back on under <strong>Events → What guests can do</strong>. Everything on
+        this board still works: rides already booked run as normal, and you can raise new ones by hand.
+      </span>
+    </div>
+  );
+
   return (
     <div key="transport" className="fade-slide-up">
       {banner}
+      {bookingOffNote}
 
       <div className="subtab-row" style={{ maxWidth: 620 }}>
         {(
@@ -1881,16 +1918,16 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
           <div style={card}>
             <SectionHeader
               icon={CalendarRange}
-              title="When guests can book"
-              help="A guest can only ask for a cab on a day that falls inside this window AND has a hired car with a rostered driver on it. Everything else the form simply won't offer."
+              title="The days we plan for"
+              help="The span the roster below lays out, and the one the coverage figures are counted over. It no longer decides what a guest may ask for — that is the single switch on the Events tab — but a day with no car and no rostered driver is still refused at the booking form, whatever this window says."
             />
 
             {shiftsUnavailable ? (
               <p style={{ marginTop: 12, marginBottom: 0, fontSize: 13.5, color: "var(--color-warning-fg)", display: "flex", gap: 8 }}>
                 <AlertCircle size={15} style={{ marginTop: 1, flexShrink: 0 }} />
-                Working hours and the booking window need{" "}
+                Working hours and the roster window need{" "}
                 <code>supabase/migrations/20260914_driver_shifts_booking_window.sql</code>. Until it&apos;s applied,
-                drivers are treated as available around the clock and guests can book any date.
+                drivers are treated as available around the clock.
               </p>
             ) : (
               <>
@@ -1902,7 +1939,7 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
                     <div style={{ fontSize: 15, marginTop: 3 }}>
                       {coverage?.window_start && coverage?.window_end
                         ? `${formatShiftDate(coverage.window_start)} → ${formatShiftDate(coverage.window_end)}`
-                        : "Not set — guests can pick any date"}
+                        : "Not set — nothing to lay a roster over"}
                     </div>
                     <div style={{ color: "var(--color-text-faint)", fontSize: 12, marginTop: 3 }}>
                       {coverage?.window_source === "override"
@@ -1918,7 +1955,7 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
                   </div>
                   <div>
                     <div style={{ color: "var(--color-text-muted)", fontSize: 12, textTransform: "uppercase", letterSpacing: 0.3 }}>
-                      Days a guest can actually book
+                      Days with a car on the road
                     </div>
                     <div style={{ fontSize: 15, marginTop: 3 }}>
                       {(coverage?.covered_dates?.length || 0) > 0
@@ -1936,8 +1973,9 @@ export default function TransportTab({ eventId, eventName, canEdit, vendors, gue
                 {(coverage?.covered_dates?.length || 0) === 0 && (
                   <p style={{ marginTop: 14, marginBottom: 0, fontSize: 13, color: "var(--color-danger-fg)", display: "flex", gap: 8 }}>
                     <AlertCircle size={15} style={{ marginTop: 1, flexShrink: 0 }} />
-                    No guest can book a cab right now. Check that a vehicle&apos;s hire dates cover these days, that a
-                    driver is assigned to it, and that they are rostered.
+                    Not one day in this window has a car on the road, so every booking inside it is refused. Check
+                    that a vehicle&apos;s hire dates cover these days, that a driver is assigned to it, and that they
+                    are rostered.
                   </p>
                 )}
 

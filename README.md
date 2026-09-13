@@ -488,6 +488,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260921_driver_ride_history.sql` | 2026-09-08 |
 | `20260922_web_push.sql` | 2026-09-08 |
 | `20260923_ride_push_notify.sql` | 2026-09-08 |
+| `20260924_transport_booking_switch.sql` | not yet |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -884,26 +885,50 @@ their link again.
 
 ### When a guest can book
 
-The old rule was a literal in the migration: *8–16 December 2026*. A second wedding in the same database
-could not book a cab at all, and moving the dates meant editing SQL. The window is now derived, and a
-guest can book a day only when **both** halves agree:
+It is one switch — **Events → What guests can do → Book a cab** — and it lives on the wedding as
+`events.transport_booking_enabled` (migration `20260924`).
 
-1. **It's inside the event's window.** Taken from the ceremony dates on `timeline_events`, widened by
-   `events.transport_buffer_days` (2 by default) at each end so guests can be fetched the day before and
-   dropped the day after. Falling back, in order: `events.wedding_date` ± the buffer, then the fleet's
-   hire dates, then unbounded. Transport → Shifts pins it by hand if you'd rather; clear both dates to go
-   back to deriving it.
-2. **We can actually serve it.** There is a vehicle whose hire dates cover that day, with an active
-   driver assigned to it, rostered to work it.
+On, and a guest who has said they're coming gets the **Travel & cab** tab on their invitation and may
+ask for a car on any day. Off, and the tab is not there. The switch is guest-facing only: whatever it
+is set to, the family can still raise a ride by hand on the dispatch board, because somebody telephoning
+the house is not a booking form.
 
-`transport_booking_window(token)` hands the guest's form both the bounds and the exact list of servable
-days, so the date picker won't offer a day that is only going to be refused. `rsvp_ride_request` checks
-the same thing again server-side, because a client-side date bound is a suggestion.
+**Switching it off doesn't strand anyone.** A guest who already has a car coming keeps the tab, the
+ride, their PIN, the driver's number and the live map — what they lose is the form. Only a guest with
+no ride at all loses the tab outright.
 
-Where the day is fine but the hour isn't, the refusal says which of the three reasons it is — every car
-booked around that time, the biggest car on the road being too small for the party, or nobody rostered
-at that hour (in which case it names the hours that *are* covered). One vague sentence for three
-different problems is the difference between a guest re-picking a time and a guest giving up.
+Before `20260924` this was arithmetic instead of a switch, and none of it was visible from the guest's
+side: the day had to fall inside a window derived from the ceremony dates (or hand-pinned), *and* that
+day had to carry a hired car with a rostered driver. A family who had set none of it wondered aloud why
+nobody could book a cab. The date half of that is gone.
+
+**The car half stays.** `rsvp_ride_request` still refuses a booking it could never have served, and says
+which of four things is wrong rather than falling back on one vague sentence:
+
+- no vehicle on hire with a rostered driver on that **day** at all;
+- every car already booked within 90 minutes of that **time**;
+- the biggest car on the road at that hour being too small for the party;
+- nobody rostered at that hour — in which case it names the hours that *are* covered.
+
+It also refuses a time in the past (with fifteen minutes of slack for a phone's own opinion of the
+clock) and anything more than a year out — both of which the old window used to rule out by accident.
+
+`transport_booking_window(token)` tells the guest's form all of it: whether booking is on at all, the
+range the date picker should allow (today in Kolkata, out to a year) and the exact days we have a car
+on the road, so the form can warn before the submit rather than after it.
+
+**Backfill and ordering.** The migration defaults the flag to `false`, then switches it on, once and
+only on the way in, for any event that already has an active driver with a vehicle — so a wedding that
+was serving cabs keeps serving them, and an empty one starts off. Re-running the file never re-enables
+an event you have deliberately switched off. Apply the SQL before deploying the code: with the migration
+in place and the old bundle still live, booking still works; the other way round, `transport_booking_window`
+returns no `booking_enabled` and the tab keeps its pre-switch behaviour.
+
+**What the date window does now.** Nothing a guest sees. `event_transport_window`,
+`admin_set_transport_window` and the three `transport_window_*` columns still derive their span from the
+ceremony dates on `timeline_events` (± `events.transport_buffer_days`, falling back to `wedding_date`,
+then the fleet's hire dates) — and it is now only the span the roster grid on Transport → Shifts lays
+out and counts its coverage over. Planning, not gating.
 
 ### Cars available nearby
 

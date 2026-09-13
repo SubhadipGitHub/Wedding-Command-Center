@@ -18,6 +18,11 @@ export type EventSummary = {
   role: EventRole;
   member_count: number;
   created_at: string;
+  /** The guest-facing cab-booking switch (`events.transport_booking_enabled`,
+      migration 20260924). Optional because a database without that migration
+      returns a row without it — and absent has to read as *on*, since booking
+      worked before the switch existed. */
+  transport_booking_enabled?: boolean;
 };
 
 export type EventMember = {
