@@ -510,7 +510,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260923_ride_push_notify.sql` | 2026-09-08 |
 | `20260924_transport_booking_switch.sql` | 2026-09-13 |
 | `20260925_instant_booking_and_ride_queue.sql` | 2026-09-13 |
-| `20260926_rsvp_draft_status.sql` | not yet — run before deploying the draft status |
+| `20260926_rsvp_draft_status.sql` | 2026-09-13 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -692,6 +692,11 @@ RSVP status to **Draft**.
 Order doesn't matter much here — the old bundle never writes `draft`, and the new one shows a `NULL`
 status as draft whether or not the backfill has run. The one thing to avoid is the new bundle against
 the old schema for long: a bulk upload with a typo'd status would still be accepted without the CHECK.
+
+**Applied 2026-09-13.** The live data had 34 `pending`, 5 `confirmed`, no `NULL`s and nothing outside
+the vocabulary, so the CHECK went on cleanly with no rejected rows. The manual sort described above is
+still outstanding — the 34 `pending` guests are exactly as they were, since the migration doesn't (and
+can't) know which of them were actually sent a link.
 
 **On the time zone.** 20260913 wrote `Asia/Calcutta`. That is a deprecated backward-compatibility link,
 and a trimmed `tzdata` build can omit it entirely — at which point Postgres raises *time zone not
