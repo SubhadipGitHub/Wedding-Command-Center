@@ -10,7 +10,7 @@ import EventCards, { type EventRow } from "./EventCards";
 import StayCard, { type RoomRow } from "./StayCard";
 import { oneOf, useStickyState } from "../../../lib/sticky";
 import { InstallPrompt } from "../../components/InstallPrompt";
-import { RIDE_STATUS_LABELS, type GuestRide } from "../../../lib/transport";
+import { RIDE_STATUS_LABELS, type BookingWindow, type GuestRide } from "../../../lib/transport";
 import {
   NotificationBell,
   useAudioUnlock,
@@ -166,6 +166,10 @@ export default function RsvpForm({ token }: { token: string }) {
   const [rides, setRides] = useState<GuestRide[]>([]);
   const [ridesLoading, setRidesLoading] = useState(true);
   const [ridesError, setRidesError] = useState<string | null>(null);
+  const [bookingWindow, setBookingWindow] = useState<BookingWindow | null>(null);
+  // Whether we have an answer yet, error or not — separate from the answer
+  // itself, so the tab isn't shown on a guess and then pulled back.
+  const [bookingChecked, setBookingChecked] = useState(false);
 
   // The guest's link token is their credential, here as everywhere else on
   // this page. Constant for the life of the surface, so no memo dependency
@@ -272,6 +276,32 @@ export default function RsvpForm({ token }: { token: string }) {
     return () => clearInterval(t);
   }, [watchingRides, loadRides]);
 
+  // Whether the family has cab booking switched on, and the days they can
+  // serve. It lives here rather than in TravelTab because the *tab itself*
+  // depends on it — a component that only renders once you have opened it
+  // cannot decide whether it should be openable.
+  const loadBookingWindow = useCallback(async () => {
+    const { data, error: rpcError } = await supabase.rpc("transport_booking_window", {
+      p_token: token,
+    });
+    // An error is "we couldn't ask", never "it's off": leaving the window null
+    // keeps the tab exactly as it behaved before the switch existed. Either
+    // way we now have an answer, which is what unblocks the tab.
+    if (!rpcError) {
+      setBookingWindow((Array.isArray(data) ? data[0] : data) as BookingWindow | null);
+    }
+    setBookingChecked(true);
+  }, [token]);
+
+  useEffect(() => {
+    if (!watchingRides) return;
+    loadBookingWindow();
+    // The switch and the roster change when the family edits them, which is
+    // rare — the rides themselves are on the thirty-second poll above.
+    const t = setInterval(loadBookingWindow, 120000);
+    return () => clearInterval(t);
+  }, [watchingRides, loadBookingWindow]);
+
   // A ride the guest called off themselves. `rsvp_transport_lookup` doesn't
   // return cancelled rides, so their own cancellation looks exactly like the
   // family cancelling on them — and being told "your cab was cancelled" one
@@ -374,6 +404,20 @@ export default function RsvpForm({ token }: { token: string }) {
     },
     onNotice: feed.push,
   });
+
+  // The family's switch. Absent — an older database, or an RPC we couldn't
+  // reach — reads as on, because booking worked before the switch existed and
+  // the wrong failure here is hiding a cab the guest has already been promised.
+  const cabBookingOpen = bookingWindow?.booking_enabled !== false;
+
+  // Switched off, the tab does not disappear from under a guest who already
+  // has a car coming: `rsvp_transport_lookup` returns everything that isn't
+  // cancelled, so as long as they have one, they keep the pane it lives on —
+  // the PIN, the driver's number and the map. What they lose is the form.
+  //
+  // Held back until the switch has actually answered: appearing a beat late is
+  // nothing, whereas showing the tab and snatching it away reads as a bug.
+  const showTravelPane = bookingChecked && (cabBookingOpen || rides.length > 0);
 
   // A cab that is actually moving, for the badge on the travel tab — the one
   // thing worth pulling a guest out of the details pane for.
@@ -551,7 +595,7 @@ export default function RsvpForm({ token }: { token: string }) {
           {header}
           {guestCard}
 
-          {coming && (
+          {coming && showTravelPane && (
             <div className="subtab-row">
               <button
                 type="button"
@@ -588,10 +632,12 @@ export default function RsvpForm({ token }: { token: string }) {
             </div>
           )}
 
-          {coming && pane === "travel" ? (
+          {coming && showTravelPane && pane === "travel" ? (
             <TravelTab
               token={token}
               maxParty={MAX_PARTY}
+              bookingOpen={cabBookingOpen}
+              bookingWindow={bookingWindow}
               rides={rides}
               ridesLoading={ridesLoading}
               ridesError={ridesError}

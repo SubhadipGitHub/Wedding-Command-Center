@@ -278,10 +278,21 @@ export type DriverShift = {
   notes: string | null;
 };
 
-/** transport_booking_window — the dates a guest may ask for a cab on. */
+/** transport_booking_window — whether a guest may ask for a cab at all, and
+    the days on which we could actually send one. */
 export type BookingWindow = {
+  /** `events.transport_booking_enabled` — the family's switch, and the only
+      thing that decides whether the booking form exists. Absent on a database
+      where 20260924 hasn't been applied, which reads as on: the tab worked
+      before the switch existed and must keep working until it does. */
+  booking_enabled?: boolean;
+  /** The range the date picker allows: today in Kolkata, out to a year. These
+      are no longer the event's transport window — that window now only lays
+      out the family's roster grid and gates nothing a guest sees. */
   window_start: string | null;
   window_end: string | null;
+  /** The days inside that range with a hired car and a rostered driver on
+      them. Empty when booking is switched off — there is no form to fill in. */
   bookable_dates: string[];
   time_zone: string;
 };
@@ -316,14 +327,6 @@ export type TransportCoverage = {
   covered_dates: string[];
   cars_per_date: number[];
 };
-
-/**
- * The fallback travel window, used only until 20260914 is applied — after
- * that the real bounds come from transport_booking_window, which derives them
- * from the event's own ceremony dates and the fleet's hire ranges.
- */
-export const TRAVEL_WINDOW_START = "2026-12-08";
-export const TRAVEL_WINDOW_END = "2026-12-16";
 
 /** All timestamps in this app are Kolkata time. `Asia/Kolkata` is the
     canonical zone name; `Asia/Calcutta` is a deprecated alias that a trimmed

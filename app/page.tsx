@@ -1049,6 +1049,7 @@ export default function Home() {
   const [timelineEvents, setTimelineEvents] = useState<TimelineEvent[]>([]);
   const [messageTemplates, setMessageTemplates] = useState<MessageTemplate[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [savingFeature, setSavingFeature] = useState(false);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [dataLoaded, setDataLoaded] = useState(false);
 
@@ -1388,6 +1389,39 @@ export default function Home() {
       return;
     }
     setEvents((data as EventSummary[]) || []);
+  }
+
+  // ---- what guests can do --------------------------------------------------
+  // Cab booking used to be governed by arithmetic nobody could see: a date
+  // window derived from the ceremony dates, intersected with the days a hired
+  // car and a rostered driver existed. It is one switch now. Absent — a
+  // database without 20260924 — reads as on, because booking worked before the
+  // switch existed and the wrong guess here would hide a tab that is working.
+  const cabBookingOn = activeEvent?.transport_booking_enabled !== false;
+
+  async function setCabBooking(enabled: boolean) {
+    if (!activeEventId) return;
+    setSavingFeature(true);
+    setLoadError(null);
+    const { error } = await supabase.rpc("admin_set_transport_booking", {
+      p_event: activeEventId,
+      p_enabled: enabled,
+    });
+    if (error) {
+      // A flag the event row never carried means the migration behind it isn't
+      // applied — which is a different problem from being refused, and the
+      // only one of the two the reader can act on.
+      setLoadError(
+        activeEvent?.transport_booking_enabled === undefined
+          ? "Cab booking can't be switched from here yet — apply supabase/migrations/20260924_transport_booking_switch.sql."
+          : error.message
+      );
+    } else {
+      // my_events carries the flag, so re-reading the event list is what makes
+      // the switch stick rather than a second call asking for it back.
+      await refreshEvents();
+    }
+    setSavingFeature(false);
   }
 
   // Display name lives in Supabase auth user_metadata, so it survives across
@@ -4056,6 +4090,56 @@ export default function Home() {
               </div>
             </Modal>
 
+            {/* The switches a guest feels on their own invitation. One row per
+                thing they can or cannot do — the list is meant to grow. */}
+            <div style={{ ...card, marginBottom: 16 }}>
+              <SectionHeader
+                icon={Smartphone}
+                title="What guests can do"
+                help="Switches on the guest's own invitation page. Turning one off hides it from every guest at once — it deletes nothing, and it never stops you doing the same job by hand from the deck."
+              />
+              <div
+                style={{
+                  display: "flex",
+                  gap: 14,
+                  alignItems: "flex-start",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  marginTop: 16,
+                }}
+              >
+                <div style={{ display: "flex", gap: 10, flex: "1 1 320px", minWidth: 240 }}>
+                  <Car size={17} style={{ marginTop: 2, flexShrink: 0, color: "var(--color-primary)" }} />
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 14.5 }}>Book a cab</div>
+                    <p
+                      style={{
+                        margin: "3px 0 0",
+                        fontSize: 13,
+                        lineHeight: 1.5,
+                        color: "var(--color-text-muted)",
+                        maxWidth: 580,
+                      }}
+                    >
+                      {cabBookingOn
+                        ? "Guests who have said they're coming get a Travel & cab tab and can ask for a car on any day. A slot with no driver on duty, or no car big enough for their party, is still refused — better they hear that from the form than at the airport."
+                        : "The Travel & cab tab is hidden. A guest who already has a car coming keeps seeing that ride, their PIN and the live map — they simply can't book another. You can still raise rides by hand on the Transport tab."}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={cabBookingOn}
+                  aria-label="Let guests book a cab"
+                  title={cabBookingOn ? "Switch cab booking off" : "Switch cab booking on"}
+                  className="feature-switch"
+                  disabled={!canEdit || savingFeature}
+                  onClick={() => setCabBooking(!cabBookingOn)}
+                />
+              </div>
+            </div>
+
             <div style={card}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
                 <SectionHeader
@@ -5768,6 +5852,7 @@ export default function Home() {
             eventId={activeEventId}
             eventName={activeEvent?.name || "wedding"}
             canEdit={canEdit}
+            bookingEnabled={cabBookingOn}
             vendors={vendors}
             guests={guests}
           />

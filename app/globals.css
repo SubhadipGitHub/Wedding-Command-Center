@@ -1302,6 +1302,52 @@ video {
   cursor: not-allowed;
 }
 
+/* ---- guest-facing feature switch ----
+   One switch per thing a guest either can or cannot do, on the Events tab.
+   A real on/off switch rather than a checkbox: it is a setting that takes
+   effect the moment it moves, with no form around it to submit. */
+.feature-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 46px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface-alt);
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+.feature-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--color-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  transition: transform 160ms ease;
+}
+.feature-switch[aria-checked="true"] {
+  background: var(--gradient-primary);
+  border-color: transparent;
+}
+.feature-switch[aria-checked="true"]::after {
+  transform: translateX(20px);
+}
+.feature-switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+@media (prefers-reduced-motion: reduce) {
+  .feature-switch,
+  .feature-switch::after {
+    transition: none;
+  }
+}
+
 /* ---- install this app ----
    A single quiet line, not a modal and not a floating card. It appears on a
    surface being read in a browser and disappears for good once installed or
