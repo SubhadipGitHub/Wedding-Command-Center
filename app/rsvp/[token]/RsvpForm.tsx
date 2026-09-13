@@ -392,6 +392,18 @@ export default function RsvpForm({ token }: { token: string }) {
         return null;
       }
       const [wasStatus] = previous.split("|");
+      // A request that ran out of time in the queue and a car the family
+      // called off are the same disappearance from here, and want entirely
+      // different sentences: nobody did the first one to them, and they are
+      // the one who now has to make other arrangements.
+      if (wasStatus === "PENDING_DISPATCH") {
+        return {
+          id: `ride:${rideId}:cancelled`,
+          title: "We couldn't find you a car",
+          body: "That request has expired. Please book again, or ask the family to arrange one.",
+          tone: "alert",
+        };
+      }
       return {
         id: `ride:${rideId}:cancelled`,
         title: "Your cab was cancelled",

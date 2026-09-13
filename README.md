@@ -173,14 +173,19 @@ Three levels, loudest last, each off unless the reader opts in:
 
 | Surface | Rings for |
 | --- | --- |
-| Deck | a cab booked or requested with nobody free, a driver asking for a geofence unlock, a cab cancelled, an RSVP reply |
-| Invitation | your cab booked, a driver assigned or changed, they're on the way, the trip started, your cab cancelled by the family |
+| Deck | a cab booked or requested with nobody free, a request that ran out of time unserved, a driver asking for a geofence unlock, a cab cancelled, an RSVP reply |
+| Invitation | your cab booked, a driver assigned or changed, they're on the way, the trip started, your cab cancelled by the family, a queued request we couldn't fill |
 | Driver console | a trip assigned, a trip cancelled under you, an override approved or refused |
 
 `EN_ROUTE`, `IN_PROGRESS` and `COMPLETED` on the deck are the system working — the map shows them, and a
 chime for each would make the useful ones unhearable. A status the driver changed themselves is never
 chimed back at them, and a guest cancelling their own cab is not announced to them as though the family
 had done it (`TravelTab` tells the page it was their own hand).
+
+A queued request that times out is a cancellation, but not the same one: *"We couldn't find you a car"*
+rather than *"Your cab was cancelled"*, because nobody did it to them and they are the one who now has
+to make other arrangements. Both the trigger and `describeRemoved` in `RsvpForm` branch on it — the
+trigger on `cancelled_by = 'SYSTEM'` out of `PENDING_DISPATCH`, the page on the last status it saw.
 
 ### Why nothing replays on a reload
 
@@ -489,6 +494,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260922_web_push.sql` | 2026-09-08 |
 | `20260923_ride_push_notify.sql` | 2026-09-08 |
 | `20260924_transport_booking_switch.sql` | not yet |
+| `20260925_instant_booking_and_ride_queue.sql` | not yet |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -616,6 +622,25 @@ that swallows every exception: `pg_net` is asynchronous already, but a null dere
 building a payload would otherwise abort the ride write that provoked it, and the layer whose job is
 to tell people things is not allowed to lose a dispatch.
 
+`20260925_instant_booking_and_ride_queue.sql` turns *no car free* from a refusal into a queue, adds
+**book now** alongside **book for later**, and adds `BUS_STAND` to the place types. Three columns on
+`rides` (`is_asap`, `queued_at`, `queue_expires_at`) and one new sweep, `expire_stale_rides()`.
+
+Like acceptance in 20260919, **queued is a timestamp rather than a status**, and for the same reason: a
+seventh value in the status CHECK would have to be threaded through `dispatch_ride`'s guard, both
+±90-minute conflict lists in `transport_supply`, the six-ride cap, `driver_manifest`'s filter,
+`rsvp_ride_cancel`'s status list and two colour maps in the app — and exactly one of those is caught by
+a type checker. `queued_at` is orthogonal to status, so every one of those predicates keeps its meaning.
+
+`rsvp_ride_request` changes return type from `uuid` to a row (`ride_id`, `status`, `queued`,
+`queue_expires_at`), because the form has to say *"you're in the queue until 4am"* on the submit itself
+rather than a poll later. It gains `p_asap`, which is **defaulted**, so a browser still running the
+previous bundle resolves to the same function with its six named arguments and keeps working.
+`rsvp_transport_lookup` gains the three columns, appended last for the same reason.
+
+**Apply the SQL before deploying the code.** With the migration in and the old bundle live, booking
+still works exactly as it did; the other way round, `p_asap` has nowhere to go and every booking fails.
+
 **The authorisation hole.** `event_role()` returns `NULL` for someone who is not a member of an event.
 `NULL in ('owner', 'admin', 'editor')` is `NULL`, not false — so `can_write_event()` returned `NULL`
 for a stranger, `not NULL` is also `NULL`, and every guard written as
@@ -654,8 +679,8 @@ Two things worth knowing afterwards:
 
 ## Transport, fleet and live tracking
 
-The **Transport** tab runs the cars. Guests book their own airport or station pickup from their
-invitation, a driver is assigned automatically, and the family watches it happen on a map.
+The **Transport** tab runs the cars. Guests book their own airport, station or bus-stand pickup from
+their invitation, a driver is assigned automatically, and the family watches it happen on a map.
 
 ### Where the money goes
 
@@ -679,9 +704,10 @@ will answer, instead of showing "finding a driver" for a slot that was never goi
 That second rule matters more than it looks. A ride booked three weeks out has no meaningful fix behind
 it, so "nearest" would be noise — those bookings are spread by load instead, and `redispatch_due_rides()`
 re-runs the choice once a trip comes within 90 minutes, which is when proximity starts to mean
-something. The Transport tab calls it on open and every 60 seconds while it stays open; there is no cron
-anywhere. When nobody is free the ride sits in the **dispatch queue** rather than silently vanishing,
-and you can assign by hand from there.
+something. The Transport tab calls it on open and every 60 seconds while it stays open. When nobody is
+free the ride sits in the **dispatch queue** rather than silently vanishing, and you can assign by hand
+from there — see *When there is no car* and *Giving up after 24 hours* below for what the guest is told
+meanwhile and when the request is given up on.
 
 Dispatch is serialised by a Postgres advisory lock, so two guests booking at the same moment can't both
 be handed the same driver.
@@ -883,6 +909,127 @@ looked identical from inside the app. It is now checked: a transport error surfa
 function returning `false` — which is what an expired session looks like — tells the driver to open
 their link again.
 
+### What the Travel & cab tab is for
+
+It is the out-of-station guest's own transport desk, and the tab now says so in as many words at the
+top of itself. Anyone holding a link has been *given* that link, and the thing a page handed to a
+stranger most needs to do is explain what it is — particularly this one, whose readers are most often
+reading it one-handed at four in the morning beside a baggage belt.
+
+What it says, in order: this is for guests travelling in; a wedding car will collect you from the
+**airport, the railway station or the bus stand** and take you to your hotel or the venue; the same
+for the journey home and for any hop between two of the approved places; there is nothing to pay. A
+collapsed *Where we can take you* list names the approved places outright, grouped by kind —
+"approved places" on its own is a rule the guest cannot check, and this is the same rule they can
+read. Under it, three lines on how the thing behaves: now or later, what happens when nothing is
+free, and what they will be shown about their driver.
+
+The three behaviour lines are rendered only while booking is open. A page that explains at length how
+to do something it will not let you do is worse than one that says nothing; a guest who kept their tab
+because they already have a car coming gets the description and the car, not the instructions.
+
+**Bus stands are a place type** as of `20260925`, sorted with the airport and the stations at the top
+of the pickup list rather than under the hotels with the unsorted remainder. No coordinates are
+seeded for one — `seed_transport_locations` only claims to know where Kolkata's airport and its three
+big stations are, and a geofence dropped on a guessed spot breaks trip start and end for everyone who
+uses it. Add yours from **Transport → Places** with coordinates off the map.
+
+### Now, or later
+
+Two buttons at the top of the booking form, not a convention about leaving the time blank:
+
+- **Right now** — the first car that comes free. `p_asap` is sent and `scheduled_time` is set from the
+  **server's** clock. This matters more than it sounds: the guest most likely to want a car this
+  second is the one who has just stepped off a fourteen-hour flight, whose handset's idea of the time
+  is frequently wrong and occasionally in the wrong country. The ride carries `is_asap`, so the
+  dispatch board says *asked for a car now* and the rides table marks it **ASAP**, rather than the
+  family having to infer it from a scheduled time that happens to be close to the created time.
+- **Book for later** — the datetime picker, in Kolkata wall-clock, exactly as before.
+
+**An ASAP request that ends up queued rolls its own clock forward.** `dispatch_ride` moves
+`scheduled_time` up to `now()` on each attempt while such a ride is still waiting, because
+`transport_supply` asks `driver_on_duty(driver, scheduled_time)` — so a request queued at four in the
+morning would otherwise still be hunting for drivers rostered at four when it is nine o'clock, and the
+whole morning shift would be invisible to it. **Only ASAP rides.** A guest who booked eleven and is
+still waiting at one has a request we are failing, not a request that now means one o'clock, and
+quietly rewriting what they asked for is worse than failing it. The 24-hour deadline does not move
+either way: it runs from `queued_at`, which is pinned.
+
+### When there is no car: the queue
+
+A request we cannot serve is no longer refused. It is created `PENDING_DISPATCH` with `queued_at`
+stamped, it appears in the family's **dispatch queue**, `redispatch_due_rides()` retries it every
+minute the Transport tab is open, and the guest is told plainly that they are waiting and until when.
+
+This is a deliberate reversal. Until `20260925`, `rsvp_ride_request` checked supply up front and raised
+one of four exceptions — no car that day, everything booked within 90 minutes, the biggest car too
+small, nobody rostered at that hour. Every one of those described something a queue answers better: the
+guest was being told to come back and try a different hour for a car the family could simply hire or
+assign by hand. Being told *no* by a web page at four in the morning is not better than being told
+*we're looking*.
+
+**The form still warns.** `transport_nearby_drivers` is unchanged and the card still says when nothing
+is free — but it now reads *"you can still book, the request joins the queue"*, and the Book button is
+no longer disabled. It changes its label instead: **Send a car now**, **Book my cab**, or **Join the
+queue**. Turning a rejection into a warning is the whole change; the guest keeps the information and
+loses the dead end.
+
+**What still refuses,** because waiting cannot fix any of it: booking not open for the wedding, the
+same point as pickup and drop-off, a point belonging to another wedding, a time in the past (with
+fifteen minutes of slack for a phone's own opinion of the clock), more than a year out, and the
+six-open-rides cap.
+
+### Giving up after 24 hours
+
+`expire_stale_rides()` cancels two kinds of stuck ride, as `SYSTEM`, each with its own reason on the
+record:
+
+1. **A request that waited the full window.** `queued_at + ride_queue_ttl()` — 24 hours, defined in one
+   place so the sweep, the stamp and the sentence the guest reads cannot disagree about the number.
+   The guest is pushed *"We couldn't find you a car"*, and the family *"A cab request expired
+   unserved"*, because they are the ones who can still put it right with a telephone call.
+2. **A trip nobody ever ended.** Any ride still `SCHEDULED`, `EN_ROUTE` or `IN_PROGRESS` more than 24
+   hours after `coalesce(start_time, scheduled_time)`. A driver who forgets to tap *End trip* otherwise
+   leaves a ride in progress for ever, on their own runsheet and on the board.
+
+The clock is stamped by the `rides_stamp_lifecycle` trigger rather than by each writer, so no path can
+forget it — including the Transport tab's raw `UPDATE` through the `rides_update` policy, and
+`admin_assign_ride(ride, null)`, which hands a trip back to auto-dispatch and must re-queue it. The
+rule is **the earlier of the two stamps wins**: `redispatch_due_rides` re-writes every queued ride once
+a minute, so a trigger that let a writer move the stamp *forward* would push the deadline out of reach
+once a minute and make the request immortal. A queued ride that is then cancelled keeps `queued_at`, so
+the record still shows how long it waited.
+
+**There is still no cron on this project**, and that has not changed as a matter of principle — it is
+scheduled where it can be. The migration creates `pg_cron` and schedules the sweep every 15 minutes
+*if the extension can be had*, inside its own exception block so a project whose role cannot create
+extensions still applies the file (it says so with a `NOTICE`). Either way the sweep also runs from
+three paths that are already polled:
+
+| Path | Cadence | Expires | Re-dispatches |
+| --- | --- | --- | --- |
+| `transport_housekeeping` (pg_cron) | every 15 min, where available | everything | everything, 20 at a time |
+| `redispatch_due_rides` | every 60s while Transport is open | the family's own wedding | that wedding |
+| `transport_booking_window` | every 120s while any invitation is open | that guest's wedding | **that guest's own rides only** |
+| `rsvp_ride_request` | every booking | that guest's wedding | the new ride |
+
+The third row is the one that matters, and it does two jobs rather than one. It is the only heartbeat
+that exists with nobody in the family having a browser open — and the guest waiting on a queued car at
+the airport is the one person guaranteed to be awake and refreshing. So their own poll both expires
+what has run out of time and **retries their own waiting requests**, which is what makes the queue
+work at all on a project with no `pg_cron` and nobody watching a screen.
+
+It re-dispatches *their own rides only*, capped at the six-ride limit. This runs on the anon path, and
+a poll that re-dispatched the whole wedding would let one open invitation drive the fleet.
+
+It is why `transport_booking_window` is `VOLATILE` rather than `STABLE` — a `STABLE` function cannot
+write — and the sweep sits *before* its `booking_enabled` early return, because a request queued before
+the family closed booking still has to time out.
+
+`dispatch_queued_rides` is bounded at the twenty oldest per pass, so a poll can never turn into a long
+transaction however badly a fleet has been set up. It and `transport_housekeeping` are internal: never
+granted, reached only from the definer functions above and from the scheduled job.
+
 ### When a guest can book
 
 It is one switch — **Events → What guests can do → Book a cab** — and it lives on the wedding as
@@ -902,15 +1049,14 @@ side: the day had to fall inside a window derived from the ceremony dates (or ha
 day had to carry a hired car with a rostered driver. A family who had set none of it wondered aloud why
 nobody could book a cab. The date half of that is gone.
 
-**The car half stays.** `rsvp_ride_request` still refuses a booking it could never have served, and says
-which of four things is wrong rather than falling back on one vague sentence:
+**The car half is gone too, as of `20260925`.** `rsvp_ride_request` used to refuse a booking it could
+not serve and say which of four things was wrong — no car on the road that day, everything booked
+within 90 minutes, the biggest car too small, nobody rostered at that hour. All four are now the
+**queue** instead: see *When there is no car* above. The form still shows the same four facts as
+warnings, so the guest can re-pick a slot that would get them a car straight away, but none of them
+stops the booking.
 
-- no vehicle on hire with a rostered driver on that **day** at all;
-- every car already booked within 90 minutes of that **time**;
-- the biggest car on the road at that hour being too small for the party;
-- nobody rostered at that hour — in which case it names the hours that *are* covered.
-
-It also refuses a time in the past (with fifteen minutes of slack for a phone's own opinion of the
+It still refuses a time in the past (with fifteen minutes of slack for a phone's own opinion of the
 clock) and anything more than a year out — both of which the old window used to rule out by accident.
 
 `transport_booking_window(token)` tells the guest's form all of it: whether booking is on at all, the
@@ -943,7 +1089,8 @@ five-minute floor so the card never promises the impossible.
 
 ### Calling the car off
 
-A guest can cancel while the ride is `PENDING_DISPATCH`, `SCHEDULED` or `EN_ROUTE`. That last one is the
+A guest can cancel while the ride is `PENDING_DISPATCH`, `SCHEDULED` or `EN_ROUTE` — the first of
+those covers a request still waiting in the queue, where the button reads *Cancel this request*. That last one is the
 one that matters: a delayed flight or a lift from someone else almost always turns up *after* the driver
 has tapped "I'm on my way", and until 20260916 the button simply disappeared at that point, leaving the
 telephone as the only option.
@@ -982,17 +1129,18 @@ coming for them and nothing else — not a driver's whereabouts between jobs, an
 ride. Verified both ways.
 
 Nothing on the board above reaches the guest portal. The nearest a guest gets is the aggregate from
-`transport_nearby_drivers` — how many cars, the nearest to the nearest half-kilometre, a rough ETA — and
-when that answer is **zero** the Book button is now disabled rather than left to fail on submit.
-`rsvp_ride_request` refused it either way; disabling the button is what turns a rejection into a slot
-the guest can simply re-pick. A null answer means "we couldn't ask", never "nothing free", so an older
-database or a failed call never blocks a booking.
+`transport_nearby_drivers` — how many cars, the nearest to the nearest half-kilometre, a rough ETA. When
+that answer is **zero** the card says so and the Book button changes its label to **Join the queue**;
+it was briefly disabled instead, back when `rsvp_ride_request` would have refused the submit anyway.
+A null answer means "we couldn't ask", never "nothing free", so an older database or a failed call
+never changes what the button does.
 
 ### Setting it up
 
 1. Vendors tab → add the cab company as a **Transport** vendor with its cost.
-2. Transport → **Places** → *Add airport & stations* seeds Kolkata's four hubs; add your hotels and
-   venues with coordinates (long-press the spot in Google Maps and copy the two numbers).
+2. Transport → **Places** → *Add airport & stations* seeds Kolkata's four hubs; add your bus stands,
+   hotels and venues with coordinates (long-press the spot in Google Maps and copy the two numbers).
+   Bus stands are not seeded on purpose — a geofence on a guessed spot breaks trip start and end.
 3. Transport → **Fleet** → add each car, link it to that vendor, set hire dates and seats.
 4. Transport → **Drivers** → add each driver against a car with a PIN, then send them their link and
    their PIN as two separate messages.

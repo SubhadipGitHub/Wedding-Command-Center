@@ -8,7 +8,7 @@
 // to the transport vendor, the same way room_bookings links to its
 // accommodation vendor.
 
-export type LocationType = "AIRPORT" | "STATION" | "HOTEL" | "VENUE" | "OTHER";
+export type LocationType = "AIRPORT" | "STATION" | "BUS_STAND" | "HOTEL" | "VENUE" | "OTHER";
 
 export type RideStatus =
   | "PENDING_DISPATCH"
@@ -105,6 +105,17 @@ export type Ride = {
   cancelled_by?: CancelledBy | null;
   cancelled_by_user_id?: string | null;
   cancelled_reason?: string | null;
+  /** The guest asked for a car *now* rather than naming a time. Not the same
+      claim as `scheduled_time ≈ created_at`: a dispatcher raising a ride for
+      the next ten minutes has not made an ASAP booking. Absent until 20260925. */
+  is_asap?: boolean;
+  /** When dispatch last looked for a car and found none — i.e. when this ride
+      went into the queue. Null once a driver is on it, and left in place on a
+      cancelled ride so the record still shows how long it waited. */
+  queued_at?: string | null;
+  /** `queued_at` + 24 hours. `expire_stale_rides()` cancels the request then,
+      as SYSTEM, with a reason. */
+  queue_expires_at?: string | null;
 };
 
 /**
@@ -193,6 +204,15 @@ export type GuestRide = {
       driver" and "Ramesh has confirmed" are different promises, and the guest
       at arrivals is the one who can tell. Absent until 20260919. */
   driver_accepted?: boolean;
+  /** They asked for a car now rather than naming a time. Absent until 20260925. */
+  is_asap?: boolean;
+  /** Waiting for a car that isn't free yet. Null means a driver is on it (or
+      this is an older database, where a PENDING_DISPATCH ride is the same
+      thing without the timestamp). */
+  queued_at?: string | null;
+  /** When we stop trying. The tab shows it, because a guest sitting at
+      arrivals is owed the deadline rather than an indefinite "looking…". */
+  queue_expires_at?: string | null;
 };
 
 /** One row of driver_manifest. Note: no PIN — the guest reads that out. */
@@ -225,6 +245,46 @@ export type ManifestRide = {
   cancelled_by?: CancelledBy | null;
 };
 
+/**
+ * What `rsvp_ride_request` answers with since 20260925. It used to return a
+ * bare ride id, which could not express the thing the form most needs to say:
+ * whether a car was found, or whether the request is waiting in the queue and
+ * until when.
+ */
+export type RideRequestResult = {
+  ride_id: string;
+  status: RideStatus;
+  queued: boolean;
+  queue_expires_at: string | null;
+};
+
+/** Mirrors `ride_queue_ttl()`. A queued request that never finds a car is
+    cancelled server-side this long after it was queued. */
+export const RIDE_QUEUE_HOURS = 24;
+
+/**
+ * A ride with no driver yet. On a database without 20260925 there is no
+ * `queued_at`, and `PENDING_DISPATCH` alone means the same thing — so the
+ * status is the fallback rather than the timestamp being required.
+ */
+export function isQueued(r: Pick<GuestRide, "status" | "queued_at">): boolean {
+  return r.status === "PENDING_DISPATCH" && r.queued_at !== null;
+}
+
+/** "23 hours", "40 minutes", "less than a minute" — how long is left before a
+    queued request is given up on. Null once the deadline has passed, because
+    "0 minutes left" is a sentence nobody should read. */
+export function timeLeftUntil(iso: string | null | undefined, at: Date = new Date()): string | null {
+  if (!iso) return null;
+  const ms = new Date(iso).getTime() - at.getTime();
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  const mins = Math.floor(ms / 60000);
+  if (mins < 1) return "less than a minute";
+  if (mins < 60) return `${mins} minute${mins === 1 ? "" : "s"}`;
+  const hours = Math.round(mins / 60);
+  return `${hours} hour${hours === 1 ? "" : "s"}`;
+}
+
 export const RIDE_STATUS_LABELS: Record<RideStatus, string> = {
   PENDING_DISPATCH: "Finding a driver",
   SCHEDULED: "Driver assigned",
@@ -237,6 +297,7 @@ export const RIDE_STATUS_LABELS: Record<RideStatus, string> = {
 export const LOCATION_TYPE_LABELS: Record<LocationType, string> = {
   AIRPORT: "Airport",
   STATION: "Railway station",
+  BUS_STAND: "Bus stand",
   HOTEL: "Hotel",
   VENUE: "Venue",
   OTHER: "Other",
