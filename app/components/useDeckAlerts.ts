@@ -30,6 +30,10 @@ type AlertRide = {
       escalate and the acceptance rules below simply never fire. */
   accepted_at?: string | null;
   assigned_at?: string | null;
+  /** Who called it off. Only ever read on a cancellation, and only to tell a
+      request that ran out of time in the queue from a car somebody called
+      back — the family are the ones who could have prevented the first. */
+  cancelled_by?: string | null;
 };
 
 type AlertGuest = {
@@ -84,7 +88,9 @@ export function useDeckAlerts({
     if (!eventId) return;
     const { data, error } = await supabase
       .from("rides")
-      .select("ride_id,status,override_status,driver_id,scheduled_time,accepted_at,assigned_at")
+      .select(
+        "ride_id,status,override_status,driver_id,scheduled_time,accepted_at,assigned_at,cancelled_by"
+      )
       .eq("event_id", eventId);
     // A project without the transport migrations, or a viewer without read
     // access, simply never produces an alert. Nothing to say on screen.
@@ -165,6 +171,17 @@ export function useDeckAlerts({
           };
         }
         if (r.status === "CANCELLED") {
+          // A request the sweep gave up on after 24 hours in the queue. Worth
+          // separating, and worth the louder tone: nobody chose this, and it
+          // is a guest who now has no car and is expecting one.
+          if (wasStatus === "PENDING_DISPATCH" && r.cancelled_by === "SYSTEM") {
+            return {
+              id: `ride:${r.ride_id}:cancelled`,
+              title: "A cab request expired unserved",
+              body: `${when} · no car ever came free. They've been told — ring them if you can help.`,
+              tone: "alert",
+            };
+          }
           return {
             id: `ride:${r.ride_id}:cancelled`,
             title: "A cab was cancelled",

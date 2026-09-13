@@ -33,9 +33,11 @@ import {
   formatShift,
   formatShiftDate,
   formatSince,
+  timeLeftUntil,
   CANCELLED_BY_LABELS,
   isFixFresh,
   istToday,
+  RIDE_QUEUE_HOURS,
   LOCATION_TYPE_LABELS,
   navigationUrl,
   nextShiftAfter,
@@ -69,6 +71,7 @@ import {
   Copy,
   Crosshair,
   ExternalLink,
+  Hourglass,
   Loader2,
   MapPin,
   MessageCircle,
@@ -128,7 +131,7 @@ type Props = {
 };
 
 const PAGE_SIZE = 25;
-const LOCATION_TYPES: LocationType[] = ["AIRPORT", "STATION", "HOTEL", "VENUE", "OTHER"];
+const LOCATION_TYPES: LocationType[] = ["AIRPORT", "STATION", "BUS_STAND", "HOTEL", "VENUE", "OTHER"];
 
 export default function TransportTab({
   eventId,
@@ -1306,7 +1309,7 @@ export default function TransportTab({
                   >
                     <div style={{ fontSize: 13.5, minWidth: 0 }}>
                       <strong>{guestById[r.requested_by_guest_id || ""]?.name || "Guest"}</strong>{" "}
-                      · {formatRideTime(r.scheduled_time)}
+                      · {r.is_asap ? "asked for a car now" : formatRideTime(r.scheduled_time)}
                       <div style={{ color: "var(--color-text-muted)", marginTop: 3 }}>
                         {locationById[r.pickup_location_id || ""]?.name || "—"} →{" "}
                         {locationById[r.dropoff_location_id || ""]?.name || "—"}
@@ -1320,6 +1323,32 @@ export default function TransportTab({
                       {r.status === "PENDING_DISPATCH" && (
                         <div style={{ color: "var(--color-danger-fg)", marginTop: 4 }}>
                           No driver was free — add a vehicle, free someone up, or assign by hand.
+                          {/* The deadline, because the guest has been given it
+                              and this is the only screen that can beat it. A
+                              request nobody acts on is cancelled server-side
+                              after 24 hours and the guest is told so. */}
+                          {r.queued_at && (
+                            <div
+                              style={{
+                                color: "var(--color-text-muted)",
+                                marginTop: 3,
+                                display: "flex",
+                                gap: 5,
+                                alignItems: "flex-start",
+                              }}
+                            >
+                              <Hourglass size={12} style={{ marginTop: 2, flexShrink: 0 }} />
+                              <span>
+                              Waiting {formatSince(r.queued_at, new Date(nowMs))}
+                              {timeLeftUntil(r.queue_expires_at, new Date(nowMs))
+                                ? ` — cancelled automatically in ${timeLeftUntil(
+                                    r.queue_expires_at,
+                                    new Date(nowMs)
+                                  )} unless it gets a car.`
+                                : ` — past its ${RIDE_QUEUE_HOURS}-hour limit; the next sweep cancels it.`}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       )}
                       {/* Given to somebody who hasn't confirmed. Their console
@@ -1439,7 +1468,23 @@ export default function TransportTab({
                     const v = vehicleById[r.vehicle_id || ""];
                     return (
                       <tr key={r.ride_id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                        <td style={td}>{formatRideTime(r.scheduled_time)}</td>
+                        <td style={td}>
+                          {formatRideTime(r.scheduled_time)}
+                          {r.is_asap && (
+                            <span
+                              style={{
+                                marginLeft: 6,
+                                fontSize: 11,
+                                fontWeight: 600,
+                                letterSpacing: 0.3,
+                                color: "var(--color-primary)",
+                              }}
+                              title="The guest asked for a car straight away, rather than naming a time"
+                            >
+                              ASAP
+                            </span>
+                          )}
+                        </td>
                         <td style={td}>
                           {guestById[r.requested_by_guest_id || ""]?.name || "—"}
                           <div style={{ color: "var(--color-text-muted)", fontSize: 12 }}>

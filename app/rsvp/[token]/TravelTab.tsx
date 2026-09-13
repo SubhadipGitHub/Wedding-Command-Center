@@ -8,23 +8,31 @@ import DriverPhoto from "../../components/DriverPhoto";
 import {
   formatRideTime,
   formatShiftDate,
+  isQueued,
   istLocalDate,
   istLocalToIso,
   istToday,
   navigationUrl,
   rideStatusColors,
+  timeLeftUntil,
+  LOCATION_TYPE_LABELS,
+  RIDE_QUEUE_HOURS,
   RIDE_STATUS_LABELS,
   shiftDate,
   type AuthorizedLocation,
   type BookingWindow,
   type GuestRide,
+  type LocationType,
   type NearbyDrivers,
+  type RideRequestResult,
 } from "../../../lib/transport";
 import {
   AlertCircle,
+  CalendarClock,
   Car,
   CheckCircle2,
   Clock,
+  Hourglass,
   Loader2,
   MapPin,
   Navigation,
@@ -32,6 +40,7 @@ import {
   Plus,
   Radio,
   X,
+  Zap,
 } from "lucide-react";
 
 // Leaflet reaches for `window` on import, so the map can never be part of the
@@ -91,6 +100,13 @@ const btnPrimary: React.CSSProperties = {
   justifyContent: "center",
   gap: 8,
 };
+// Where a guest arrives, and everywhere else we are allowed to drive. The
+// split is the whole shape of this page: an out-of-station guest is almost
+// always coming from one of the first three and going to one of the rest —
+// and going home is the same journey backwards.
+const ARRIVAL_TYPES: LocationType[] = ["AIRPORT", "STATION", "BUS_STAND"];
+const PLACE_ORDER: LocationType[] = [...ARRIVAL_TYPES, "HOTEL", "VENUE", "OTHER"];
+
 const rideCard: React.CSSProperties = {
   border: "1px solid var(--color-border)",
   borderRadius: "var(--radius-md)",
@@ -147,12 +163,22 @@ export default function TravelTab({
 
   // request form
   const [showForm, setShowForm] = useState(false);
+  // "now" is a car as soon as one comes free, and the server's own clock
+  // decides what now means — a phone at the end of a fourteen-hour flight has
+  // its own opinion about the time and sometimes about the time zone.
+  const [mode, setMode] = useState<"now" | "later">("later");
   const [pickup, setPickup] = useState("");
   const [dropoff, setDropoff] = useState("");
   const [when, setWhen] = useState("");
   const [party, setParty] = useState(1);
   const [ref, setRef] = useState("");
   const [saving, setSaving] = useState(false);
+  // What the booking itself answered. A queued request looks identical to a
+  // served one until the next poll comes back, and the difference is the whole
+  // thing the guest wants to know. Keyed by ride, because the clearing rule
+  // below has to tell "the poll hasn't returned yet" from "a car was found".
+  const [justQueued, setJustQueued] =
+    useState<{ rideId: string; expiresAt: string | null } | null>(null);
 
   // live tracking
   const [driverPos, setDriverPos] = useState<Record<string, LatLng>>({});
@@ -173,6 +199,24 @@ export default function TravelTab({
 
   const trackable = useMemo(() => rides.filter((r) => r.can_track), [rides]);
 
+  // The "you're in the queue" banner answers the button they just pressed, so
+  // it goes the moment that answer stops being the news: a car was found, or
+  // they have opened the form to ask for another.
+  //
+  // The ride being *missing* from the list is deliberately not a reason to
+  // clear it. `reloadRides()` is asynchronous, so for the second or so after
+  // the booking the list is still the one from before it — and a rule that
+  // cleared on absence would take the banner down before it was ever seen.
+  useEffect(() => {
+    if (!justQueued) return;
+    if (showForm) {
+      setJustQueued(null);
+      return;
+    }
+    const mine = rides.find((r) => r.ride_id === justQueued.rideId);
+    if (mine && !isQueued(mine)) setJustQueued(null);
+  }, [showForm, rides, justQueued]);
+
   // The bounds the date picker enforces. The database enforces them again on
   // submit — this is only so a guest isn't offered a date that will be refused.
   // No longer the wedding's own transport window: that gated guests on dates
@@ -187,10 +231,25 @@ export default function TravelTab({
     [bookingWindow]
   );
 
+  const arrivalPoints = useMemo(
+    () => locations.filter((l) => ARRIVAL_TYPES.includes(l.type)),
+    [locations]
+  );
+  const otherPoints = useMemo(
+    () => locations.filter((l) => !ARRIVAL_TYPES.includes(l.type)),
+    [locations]
+  );
+
   // A date inside the window that still has no car on it — hire dates ran out,
   // or nobody is rostered. Worth saying, because from the guest's side the two
   // look identical and only one of them is their mistake.
-  const chosenDate = istLocalDate(when);
+  //
+  // Since 20260925 this warns rather than blocks: a request we cannot serve
+  // today goes into the queue, the family see it on their dispatch board, and
+  // it is theirs to fix by hiring another car or ringing the guest. Being told
+  // "no" by a web page at one in the morning is not better than being told
+  // "we're looking".
+  const chosenDate = mode === "now" ? null : istLocalDate(when);
   const dateUnserved =
     !!chosenDate && bookableDates.size > 0 && !bookableDates.has(chosenDate);
 
@@ -204,11 +263,14 @@ export default function TravelTab({
     !!bookingWindow && bookingOpen && (bookingWindow.bookable_dates || []).length === 0;
 
   // The right day, but no driver on duty with a big enough car at that hour.
-  // `rsvp_ride_request` refuses this too — checking here as well is what turns
-  // a rejected submit into a slot the guest can simply re-pick. A null `nearby`
-  // is "we couldn't ask", never "nothing free", so it must not block anything.
+  // A null `nearby` is "we couldn't ask", never "nothing free".
+  //
+  // This used to disable the Book button, because `rsvp_ride_request` would
+  // refuse the submit anyway. It no longer refuses — so this is now the honest
+  // warning that the request will wait rather than a reason not to make it.
   const noneFree = !checkingNearby && !!nearby && nearby.available_count === 0;
-  const cannotBook = dateUnserved || noneFree || noServableDays;
+  /** Booking this will join the queue rather than get a car straight away. */
+  const willQueue = dateUnserved || noneFree || noServableDays;
 
   // Named in full up to eight days, then as a range — a wedding week reads as
   // a list, a fortnight-long hire would otherwise be a wall of dates.
@@ -222,7 +284,10 @@ export default function TravelTab({
   // Nearby cars, refreshed when the pickup point or the time changes. Debounced
   // because `when` fires on every keystroke inside the datetime input.
   useEffect(() => {
-    const whenIso = istLocalToIso(when);
+    // In "now" mode there is no picker to read, so ask about this moment. The
+    // value is only ever used to decide what the card says — the booking sends
+    // `p_asap` and lets the server pick the instant.
+    const whenIso = mode === "now" ? new Date().toISOString() : istLocalToIso(when);
     if (!showForm || !bookingOpen || !pickup || !whenIso) {
       setNearby(null);
       return;
@@ -246,7 +311,7 @@ export default function TravelTab({
       clearTimeout(t);
       setCheckingNearby(false);
     };
-  }, [showForm, bookingOpen, pickup, when, party, token]);
+  }, [showForm, bookingOpen, mode, pickup, when, party, token]);
 
   // Poll the driver's position for any ride that is actually under way. The
   // RPC itself refuses outside that window, so there is nothing to leak here.
@@ -284,6 +349,7 @@ export default function TravelTab({
     e.preventDefault();
     setSaving(true);
     setError(null);
+    const asap = mode === "now";
     const { data, error: rpcError } = await supabase.rpc("rsvp_ride_request", {
       p_token: token,
       p_pickup: pickup,
@@ -292,9 +358,13 @@ export default function TravelTab({
       // says and what the whole app runs on. `new Date(value)` would resolve
       // it against the guest's own device zone instead, so a guest booking
       // from London used to send a time five and a half hours out.
-      p_when: istLocalToIso(when),
+      //
+      // Ignored entirely when `p_asap` is set: "now" is the server's now, not
+      // the handset's.
+      p_when: asap ? null : istLocalToIso(when),
       p_party: party,
       p_ref: ref || null,
+      p_asap: asap,
     });
     setSaving(false);
 
@@ -302,10 +372,18 @@ export default function TravelTab({
       setError(rpcError.message);
       return;
     }
-    if (!data) {
+    // One row since 20260925, a bare uuid before it. Both mean the booking
+    // was taken; only the row can say whether a car was actually found.
+    const result = (Array.isArray(data) ? data[0] : data) as RideRequestResult | string | null;
+    if (!result) {
       setError("We couldn't book that — please check the details and try again.");
       return;
     }
+    setJustQueued(
+      typeof result === "string" || !result.queued
+        ? null
+        : { rideId: result.ride_id, expiresAt: result.queue_expires_at }
+    );
     setShowForm(false);
     setPickup("");
     setDropoff("");
@@ -325,6 +403,8 @@ export default function TravelTab({
     const ok = window.confirm(
       onTheWay
         ? `${r.driver_name || "Your driver"} is already on the way. Cancel anyway? We'll let them know.`
+        : isQueued(r)
+        ? "Take this request out of the queue?"
         : "Cancel this cab?"
     );
     if (!ok) return;
@@ -341,6 +421,9 @@ export default function TravelTab({
     else if (data === false)
       setError("That cab couldn't be cancelled — your driver may have already started the trip.");
     else onSelfCancel(r.ride_id);
+    // Cancelling takes the ride out of the list entirely, which the effect
+    // above deliberately does not read as an answer — so say so here.
+    if (justQueued?.rideId === r.ride_id) setJustQueued(null);
     reloadRides();
   }
 
@@ -372,35 +455,155 @@ export default function TravelTab({
         </div>
       )}
 
-      {bookingOpen && rides.length === 0 && !showForm && (
-        <div
+      {/* What this page is for, and who it is for. It stays whether or not the
+          guest already has a car coming: a link shared with somebody who has
+          been given access ought to explain itself, and the one moment nobody
+          reads an introduction is the moment they are standing at arrivals
+          with a suitcase. The three bullets describe the booking form, so
+          they go when the form does — a page that explains at length how to
+          do something it will not let you do is worse than one that says
+          nothing. */}
+      <div
+        style={{
+          padding: "16px 18px",
+          background: "var(--color-surface-alt)",
+          border: "1px solid var(--color-border)",
+          borderRadius: "var(--radius-md)",
+          marginBottom: 18,
+        }}
+      >
+        <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 8 }}>
+          <Car size={20} style={{ color: "var(--color-primary)", flexShrink: 0 }} />
+          <h2 style={{ fontFamily: "var(--font-heading)", fontSize: 18, margin: 0 }}>
+            Your travel to and from the wedding
+          </h2>
+        </div>
+        <p style={{ color: "var(--color-text-muted)", fontSize: 14.5, margin: "0 0 10px", lineHeight: 1.55 }}>
+          This page is for guests travelling in from out of town. One of the wedding cars will
+          collect you from the <strong>airport, the railway station or the bus stand</strong> and
+          take you to your hotel or the venue — and the same for the journey home, or between any
+          two of the approved places. There is nothing to pay: the family has arranged the cars.
+          {!bookingOpen &&
+            " Booking is closed just now, so the car below was arranged for you — ring the family if anything changes."}
+        </p>
+
+        {/* The approved places, named. "Approved places" on its own is a rule
+            the guest cannot check; this is the same rule they can read. */}
+        {locations.length > 0 && (
+          <details style={{ marginBottom: 10 }}>
+            <summary
+              style={{
+                cursor: "pointer",
+                fontSize: 13,
+                fontWeight: 600,
+                color: "var(--color-primary)",
+              }}
+            >
+              Where we can take you ({locations.length} place{locations.length === 1 ? "" : "s"})
+            </summary>
+            <div style={{ marginTop: 8, fontSize: 13, color: "var(--color-text-muted)" }}>
+              {PLACE_ORDER
+                .map((t) => [t, locations.filter((l) => l.type === t)] as const)
+                .filter(([, ls]) => ls.length > 0)
+                .map(([t, ls]) => (
+                  <div key={t} style={{ marginBottom: 5 }}>
+                    <span style={{ fontWeight: 600 }}>{LOCATION_TYPE_LABELS[t]}:</span>{" "}
+                    {ls.map((l) => l.name).join(", ")}
+                  </div>
+                ))}
+              <div style={{ color: "var(--color-text-faint)", marginTop: 7 }}>
+                Somewhere else you need to get to? Ask the family — they can send a car anywhere;
+                this page only covers the places set up in advance.
+              </div>
+            </div>
+          </details>
+        )}
+        {bookingOpen && (
+        <ul
           style={{
-            textAlign: "center",
-            padding: "26px 20px",
-            background: "var(--color-surface-alt)",
-            border: "1px solid var(--color-border)",
-            borderRadius: "var(--radius-md)",
-            marginBottom: 18,
+            listStyle: "none",
+            margin: 0,
+            padding: 0,
+            display: "flex",
+            flexDirection: "column",
+            gap: 7,
+            fontSize: 13.5,
+            color: "var(--color-text-muted)",
           }}
         >
-          <Car size={26} style={{ color: "var(--color-primary)" }} />
-          <h2 style={{ fontFamily: "var(--font-heading)", fontSize: 19, margin: "10px 0 6px" }}>
-            Need a cab from the airport or station?
-          </h2>
-          <p style={{ color: "var(--color-text-muted)", fontSize: 14.5, margin: 0 }}>
-            Tell us when you land and we&apos;ll have one of the wedding cars waiting for you.
-          </p>
+          <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+            <Zap size={14} style={{ marginTop: 2, flexShrink: 0, color: "var(--color-primary)" }} />
+            <span>
+              <strong>Now or later.</strong> Ask for a car straight away, or book one for the time
+              your flight or train gets in.
+            </span>
+          </li>
+          <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+            <Hourglass size={14} style={{ marginTop: 2, flexShrink: 0, color: "var(--color-primary)" }} />
+            <span>
+              <strong>Nothing free? You join the queue.</strong> We keep looking and tell you the
+              moment a car is yours. If none comes free within {RIDE_QUEUE_HOURS} hours the request
+              is cancelled on its own and we&apos;ll let you know, so you are never left waiting on
+              a car that isn&apos;t coming.
+            </span>
+          </li>
+          <li style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+            <CheckCircle2 size={14} style={{ marginTop: 2, flexShrink: 0, color: "var(--color-primary)" }} />
+            <span>
+              <strong>You&apos;ll know your driver.</strong> Their name, photo, car and number appear
+              here, along with a 4-digit PIN you read out to them — and you can follow the car on a
+              map once it sets off.
+            </span>
+          </li>
+        </ul>
+        )}
+      </div>
+
+      {/* Just booked, and nobody was free. Said here rather than left to the
+          ride card alone, because this is the answer to the button they have
+          only this second pressed. */}
+      {justQueued !== null && (
+        <div
+          style={{
+            display: "flex",
+            gap: 9,
+            alignItems: "flex-start",
+            background: "var(--color-warning-bg)",
+            color: "var(--color-warning-fg)",
+            padding: "12px 14px",
+            borderRadius: "var(--radius-sm)",
+            fontSize: 13.5,
+            marginBottom: 16,
+          }}
+        >
+          <Hourglass size={15} style={{ marginTop: 1, flexShrink: 0 }} />
+          <span>
+            <strong>You&apos;re in the queue.</strong> No car was free just then, so we&apos;ve kept
+            your request and we&apos;re still looking. You&apos;ll be told as soon as one is yours.
+            {timeLeftUntil(justQueued.expiresAt) &&
+              ` If nothing comes free in the next ${timeLeftUntil(
+                justQueued.expiresAt
+              )}, we'll cancel it and tell you.`}
+          </span>
         </div>
       )}
 
       {rides.map((r) => {
         const colors = rideStatusColors(r.status);
         const pos = driverPos[r.ride_id];
+        const waiting = isQueued(r);
+        const waitLeft = timeLeftUntil(r.queue_expires_at);
         return (
           <div key={r.ride_id} style={rideCard}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 10, marginBottom: 10 }}>
               <div style={{ fontFamily: "var(--font-heading)", fontSize: 17 }}>
-                {formatRideTime(r.scheduled_time)}
+                {r.is_asap && (
+                  <Zap
+                    size={14}
+                    style={{ verticalAlign: "-1px", marginRight: 5, color: "var(--color-primary)" }}
+                  />
+                )}
+                {r.is_asap ? "As soon as possible" : formatRideTime(r.scheduled_time)}
               </div>
               <span className="ride-pill" style={{ background: colors.bg, color: colors.fg }}>
                 {r.can_track && <Radio size={11} />}
@@ -493,6 +696,9 @@ export default function TravelTab({
             ) : (
               <div
                 style={{
+                  display: "flex",
+                  gap: 8,
+                  alignItems: "flex-start",
                   background: "var(--color-warning-bg)",
                   color: "var(--color-warning-fg)",
                   borderRadius: "var(--radius-sm)",
@@ -501,7 +707,24 @@ export default function TravelTab({
                   marginBottom: 12,
                 }}
               >
-                We&apos;re finding a driver for you — check back shortly.
+                <Hourglass size={15} style={{ marginTop: 1, flexShrink: 0 }} />
+                {/* Two genuinely different situations wore the same sentence
+                    before. "Check back shortly" is fine while dispatch is
+                    picking a car; a guest who has been waiting since midnight
+                    for a car that may never come is owed the deadline. */}
+                <span>
+                  {waiting ? (
+                    <>
+                      <strong>Waiting for a car.</strong> None is free yet — we&apos;re still
+                      looking and you&apos;ll be told the moment one is yours.
+                      {waitLeft
+                        ? ` If nothing comes free in the next ${waitLeft}, we'll cancel this and tell you.`
+                        : " We're about to give up on this one and let you know."}
+                    </>
+                  ) : (
+                    <>We&apos;re finding a driver for you — check back shortly.</>
+                  )}
+                </span>
               </div>
             )}
 
@@ -594,7 +817,11 @@ export default function TravelTab({
                 }}
               >
                 <X size={13} />{" "}
-                {r.status === "EN_ROUTE" ? "Cancel — my driver is on the way" : "Cancel this cab"}
+                {r.status === "EN_ROUTE"
+                  ? "Cancel — my driver is on the way"
+                  : waiting
+                  ? "Cancel this request"
+                  : "Cancel this cab"}
               </button>
             )}
           </div>
@@ -615,6 +842,37 @@ export default function TravelTab({
             Book a cab
           </h3>
 
+          {/* When do you want it. Two buttons rather than a "leave blank for
+              now" convention, because the two are genuinely different requests
+              and the guest should be able to see which one they are making. */}
+          <div style={field}>
+            <span style={label}>When do you need the car?</span>
+            {/* `.subtab-row` paints itself on --color-surface-alt, which is
+                also this form's own background — so it needs the lighter one
+                here or the toggle disappears into the panel. */}
+            <div
+              className="subtab-row"
+              style={{ marginTop: 0, marginBottom: 0, background: "var(--color-surface)" }}
+            >
+              <button
+                type="button"
+                className={`subtab-btn${mode === "now" ? " active" : ""}`}
+                onClick={() => setMode("now")}
+              >
+                <Zap size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                Right now
+              </button>
+              <button
+                type="button"
+                className={`subtab-btn${mode === "later" ? " active" : ""}`}
+                onClick={() => setMode("later")}
+              >
+                <CalendarClock size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                Book for later
+              </button>
+            </div>
+          </div>
+
           {noServableDays && (
             <div
               style={{
@@ -631,9 +889,10 @@ export default function TravelTab({
             >
               <AlertCircle size={15} style={{ marginTop: 1, flexShrink: 0 }} />
               <span>
-                We haven&apos;t any cars on the road yet, so we can&apos;t take a booking just now.
-                Do check back — or tell the family your arrival time and they&apos;ll sort a car out
-                for you.
+                We haven&apos;t any cars on the road yet. You can still ask — the request waits in
+                the queue and the family can see it — but nothing will be assigned until a car and
+                a driver are set up, and it is cancelled on its own after {RIDE_QUEUE_HOURS} hours.
+                Telling the family your arrival time directly is the faster route today.
               </span>
             </div>
           )}
@@ -650,11 +909,24 @@ export default function TravelTab({
               onChange={(e) => setPickup(e.target.value)}
             >
               <option value="">— select —</option>
-              {locations.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name}
-                </option>
-              ))}
+              {arrivalPoints.length > 0 && (
+                <optgroup label="Arriving at">
+                  {arrivalPoints.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {otherPoints.length > 0 && (
+                <optgroup label="Hotels and venues">
+                  {otherPoints.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </div>
 
@@ -670,53 +942,95 @@ export default function TravelTab({
               onChange={(e) => setDropoff(e.target.value)}
             >
               <option value="">— select —</option>
-              {locations
-                .filter((l) => l.id !== pickup)
-                .map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
+              {otherPoints.filter((l) => l.id !== pickup).length > 0 && (
+                <optgroup label="Hotels and venues">
+                  {otherPoints
+                    .filter((l) => l.id !== pickup)
+                    .map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                </optgroup>
+              )}
+              {/* A drop-off at the airport or station is a departure, which is
+                  every bit as much of this page's job as the arrival. */}
+              {arrivalPoints.filter((l) => l.id !== pickup).length > 0 && (
+                <optgroup label="Going home">
+                  {arrivalPoints
+                    .filter((l) => l.id !== pickup)
+                    .map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                </optgroup>
+              )}
             </select>
           </div>
 
-          <div style={field}>
-            <label style={label} htmlFor="when">
-              When do you land / arrive?
-            </label>
-            <input
-              id="when"
-              type="datetime-local"
-              style={input}
-              required
-              min={`${minDate}T00:00`}
-              max={`${maxDate}T23:59`}
-              value={when}
-              onChange={(e) => setWhen(e.target.value)}
-            />
-            <div style={{ fontSize: 12, color: "var(--color-text-faint)", marginTop: 5 }}>
-              All times are Kolkata time.
-              {servedDatesLabel && ` We have cars on the road on ${servedDatesLabel}.`}
-            </div>
-            {dateUnserved && (
-              <div
-                style={{
-                  display: "flex",
-                  gap: 7,
-                  alignItems: "flex-start",
-                  marginTop: 8,
-                  fontSize: 12.5,
-                  color: "var(--color-warning-fg)",
-                }}
-              >
-                <AlertCircle size={14} style={{ marginTop: 1, flexShrink: 0 }} />
-                <span>
-                  We have no car on the road on {formatShiftDate(chosenDate!)}. Cars run on{" "}
-                  {servedDatesLabel}.
-                </span>
+          {mode === "later" ? (
+            <div style={field}>
+              <label style={label} htmlFor="when">
+                When do you land / arrive?
+              </label>
+              <input
+                id="when"
+                type="datetime-local"
+                style={input}
+                required
+                min={`${minDate}T00:00`}
+                max={`${maxDate}T23:59`}
+                value={when}
+                onChange={(e) => setWhen(e.target.value)}
+              />
+              <div style={{ fontSize: 12, color: "var(--color-text-faint)", marginTop: 5 }}>
+                All times are Kolkata time.
+                {servedDatesLabel && ` We have cars on the road on ${servedDatesLabel}.`}
               </div>
-            )}
-          </div>
+              {dateUnserved && (
+                <div
+                  style={{
+                    display: "flex",
+                    gap: 7,
+                    alignItems: "flex-start",
+                    marginTop: 8,
+                    fontSize: 12.5,
+                    color: "var(--color-warning-fg)",
+                  }}
+                >
+                  <AlertCircle size={14} style={{ marginTop: 1, flexShrink: 0 }} />
+                  <span>
+                    We have no car on the road on {formatShiftDate(chosenDate!)} — cars run on{" "}
+                    {servedDatesLabel}. You can still ask, and your request will wait in the queue,
+                    but a day we are already driving is far more likely to get you a car.
+                  </span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div
+              style={{
+                display: "flex",
+                gap: 9,
+                alignItems: "flex-start",
+                padding: "12px 14px",
+                marginBottom: 18,
+                borderRadius: "var(--radius-sm)",
+                fontSize: 13.5,
+                background: "var(--color-surface)",
+                border: "1px solid var(--color-border)",
+                color: "var(--color-text-muted)",
+              }}
+            >
+              <Zap size={15} style={{ marginTop: 1, flexShrink: 0, color: "var(--color-primary)" }} />
+              <span>
+                We&apos;ll send the nearest car that&apos;s free, right away. If they&apos;re all out
+                just now your request waits in the queue and we&apos;ll tell you the moment one is
+                yours — you don&apos;t need to keep asking.
+              </span>
+            </div>
+          )}
 
           {maxParty > 1 && (
             <div style={field}>
@@ -753,7 +1067,7 @@ export default function TravelTab({
           {/* What is actually free near the pickup point. Aggregate only — the
               server returns no driver name, phone or position, and rounds the
               distance to the nearest half-kilometre. */}
-          {pickup && when && !dateUnserved && (nearby || checkingNearby) && (
+          {pickup && (mode === "now" || when) && (nearby || checkingNearby) && (
             <div
               style={{
                 display: "flex",
@@ -808,23 +1122,40 @@ export default function TravelTab({
                 <>
                   <Clock size={15} style={{ marginTop: 1, flexShrink: 0 }} />
                   <span>
-                    <strong>No car is free at that time</strong>, so we can&apos;t take the booking for
-                    that slot. Try an hour or two either side, or a smaller party — anything we can
-                    actually send shows up here as soon as you change the time.
+                    <strong>
+                      No car is free {mode === "now" ? "right now" : "at that time"}
+                    </strong>
+                    . You can still book — the request joins the queue, we keep looking, and you&apos;ll
+                    be told as soon as a car is yours.
+                    {mode === "later" &&
+                      " Or try an hour or two either side, or a smaller party: anything we can send straight away shows up here as soon as you change the time."}
                   </span>
                 </>
               )}
             </div>
           )}
 
-          <button
-            type="submit"
-            className="btn-anim"
-            style={{ ...btnPrimary, opacity: cannotBook ? 0.55 : 1 }}
-            disabled={saving || cannotBook}
-          >
-            {saving ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />}
-            {saving ? "Booking…" : "Book my cab"}
+          {/* Never disabled on availability any more. The button used to go
+              grey when nothing was free, because the server would have refused
+              the submit anyway; now the server queues it, and a guest at four
+              in the morning is better served by a request that waits than by a
+              button that will not press. What the label does is tell them
+              which of the two they are about to do. */}
+          <button type="submit" className="btn-anim" style={btnPrimary} disabled={saving}>
+            {saving ? (
+              <Loader2 size={16} className="spin" />
+            ) : willQueue ? (
+              <Hourglass size={16} />
+            ) : (
+              <CheckCircle2 size={16} />
+            )}
+            {saving
+              ? "Booking…"
+              : willQueue
+              ? "Join the queue"
+              : mode === "now"
+              ? "Send a car now"
+              : "Book my cab"}
           </button>
           <button
             type="button"
@@ -856,7 +1187,7 @@ export default function TravelTab({
         }}
       >
         {bookingOpen
-          ? "A driver is assigned automatically. You'll see their name, car and your PIN here as soon as they are."
+          ? `A driver is assigned automatically. You'll see their name, car and your PIN here as soon as they are — and if none is free, your request waits in the queue for up to ${RIDE_QUEUE_HOURS} hours.`
           : "The family has closed cab booking for now. Anything already booked still stands — ring them if something changes."}
       </p>
     </div>
