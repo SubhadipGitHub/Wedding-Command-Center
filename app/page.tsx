@@ -46,6 +46,7 @@ import {
   type ImportPlan,
 } from "../lib/bulkImport";
 import { BulkUploadModal, type BulkUploadResult } from "./components/BulkUploadModal";
+import { ContactImportModal } from "./components/ContactImportModal";
 import AuthScreen from "./AuthScreen";
 import PasswordField from "./PasswordField";
 import ThemeToggle from "./ThemeToggle";
@@ -129,6 +130,7 @@ import {
   Lock,
   ShieldAlert,
   Car,
+  Smartphone,
   UploadCloud,
 } from "lucide-react";
 
@@ -1187,6 +1189,7 @@ export default function Home() {
 
   // bulk upload — which list's CSV dialog is open, if any
   const [bulkUploadKind, setBulkUploadKind] = useState<"guests" | "vendors" | null>(null);
+  const [contactImportOpen, setContactImportOpen] = useState(false);
 
   // ---- search filters. `matches` lowercases the haystack once per row and
   // requires every whitespace-separated term to appear somewhere in it, so
@@ -4470,6 +4473,19 @@ export default function Home() {
               }}
             />
 
+            <ContactImportModal
+              open={contactImportOpen}
+              onClose={() => setContactImportOpen(false)}
+              guests={guests}
+              fields={GUEST_IMPORT_FIELDS}
+              ctx={importContext}
+              onApply={async (plan, onProgress) => {
+                const result = await runImport("guests", GUEST_IMPORT_FIELDS, plan, onProgress);
+                bulkUploadDone("guests", result);
+                return result;
+              }}
+            />
+
             <div style={card}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
                 <SectionHeader icon={Users} title="Guests" help="Select rows (via Actions) to bulk-edit RSVP, accommodation, side, category, out-of-station or Party. Actions → Bulk upload takes a filled-in CSV and adds or updates the whole list in one go." />
@@ -4493,7 +4509,10 @@ export default function Home() {
                         : []),
                       { label: "Export guests (CSV)", icon: Download, onClick: exportGuestsCSV },
                       ...(canEdit
-                        ? [{ label: "Bulk upload (CSV)", icon: UploadCloud, onClick: () => setBulkUploadKind("guests") }]
+                        ? [
+                            { label: "Bulk upload (CSV)", icon: UploadCloud, onClick: () => setBulkUploadKind("guests") },
+                            { label: "Import from phone (vCard)", icon: Smartphone, onClick: () => setContactImportOpen(true) },
+                          ]
                         : []),
                     ]}
                   />

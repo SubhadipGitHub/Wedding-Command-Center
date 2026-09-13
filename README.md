@@ -63,10 +63,13 @@ Two things the server tells us that the app surfaces:
 - `app/components/useDeckAlerts.ts` — the deck's own two small polls (rides, RSVPs) that feed that bell from wherever the family happens to be
 - `app/components/DriverPhoto.tsx` — the driver's face, in the three places it appears; falls back to their initials on the brand gradient
 - `app/components/BulkUploadModal.tsx` — the two-step CSV dialog behind Guests → Actions → Bulk upload and the same on Vendors: download the template, drop the filled-in file back, review row by row, then write (see "Bulk upload")
+- `app/components/ContactImportModal.tsx` — Guests → Actions → Import from phone: reads a phone's `.vcf` export in the browser and links each contact to a guest or adds them as a new one (see "Importing contacts from a phone")
 - `app/components/ui.tsx` — the modals, pagers, search boxes and dropdowns shared across tabs. `DropdownMenu` renders its panel through a portal on `<body>`, positioned `fixed` from the trigger's rect: every long table here sits in a `.scroll-x` wrapper, and `overflow-x: auto` makes the browser compute `overflow-y` to `auto` as well, so an absolutely-positioned menu on the last row was clipped at the container's edge — a `z-index` can't escape an overflow ancestor. It flips above the trigger when there's no room below and clamps to the viewport.
 - `app/layout.tsx` — root layout, font loading
 - `app/globals.css` — design tokens, animations, layout shell
 - `lib/supabaseClient.ts` — Supabase client setup
+- `lib/vcard.ts` — the `.vcf` reader: unfolds lines, decodes quoted-printable, and throws photo data away as it reads rather than after
+- `lib/contactMatch.ts` — scores a contact's name against the guest list, and turns the reader's per-contact decisions into the same import plan a CSV produces
 - `lib/eventAccess.ts` — the role vocabulary and the capability checks the UI uses
 - `lib/passwordPolicy.ts` — the password rules, and the mapping from Supabase's weak-password reasons to something readable
 - `lib/theme.ts` — the theme choice, its storage, and the pre-paint script that stops a flash
@@ -384,6 +387,60 @@ If a write fails partway, whatever went in stays in, the list reloads, and the d
 the same file again then reads those rows as updates and carries on from where it stopped. Everything
 here runs as the signed-in account through the ordinary policies, so bulk upload can't reach past what
 that person could do a row at a time: the menu item only appears for an editor or above.
+
+## Importing contacts from a phone
+
+**Guests → Actions → Import from phone (vCard)** takes the contact export a phone writes — Contacts →
+Settings → Export on Android, share-as-vCard on an iPhone — and matches it against the guest list. Each
+contact is either **linked** to someone already on the list, which fills in their Contact field, or
+**added** as a new guest, or left alone. The file is read in the browser and never uploaded; only the
+numbers that were chosen are written.
+
+It shares its writer with bulk upload. The decisions become the same `ImportPlan` a CSV produces and go
+to the same `runImport`, so the insert batching, the progress count and the partial-failure recovery
+described above are the same code, not a second copy of it.
+
+### A phone book is searched, not read
+
+The number that sets the shape of this screen is that a real export holds well over a thousand contacts
+and a wedding has a few dozen guests. So the dialog never asks anyone to work through the file: it opens
+on the contacts that look like somebody on the list, everything else is behind the search box, and
+**every contact starts at "leave alone"**. The alternative — a list that defaults to importing — turns
+one careless press into fifteen hundred guests.
+
+### Reading the file
+
+A `.vcf` is mostly photographs. A 3 MB export is typically 1,500 contacts and 1,400 base64 thumbnails
+folded over hundreds of lines each, so `PHOTO` and its continuation lines are dropped as they are read
+rather than joined into a string and discarded afterwards — the difference between 60 ms and a locked-up
+tab. Beyond that the reader has to survive what phones actually write: folded lines (a leading space
+continues the one before), quoted-printable values (`=C3=A9`, folded by ending a line with `=` and *not*
+indenting the next, which the ordinary unfolding rule misses), and vCard 2.1 cards with no `FN` at all,
+whose name has to be rebuilt from the structured `N:family;given;…`.
+
+Numbers are normalised through the same rules the WhatsApp links already use, so a bare ten-digit number
+is read as Indian and what lands in `contact` is `+91…`.
+
+### Confidence has to run both ways
+
+A match is pre-ticked only when the contact and the guest are each other's *only* good answer.
+
+Asking just "does this contact point at a single guest" is the obvious check and it is wrong, in a way a
+phone book finds immediately: an address book holds "Alok Kumar" and "Alok Kumar Oracle", "Mukul Bansal"
+and "Mukul Bansal Bglr", a number each. Each one points at a single guest, so each one ticks itself, and
+the dialog opens with two contacts fighting over one guest — a conflict the reader didn't create and has
+to clear before they can begin. A guest claimed by more than one confident contact is therefore left
+untouched, which puts the question where it belongs: which of these two numbers does he answer.
+
+Everything below that bar is a suggestion with its reason written underneath — "every part of the
+guest's name is here, plus a label", "shares only 'sen'" — and no tick.
+
+### What it refuses to write
+
+Two contacts onto one guest, a name being added that is already on the list, and the same name added
+twice all become skipped rows with the reason spelled out, rather than a duplicate guest or a number
+silently overwriting another. A guest who already holds the number being linked reads as "already has
+that number" and is not written at all.
 
 ## Guest RSVP portal
 
