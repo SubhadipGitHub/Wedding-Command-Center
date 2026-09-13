@@ -357,7 +357,7 @@ Two consequences worth knowing:
 
 - **A blank cell changes nothing.** On an update the column keeps the value it had, so a sheet filled in
   with nothing but Name and Phone is a phone-number update and not a wipe of everything else. On a new
-  row a blank takes the same default the Add form would have used (invited count 1, RSVP pending, every
+  row a blank takes the same default the Add form would have used (invited count 1, RSVP draft, every
   ceremony, not travelling in; vendors default to category *other* and ₹0 paid).
 - **If two rows in the event already share a name**, neither can be matched — the upload says so and
   skips that row rather than guessing which one you meant.
@@ -457,6 +457,21 @@ https://wedding-command-center-orcin.vercel.app/rsvp/<rsvp_token>
 
 From the Guests tab, the row menu offers **Copy RSVP link**, **Send RSVP link on WhatsApp** (pre-written invite message), and **Preview their RSVP page**. Once a guest replies, the RSVP cell shows `self-replied <date>` with their headcount and stay dates.
 
+### The four RSVP statuses
+
+| Status | Means |
+| --- | --- |
+| `draft` | In the list, invitation not sent. Where every new guest starts. |
+| `pending` | Link sent, no reply yet. |
+| `confirmed` | They're coming. |
+| `declined` | They're not. |
+
+`draft` exists because `pending` used to mean both "waiting on them" and "nobody has contacted them", so *who still needs their invitation* wasn't a question the data could answer. The **Not sent** tile at the top of the Guests tab is that count.
+
+**Sending the link is what ends the draft.** *Send RSVP link on WhatsApp* opens the message and, in the same click, moves the guest to `pending` — but only from a status outside the reply cycle. A guest who has already confirmed or declined keeps their answer if you send the link again, and one already pending stays pending. Nothing else moves a guest off draft on its own: *Copy RSVP link* deliberately doesn't, since copying a link is not the same as handing it over, and a viewer (read-only role) can send the link but can't write the status.
+
+Neither does the guest's own reply care about it — `rsvp_submit` still writes only `confirmed` or `declined`, so someone who opens a link they were forwarded replies normally and their draft ends there.
+
 ### Why a guest link cannot see the rest of the app
 
 - `guests` (and every other table) stays behind RLS — now keyed on event membership rather than the old `family_members` allowlist — and every policy is `to authenticated`, so the anon key reads **zero** rows directly. Verified against a scratch Postgres running the full migration chain: as `anon`, `select * from guests` is refused outright.
@@ -495,6 +510,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260923_ride_push_notify.sql` | 2026-09-08 |
 | `20260924_transport_booking_switch.sql` | 2026-09-13 |
 | `20260925_instant_booking_and_ride_queue.sql` | 2026-09-13 |
+| `20260926_rsvp_draft_status.sql` | not yet — run before deploying the draft status |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -506,7 +522,9 @@ The guest page no longer depends on it to show something: if `rsvp_events` is mi
 
 `20260910_message_templates.sql` moves the invite wording out of the code. `message_templates` holds as many versions as you like; a partial unique index (`is_active` where `is_active`) means the database itself allows only one active row, and `set_active_message_template(id)` switches it in one call. Manage them under **Profile → Invite messages**. Templates substitute `{{name}}`, `{{rsvp_link}}` and `{{video}}`; a line containing only `{{video}}` is dropped when the template has no video. With no templates at all the app falls back to the wording it always used, so this is safe to ship ahead of the migration.
 
-**On sending a video:** a WhatsApp click-to-chat link (`wa.me/…?text=`) can only carry text — there is no parameter that attaches a file, and no amount of code changes that. So `{{video}}` puts a *link* in the message, which WhatsApp renders as a preview card. For a real attachment the Guests row menu offers **Send with video** on phones, which hands the actual file to the OS share sheet; that path needs a direct, CORS-readable file URL (a public Supabase Storage `.mp4`, say — a YouTube or Drive page can't be fetched), and it can't pre-address the guest the way the text link does.
+**On sending a video:** a WhatsApp click-to-chat link (`wa.me/…?text=`) can only carry text — there is no parameter that attaches a file, and no amount of code changes that. So `{{video}}` puts a *link* in the message, which WhatsApp renders as a preview card. Point it at something that previews well; a YouTube or Drive link is the right thing here.
+
+There used to be a second route, **Send with video**, which fetched the file and handed it to the phone's OS share sheet as a real attachment. It is gone. It only appeared on phones, only with a video set, and only worked against a direct CORS-readable file URL — a YouTube or Drive page can't be fetched — so the link most people would paste was exactly the one it couldn't use. It also lost the pre-addressed chat: the share sheet asks who to send to, so the guest had to be picked by hand, which is the thing the wa.me link exists to avoid. A preview card in an already-addressed message beats an attachment you have to re-address.
 
 `20260911_events_auth_permissions.sql` is the one behind the section above, and it is the only migration so far that **must** be applied before deploying the matching code — the app reads `events`, `event_members` and `my_events()` immediately after sign-in.
 
@@ -659,6 +677,21 @@ read path behaved correctly and this stayed hidden. RLS policies were not affect
 treats a `NULL` USING clause as false. The exposure was exactly the definer-function guards.
 `coalesce(..., false)` on `can_write_event`, `can_admin_event` and `is_event_owner` closes it, and
 because those three are re-created every caller is repaired at once — **apply this migration.**
+
+`20260926_rsvp_draft_status.sql` adds the `draft` status described under *Guest RSVP portal*: a default
+of `'draft'` on `guests.rsvp_status`, a CHECK giving the column a vocabulary for the first time
+(`draft`/`pending`/`confirmed`/`declined`), and a backfill of any `NULL` to `draft`. No function
+changes — `rsvp_submit` still writes only `confirmed` or `declined`.
+
+**It deliberately does not rewrite existing `pending` rows.** The database cannot tell which of them
+were really sent a link and which are just guests somebody typed in, and guessing goes wrong in both
+directions — re-opening a settled invitation, or hiding one that was never sent. Sort the existing list
+out by hand once: Guests → *Actions* → *Select rows*, tick everyone nobody has messaged, and bulk-edit
+RSVP status to **Draft**.
+
+Order doesn't matter much here — the old bundle never writes `draft`, and the new one shows a `NULL`
+status as draft whether or not the backfill has run. The one thing to avoid is the new bundle against
+the old schema for long: a bulk upload with a typo'd status would still be accepted without the CHECK.
 
 **On the time zone.** 20260913 wrote `Asia/Calcutta`. That is a deprecated backward-compatibility link,
 and a trimmed `tzdata` build can omit it entirely — at which point Postgres raises *time zone not
