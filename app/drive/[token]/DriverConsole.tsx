@@ -1992,6 +1992,33 @@ export default function DriverConsole({ token }: { token: string }) {
         </p>
           </>
         )}
+        {/* A driver's location is the most sensitive thing this app records, and
+            a driver has no account through which to ask about it. So the page
+            that does the recording carries the link. */}
+        <p
+          style={{
+            display: "flex",
+            gap: "4px 12px",
+            flexWrap: "wrap",
+            justifyContent: "center",
+            fontSize: 12,
+            color: "var(--color-text-faint)",
+            marginTop: 18,
+            marginBottom: 0,
+          }}
+        >
+          <a href="/privacy" style={{ color: "var(--color-text-muted)" }}>
+            What we record about you
+          </a>
+          <span aria-hidden>·</span>
+          <a href="/terms" style={{ color: "var(--color-text-muted)" }}>
+            Terms
+          </a>
+          <span aria-hidden>·</span>
+          <a href="/help" style={{ color: "var(--color-text-muted)" }}>
+            Help
+          </a>
+        </p>
       </div>
     </div>
   );

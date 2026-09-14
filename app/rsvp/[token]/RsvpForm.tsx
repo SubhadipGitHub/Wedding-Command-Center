@@ -140,6 +140,38 @@ const btnPrimary: React.CSSProperties = {
   gap: 8,
 };
 
+// Reachable from both of a guest's views. They are the people this app holds
+// the most about and the only ones with no account through which to ask, so the
+// links go on the page itself rather than behind a sign-in they don't have.
+function LegalFooter() {
+  return (
+    <p
+      style={{
+        display: "flex",
+        gap: "4px 12px",
+        flexWrap: "wrap",
+        justifyContent: "center",
+        fontSize: 12,
+        color: "var(--color-text-faint)",
+        marginTop: 22,
+        marginBottom: 0,
+      }}
+    >
+      <a href="/privacy" style={{ color: "var(--color-text-muted)" }}>
+        What we hold about you
+      </a>
+      <span aria-hidden>·</span>
+      <a href="/terms" style={{ color: "var(--color-text-muted)" }}>
+        Terms
+      </a>
+      <span aria-hidden>·</span>
+      <a href="/help" style={{ color: "var(--color-text-muted)" }}>
+        Help
+      </a>
+    </p>
+  );
+}
+
 export default function RsvpForm({ token }: { token: string }) {
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -871,6 +903,7 @@ export default function RsvpForm({ token }: { token: string }) {
           )}
           </>
           )}
+          <LegalFooter />
         </div>
       </div>
     );
@@ -1117,6 +1150,7 @@ export default function RsvpForm({ token }: { token: string }) {
         >
           This link is personal to you. Please don&apos;t forward it — anyone with it can change your reply.
         </p>
+        <LegalFooter />
       </form>
     </div>
   );

@@ -366,6 +366,53 @@ table {
   }
 }
 
+/* The reading column on Help, Privacy and Terms.
+
+   These pages are prose, and prose wants different defaults from the rest of
+   the app: a measure that stops around 70 characters, leading loose enough to
+   read a paragraph at a time, and headings that breathe. Scoped to a class
+   rather than applied to bare tags, so the deck's dense tables are untouched. */
+.prose-page {
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--color-text);
+}
+.prose-page p {
+  margin: 0 0 14px;
+  color: var(--color-text-muted);
+}
+.prose-page p:last-child {
+  margin-bottom: 0;
+}
+.prose-page ul,
+.prose-page ol {
+  margin: 0 0 14px;
+  padding-left: 22px;
+  color: var(--color-text-muted);
+}
+.prose-page li {
+  margin-bottom: 7px;
+}
+.prose-page li:last-child {
+  margin-bottom: 0;
+}
+.prose-page strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
+.prose-page a {
+  color: var(--color-primary);
+}
+.prose-page code {
+  font-size: 0.88em;
+  background: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  /* A migration filename should not be broken across a line. */
+  white-space: nowrap;
+}
+
 /* Announced, never seen. The loading skeletons are `aria-hidden` bars with one
    of these alongside, so a screen reader hears "Loading…" once rather than
    reading out a grid of empty placeholders. */

@@ -222,6 +222,9 @@ export default function AuthScreen({ signedOutReason }: { signedOutReason?: stri
               fontSize: 13,
               lineHeight: 1.5,
               margin: "16px 0 0",
+              // The sign-in options follow immediately; without this the notice
+              // butts straight into the Google button.
+              marginBottom: 16,
             }}
           >
             <Clock3 size={15} style={{ marginTop: 1, flexShrink: 0 }} />

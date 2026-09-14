@@ -110,6 +110,7 @@ import ThemeToggle from "./ThemeToggle";
 import CollapsibleSection from "./CollapsibleSection";
 import EventPicker from "./EventPicker";
 import MembersPanel from "./MembersPanel";
+import HelpContent from "./help/HelpContent";
 import {
   EventRole,
   EventSummary,
@@ -168,6 +169,7 @@ import {
   Hash,
   CalendarRange,
   UserCircle,
+  LifeBuoy,
   Save,
   Search,
   BadgeCheck,
@@ -432,6 +434,12 @@ const NAV_ITEMS = [
     label: "Profile",
     icon: UserCircle,
     help: "Your account, your Gravatar, and what you're signed in as.",
+  },
+  {
+    key: "help" as const,
+    label: "Help",
+    icon: LifeBuoy,
+    help: "Guides for the deck, what a guest and a driver see, and answers to the things that go wrong. The same page lives at /help, which can be sent to anyone.",
   },
 ];
 
@@ -1017,10 +1025,11 @@ export default function Home() {
     | "transport"
     | "sharing"
     | "profile"
+    | "help"
   >(
     session?.user?.id ? `wcd.tab.${session.user.id}` : null,
     "rooms",
-    oneOf("overview", "calendar", "rooms", "events", "guests", "vendors", "transport", "sharing", "profile")
+    oneOf("overview", "calendar", "rooms", "events", "guests", "vendors", "transport", "sharing", "profile", "help")
   );
 
   // Rooms tab: floor-plan map (default) vs. compact occupancy list
@@ -3655,7 +3664,7 @@ export default function Home() {
           </div>
         )}
 
-        {loadState === "error" && tab !== "profile" && (
+        {loadState === "error" && tab !== "profile" && tab !== "help" && (
           <ErrorState
             message={loadError || "Something went wrong loading this event."}
             onRetry={loadAll}
@@ -3663,7 +3672,7 @@ export default function Home() {
           />
         )}
 
-        {loadState !== "ready" && loadState !== "error" && tab !== "profile" && (
+        {loadState !== "ready" && loadState !== "error" && tab !== "profile" && tab !== "help" && (
           <div key={`loading-${tab}`}>
             {loadSlow && (
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
@@ -6298,6 +6307,24 @@ export default function Home() {
           />
         )}
 
+        {tab === "help" && (
+          <div key="help" className="fade-slide-up">
+            {/* The same component the public /help route renders, given this
+                reader's event so the contact section and the diagnostics know
+                what to say. `bare` drops its own header — the page already has
+                one above. */}
+            <HelpContent
+              bare
+              ctx={{
+                accountEmail,
+                eventName: activeEvent?.name ?? null,
+                eventId: activeEventId,
+                role: role ? ROLE_LABELS[role] : null,
+              }}
+            />
+          </div>
+        )}
+
         {tab === "profile" && (
           <div key="profile" className="fade-slide-up">
             <Modal
@@ -6833,6 +6860,35 @@ export default function Home() {
           />
         )}
 
+        <footer
+          style={{
+            display: "flex",
+            gap: "6px 14px",
+            flexWrap: "wrap",
+            alignItems: "center",
+            marginTop: 40,
+            paddingTop: 16,
+            borderTop: "1px solid var(--color-border)",
+            fontSize: 12.5,
+            color: "var(--color-text-faint)",
+          }}
+        >
+          <button
+            type="button"
+            className="btn-anim"
+            onClick={() => setTab("help")}
+            style={{ border: "none", background: "none", padding: 0, font: "inherit", color: "var(--color-text-muted)", cursor: "pointer" }}
+          >
+            Help
+          </button>
+          <a href="/privacy" style={{ color: "var(--color-text-muted)" }}>
+            Privacy
+          </a>
+          <a href="/terms" style={{ color: "var(--color-text-muted)" }}>
+            Terms
+          </a>
+          <span style={{ marginLeft: "auto" }}>Wedding Command Deck</span>
+        </footer>
       </main>
 
       {/* Renders through a portal above `.modal-overlay`, so a save confirmed
