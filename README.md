@@ -466,11 +466,41 @@ From the Guests tab, the row menu offers **Copy RSVP link**, **Send RSVP link on
 | `confirmed` | They're coming. |
 | `declined` | They're not. |
 
-`draft` exists because `pending` used to mean both "waiting on them" and "nobody has contacted them", so *who still needs their invitation* wasn't a question the data could answer. The **Not sent** tile at the top of the Guests tab is that count.
+`draft` exists because `pending` used to mean both "waiting on them" and "nobody has contacted them", so *who still needs their invitation* wasn't a question the data could answer. The **Not sent** tile at the top of the Guests tab is that count, and clicking it hands you the rows.
 
 **Sending the link is what ends the draft.** *Send RSVP link on WhatsApp* opens the message and, in the same click, moves the guest to `pending` — but only from a status outside the reply cycle. A guest who has already confirmed or declined keeps their answer if you send the link again, and one already pending stays pending. Nothing else moves a guest off draft on its own: *Copy RSVP link* deliberately doesn't, since copying a link is not the same as handing it over, and a viewer (read-only role) can send the link but can't write the status.
 
 Neither does the guest's own reply care about it — `rsvp_submit` still writes only `confirmed` or `declined`, so someone who opens a link they were forwarded replies normally and their draft ends there.
+
+### The tiles above the guest list
+
+Two rows, and they read as one funnel: who has answered, and then what the answers cost us in beds.
+
+**Every tile counts people, not rows.** A guest row is one *invitation*, and it stands for as many people as its `invited_count` — rooms and plate counts are sized from that number, so a list of 31 rows that invites 84 people has to say 84. The big number on each tile is people; the line under it is how many invitations that is. A confirmed guest who replied with fewer people than we set aside shows that smaller number underneath instead (`10 actually coming` against 12 seats) — `rsvp_submit` clamps a reply to `invited_count`, so it is only ever the same or fewer, and the gap is seats we're holding that nobody will sit in.
+
+| Invitations | Counts |
+| --- | --- |
+| Total invited | Everyone on the list, whatever they've replied |
+| Not sent | Still `draft` — nobody has been handed their link |
+| Awaiting reply | `pending`: link sent, no answer. The chase list |
+| Confirmed | Seats held for the guests who said yes |
+| Declined | Said no; their seats are free again |
+
+The second row is accommodation, and it hangs off the **confirmed** guests only. A bed held for someone who hasn't replied is a guess, so nothing in that row counts them.
+
+| Accommodation | Counts |
+| --- | --- |
+| Beds needed | Confirmed guests who asked for a room |
+| Beds assigned | …of whom these already have one |
+| Awaiting a room | The shortfall. The number the Rooms tab has to close |
+| Stay not answered | Confirmed, travelling in, hasn't said either way |
+| If the rest say yes | Rooms already asked for by people still to reply |
+
+*Stay not answered* is the gap the other two tiles can't show: `accommodation_needed` is three-valued, and a `null` is neither demand nor its absence. It counts only out-of-station guests, since the RSVP page puts the room question to nobody else. *If the rest say yes* is the forecast — not demand today, but what lands on top if every outstanding invitation comes back a yes, which is the number worth holding rooms against.
+
+**How a bed is counted as found.** A guest assigned to a booking on their own is placed outright; that path carries no headcount, which is how the Room column reads it too. Everyone else gets a bed through their party, and a party's rooms are counted once for the party rather than once per member. A party is short only against members who have **confirmed and asked for a room** — a member who declined must not make their party read as under-housed. Where a party's rooms hold some of its people but not all, every one of its members stays under *Awaiting a room*: the data says the party is a bed short, not which person it is.
+
+**Every tile is a filter.** Clicking one narrows the table underneath to the rows it counted, with a line above the table saying what's showing and a *Clear* button; clicking the same tile again clears it. The search box and the tile both narrow, so searching inside a focused list works the way it reads. A number that can't hand you its rows is a number you have to go and re-derive by hand, which is how a "7 still without a bed" turns into an afternoon.
 
 ### Why a guest link cannot see the rest of the app
 
