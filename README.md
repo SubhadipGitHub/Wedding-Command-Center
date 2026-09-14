@@ -77,7 +77,7 @@ Two things the server tells us that the app surfaces:
 - `lib/notify.ts` — the chime (synthesised, no audio file), the sound and pop-up preferences, and the browser-notification bridge
 - `lib/photo.ts` — downscales a camera capture to a 320px square `data:` URL on the device, for the driver's photo
 - `lib/ui.ts` — the inline styles shared between `page.tsx` and the components above
-- `lib/format.ts` — currency, payment-status and row-filtering helpers, shared with the Transport tab
+- `lib/format.ts` — currency, payment-status and row-filtering helpers, shared with the Transport tab, plus the meal-preference vocabulary (`PLATE_OPTIONS`) and the normalizer the plate tiles count through, shared with the guest RSVP page
 - `lib/csv.ts` — CSV in and out with no dependency: the escaping every Export button uses, and an RFC 4180 reader that copes with quoted commas, embedded newlines, a BOM and semicolon- or tab-separated files
 - `lib/bulkImport.ts` — what each template column means and what it accepts, plus the planner that turns a parsed file into the list of inserts and updates the dialog previews
 - `lib/transport.ts` — the transport types, status labels, the Google Maps deep link and the Kolkata time helpers (`istLocalToIso` converts a `datetime-local` value without going through the browser's own zone)
@@ -500,7 +500,41 @@ The second row is accommodation, and it hangs off the **confirmed** guests only.
 
 **How a bed is counted as found.** A guest assigned to a booking on their own is placed outright; that path carries no headcount, which is how the Room column reads it too. Everyone else gets a bed through their party, and a party's rooms are counted once for the party rather than once per member. A party is short only against members who have **confirmed and asked for a room** — a member who declined must not make their party read as under-housed. Where a party's rooms hold some of its people but not all, every one of its members stays under *Awaiting a room*: the data says the party is a bed short, not which person it is.
 
-**Every tile is a filter.** Clicking one narrows the table underneath to the rows it counted, with a line above the table saying what's showing and a *Clear* button; clicking the same tile again clears it. The search box and the tile both narrow, so searching inside a focused list works the way it reads. A number that can't hand you its rows is a number you have to go and re-derive by hand, which is how a "7 still without a bed" turns into an afternoon.
+### Plates
+
+A third row, also out of the confirmed guests, because the caterer counts heads and nothing else aggregated `plate_preference`. Six buckets: the four the RSVP page offers (`veg`, `non-veg`, `jain`, `no preference`), plus **Other** and **Not said**.
+
+The admin's own field stays free text — a caterer's question is not always one of four — so the count normalizes rather than trusting the value: `normalizePlate` in `lib/format.ts` folds `Veg`, `vegetarian` and `pure veg` onto `veg`, `Non Veg` and `nonveg` onto `non-veg`, and so on. Anything genuinely different lands in **Other**, whose tooltip lists what those rows actually said, so a `gluten free` stays visible rather than being quietly averaged away. **Not said** is confirmed guests with nothing on the row at all — the ones the caterer still needs settled. The guest form suggests the four through a `datalist`, which keeps the field free text while stopping most of the drift at the source.
+
+### Counting one ceremony at a time
+
+`events_invited` means the sangeet and the reception are different headcounts, and a venue only cares about one at a time. The chips above the tiles scope **everything below them** — all three bands, the table, and the export — to the guests invited to the ceremonies picked. They add up rather than replace: haldi *and* wedding counts everyone invited to either. Unpick them all and it's the whole list again.
+
+One thing to know when a filter is on: a party's rooms are booked for the whole party, so whether it is *placed*, and what it is short against, are still measured across all its members. Only the room **estimate** narrows to the members in scope.
+
+### Beds or rooms
+
+The accommodation band has a **Beds / Rooms** toggle. Beds counts people; Rooms counts what those people take, and whichever is not the headline moves to the line underneath — the toggle changes which number is big, never which ones you can see.
+
+Rooms are estimated group by group, and this matters: a party is never put in another party's room, so each party (and each guest not in one) takes `ceil(its people ÷ room size)`. Three guests travelling alone need three rooms, not `ceil(3 ÷ 2)`. Room size is the commonest `room_capacity` across the bookings, falling back to `DEFAULT_ROOM_CAPACITY` (3) while there are none — that reads how big a room is, never how many are free; what's booked and empty is the Rooms tab's question. *Rooms in use* is the exception to the estimate: a party's slots are countable, so they're counted.
+
+### Every tile is a filter
+
+Clicking one narrows the table underneath to the rows it counted, with a line above the table saying what's showing and a *Clear* button; clicking the same tile again clears it. The search box, the ceremony chips and the tile all narrow, so searching inside a focused list works the way it reads. A number that can't hand you its rows is a number you have to go and re-derive by hand, which is how a "7 still without a bed" turns into an afternoon.
+
+**Export follows what's on screen.** *Actions → Export guests (CSV)* writes the rows the table is currently showing — ceremony scope, search and tile filter all applied. Filtering to the seven people still without a bed and then exporting all ninety is the wrong file. With nothing filtered it is still the whole list.
+
+### Beds by night
+
+The Calendar tab has a matching toggle. **Bookings** is the original grid: one row per booking, cells showing rooms assigned / rooms booked, coloured by payment status. **Beds by night** drops the bookings and asks the demand question per day instead, three rows against the same date columns:
+
+| Row | Counts |
+| --- | --- |
+| Beds wanted | Confirmed guests who asked for a room, on every night their invited ceremonies span |
+| Beds held | People actually assigned a room that night |
+| Short | The gap, where there is one |
+
+A whole-stay assignment (`assignment_date` null) covers every night of its booking; a per-night one covers only its own date. A night where nothing is wanted reads `—` rather than zero even if rooms are held on it: holding a room on a night nobody needs is a booking question, not a shortfall. The peak in the *Short* row is the night that actually constrains the booking — a total across the week hides it.
 
 ### Why a guest link cannot see the rest of the app
 

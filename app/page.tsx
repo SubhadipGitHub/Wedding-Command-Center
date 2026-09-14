@@ -7,6 +7,8 @@ import {
   derivePaymentStatus,
   filterRows,
   formatINR,
+  normalizePlate,
+  PLATE_OPTIONS,
   paymentBg,
   paymentFg,
   toWhatsAppDigits,
@@ -277,10 +279,24 @@ type GuestFocus =
   | "room-placed"
   | "room-pending"
   | "room-unknown"
-  | "room-forecast";
+  | "room-forecast"
+  | `meal-${string}`;
+
+// The plate buckets the Guests tab counts, in the order they're shown. The
+// four the RSVP page offers, plus the two a free-text field makes unavoidable:
+// something nobody has a bucket for, and nobody having said at all.
+const PLATE_BUCKETS: readonly string[] = [...PLATE_OPTIONS, "other", "not said"];
+// What a row's plate_preference counts as. Anything outside the four known
+// answers is "other" so the caterer's total still adds up; the tile's tooltip
+// lists what those actually said.
+function plateBucket(raw: string | null | undefined): string {
+  const v = normalizePlate(raw);
+  if (!v) return "not said";
+  return (PLATE_OPTIONS as readonly string[]).includes(v) ? v : "other";
+}
 
 // What the line above the table says a focused list is showing.
-const GUEST_FOCUS_LABELS: Record<GuestFocus, string> = {
+const GUEST_FOCUS_LABELS: Record<string, string> = {
   draft: "invitation not sent yet",
   pending: "waiting on their reply",
   confirmed: "confirmed",
@@ -291,6 +307,15 @@ const GUEST_FOCUS_LABELS: Record<GuestFocus, string> = {
   "room-unknown": "confirmed, travelling in, stay not answered",
   "room-forecast": "asked for a room but hasn't replied yet",
 };
+// The meal buckets share one label shape, so they're described rather than
+// listed — GUEST_FOCUS_LABELS stays the place to look for the rest.
+function guestFocusLabel(focus: GuestFocus): string {
+  if (focus.startsWith("meal-")) {
+    const bucket = focus.slice("meal-".length);
+    return bucket === "not said" ? "confirmed, no meal preference recorded" : `confirmed, eating ${bucket}`;
+  }
+  return GUEST_FOCUS_LABELS[focus] || focus;
+}
 
 // A row written before this column had a vocabulary can still be null. The
 // database backfilled those to draft; read them the same way here so a stale
@@ -1156,11 +1181,25 @@ export default function Home() {
     oneOf("map", "list")
   );
 
+  // Calendar tab: the booking grid (default) vs. beds wanted against beds
+  // held, night by night.
+  const [calendarView, setCalendarView] = useStickyState<"bookings" | "beds">(
+    session?.user?.id ? `wcd.calendar.view.${session.user.id}` : null,
+    "bookings",
+    oneOf("bookings", "beds")
+  );
+
   // search boxes (one per long table)
   const [roomQuery, setRoomQuery] = useState("");
   const [guestQuery, setGuestQuery] = useState("");
   // Which Guests tile is currently filtering the table, if any.
   const [guestFocus, setGuestFocus] = useState<GuestFocus | null>(null);
+  // Which ceremonies the Guests tab is counting. Empty means all of them — a
+  // guest invited to the sangeet but not the reception is two different
+  // headcounts, and the venue only cares about one of them at a time.
+  const [guestEventScope, setGuestEventScope] = useState<string[]>([]);
+  // Whether the accommodation tiles count people or the rooms they take.
+  const [guestRoomUnit, setGuestRoomUnit] = useState<"beds" | "rooms">("beds");
   const [vendorQuery, setVendorQuery] = useState("");
   const [bookingQuery, setBookingQuery] = useState("");
   const [hotelQuery, setHotelQuery] = useState("");
@@ -1245,12 +1284,24 @@ export default function Home() {
   // ---- search filters. `matches` lowercases the haystack once per row and
   // requires every whitespace-separated term to appear somewhere in it, so
   // "lakeside dec" narrows further rather than widening.
-  const filteredGuests = useMemo(() => filterRows(guests, guestQuery, (g) => [
+  // The guest list the whole tab is about: everyone, or only the people
+  // invited to the ceremonies picked above the tiles. A guest counts for a
+  // ceremony filter if any of their invited events is in it, so a family
+  // coming to the haldi and the wedding is one headcount for either.
+  const scopedGuests = useMemo(
+    () =>
+      guestEventScope.length === 0
+        ? guests
+        : guests.filter((g) => (g.events_invited || []).some((ev) => guestEventScope.includes(ev))),
+    [guests, guestEventScope]
+  );
+
+  const filteredGuests = useMemo(() => filterRows(scopedGuests, guestQuery, (g) => [
     g.name, g.contact, g.side, g.category, g.rsvp_status, g.plate_preference,
     g.out_of_station ? "out of station" : "local",
     g.party_id ? parties.find((p) => p.id === g.party_id)?.name : null,
     ...(g.events_invited || []),
-  ]), [guests, guestQuery, parties]);
+  ]), [scopedGuests, guestQuery, parties]);
 
   const filteredVendors = useMemo(() => filterRows(vendors, vendorQuery, (v) => [
     v.name, VENDOR_CATEGORY_LABELS[v.category] || v.category, v.platform,
@@ -1884,6 +1935,21 @@ export default function Home() {
     return { totalCost, totalPaid, remaining: totalCost - totalPaid, byCategory };
   }, [vendors]);
 
+  // The room size the demand estimate divides by. Bookings carry their own
+  // capacity, so the commonest one across them is a better guess than the
+  // built-in default — which is what's used while there are no bookings yet.
+  // This reads how big a room is, never how many are free: what's already
+  // booked is the Rooms tab's question, not this tab's.
+  const planningRoomCapacity = useMemo(() => {
+    const tally: Record<number, number> = {};
+    bookings.forEach((b) => {
+      const cap = Math.max(1, b.room_capacity || DEFAULT_ROOM_CAPACITY);
+      tally[cap] = (tally[cap] || 0) + Math.max(1, b.rooms_booked || 1);
+    });
+    const best = Object.entries(tally).sort((a, b) => b[1] - a[1])[0];
+    return best ? Number(best[0]) : DEFAULT_ROOM_CAPACITY;
+  }, [bookings]);
+
   // Everything the Guests tab counts, in one pass.
   //
   // Two things make this more than a row count. A guest row stands for as many
@@ -1894,6 +1960,10 @@ export default function Home() {
   // funnel hangs off the confirmed people rather than off the whole list.
   const guestTotals = useMemo(() => {
     const seatsOf = (g: Guest) => g.invited_count || 1;
+    // Parties never share a room with another party, so rooms are counted
+    // group by group and rounded up each time. Adding every bed together and
+    // dividing once would say three single guests fit in one triple.
+    const roomsFor = (people: number) => (people > 0 ? Math.ceil(people / planningRoomCapacity) : 0);
 
     const byStatus: Record<string, { guests: number; seats: number }> = Object.fromEntries(
       RSVP_STATUSES.map((s) => [s, { guests: 0, seats: 0 }])
@@ -1903,7 +1973,7 @@ export default function Home() {
     // to invited_count, so it is only ever the same or fewer — the gap is
     // seats we're holding that nobody is coming to sit in.
     let confirmedAttending = 0;
-    guests.forEach((g) => {
+    scopedGuests.forEach((g) => {
       const st = rsvpStatus(g);
       byStatus[st] = byStatus[st] || { guests: 0, seats: 0 };
       byStatus[st].guests += 1;
@@ -1913,29 +1983,44 @@ export default function Home() {
     });
 
     // ---- the room funnel, out of the confirmed people ----
-    const confirmed = guests.filter((g) => rsvpStatus(g) === "confirmed");
+    const confirmed = scopedGuests.filter((g) => rsvpStatus(g) === "confirmed");
     const wantRoom = confirmed.filter((g) => g.accommodation_needed === true);
     const seatsNeeded = wantRoom.reduce((n, g) => n + seatsOf(g), 0);
 
-    // Beds already found. Guests placed on their own count for their whole
-    // row; everyone else is counted once per party rather than once per
+    // Beds and rooms already found. Guests placed on their own count for their
+    // whole row; everyone else is counted once per party rather than once per
     // member, since a party's rooms are booked for the party as a whole.
     let seatsPlaced = 0;
     let guestsPlaced = 0;
+    let roomsNeeded = 0;
+    let roomsPlaced = 0;
+    let roomsPending = 0;
     const wantRoomByParty: Record<string, Guest[]> = {};
     wantRoom.forEach((g) => {
       if (roomPlacementOf(g) === "placed") guestsPlaced += 1;
       if ((assignmentsByGuest[g.id] || []).length > 0) {
         seatsPlaced += seatsOf(g);
+        roomsNeeded += roomsFor(seatsOf(g));
+        roomsPlaced += roomsFor(seatsOf(g));
         return;
       }
-      if (!g.party_id) return;
+      if (!g.party_id) {
+        roomsNeeded += roomsFor(seatsOf(g));
+        roomsPending += roomsFor(seatsOf(g));
+        return;
+      }
       wantRoomByParty[g.party_id] = wantRoomByParty[g.party_id] || [];
       wantRoomByParty[g.party_id].push(g);
     });
     Object.entries(wantRoomByParty).forEach(([partyId, members]) => {
       const want = members.reduce((n, g) => n + seatsOf(g), 0);
-      seatsPlaced += Math.min(partyPlaced(partyId), want);
+      const placed = Math.min(partyPlaced(partyId), want);
+      seatsPlaced += placed;
+      roomsNeeded += roomsFor(want);
+      // The rooms this party actually holds are countable rather than
+      // estimated: each slot assignment is one room.
+      roomsPlaced += assignments.filter((a) => a.party_id === partyId && a.slot_number !== null && a.slot_number !== undefined).length;
+      roomsPending += roomsFor(want - placed);
     });
 
     // Confirmed, travelling in, and still hasn't said whether they want a
@@ -1946,32 +2031,56 @@ export default function Home() {
     );
     // Rooms asked for by people who haven't replied yet — the demand that
     // lands on us if every outstanding invitation comes back a yes.
-    const forecast = guests.filter(
+    const forecast = scopedGuests.filter(
       (g) => g.accommodation_needed === true && (rsvpStatus(g) === "pending" || rsvpStatus(g) === "draft")
     );
 
+    // ---- plates, out of the confirmed people ----
+    // The caterer counts heads, so this counts seats too. "other" keeps its
+    // raw answers so the tile can show what they actually were.
+    const meals: Record<string, { guests: number; seats: number }> = Object.fromEntries(
+      PLATE_BUCKETS.map((b) => [b, { guests: 0, seats: 0 }])
+    );
+    const otherAnswers = new Set<string>();
+    confirmed.forEach((g) => {
+      const bucket = plateBucket(g.plate_preference);
+      meals[bucket] = meals[bucket] || { guests: 0, seats: 0 };
+      meals[bucket].guests += 1;
+      meals[bucket].seats += seatsOf(g);
+      if (bucket === "other") otherAnswers.add((g.plate_preference || "").trim());
+    });
+
     return {
-      count: guests.length,
+      count: scopedGuests.length,
       totalInvited,
       byStatus,
       confirmedAttending,
       room: {
+        capacity: planningRoomCapacity,
         guestsNeeded: wantRoom.length,
         seatsNeeded,
+        roomsNeeded,
         guestsPlaced,
         seatsPlaced,
+        roomsPlaced,
         guestsPending: wantRoom.length - guestsPlaced,
         seatsPending: Math.max(seatsNeeded - seatsPlaced, 0),
+        roomsPending,
         guestsUnknown: stayUnknown.length,
         seatsUnknown: stayUnknown.reduce((n, g) => n + seatsOf(g), 0),
+        roomsUnknown: roomsFor(stayUnknown.reduce((n, g) => n + seatsOf(g), 0)),
         guestsForecast: forecast.length,
         seatsForecast: forecast.reduce((n, g) => n + seatsOf(g), 0),
+        roomsForecast: roomsFor(forecast.reduce((n, g) => n + seatsOf(g), 0)),
       },
+      meals,
+      mealOtherAnswers: Array.from(otherAnswers).filter(Boolean).sort(),
+      confirmedSeats: byStatus.confirmed.seats,
     };
     // roomPlacementOf and partyPlaced read assignments and the party index,
     // both of which are listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [guests, assignments, assignmentsByGuest, membersByParty]);
+  }, [scopedGuests, assignments, assignmentsByGuest, membersByParty, planningRoomCapacity]);
 
   function matchesGuestFocus(g: Guest, focus: GuestFocus): boolean {
     const st = rsvpStatus(g);
@@ -1991,8 +2100,18 @@ export default function Home() {
         return st === "confirmed" && !!g.out_of_station && (g.accommodation_needed === null || g.accommodation_needed === undefined);
       case "room-forecast":
         return g.accommodation_needed === true && (st === "pending" || st === "draft");
+      default:
+        // meal-<bucket>, counted out of the confirmed guests like the tile is.
+        return st === "confirmed" && `meal-${plateBucket(g.plate_preference)}` === focus;
     }
   }
+
+  // The accommodation tiles show one unit as their headline and the other
+  // underneath, so switching the toggle never hides a reading — it only
+  // decides which one is big.
+  const roomsMode = guestRoomUnit === "rooms";
+  const roomUnitSub = (seats: number, invitations: string) =>
+    roomsMode ? `${seats} ${seats === 1 ? "person" : "people"} · ${invitations}` : invitations;
 
   // The tile you clicked, narrowing the table underneath: a tile that says
   // seven people are still without a bed is only useful if it can hand you
@@ -2223,6 +2342,47 @@ export default function Home() {
     bookings.forEach((b) => dateRangeISO(b.start_date, b.end_date).forEach((d) => s.add(d)));
     return Array.from(s);
   }, [bookings]);
+
+  // Beds wanted against beds actually held, night by night — the Calendar
+  // tab's second view. Demand is a confirmed guest who asked for a room, on
+  // every night their invited ceremonies span; supply here is what's already
+  // assigned to somebody, not what's booked and empty (that's the booking
+  // grid's job). A whole-stay assignment covers every night of its booking.
+  const bedsByNight = useMemo(() => {
+    return calendarDates.map((date) => {
+      const needGuests = guests.filter(
+        (g) =>
+          rsvpStatus(g) === "confirmed" &&
+          g.accommodation_needed === true &&
+          neededDatesForGuest(g).includes(date)
+      );
+      const needed = needGuests.reduce((n, g) => n + (g.invited_count || 1), 0);
+      let assigned = 0;
+      assignments.forEach((a) => {
+        const b = bookingById[a.room_booking_id];
+        if (!b) return;
+        const covers = a.assignment_date ? a.assignment_date === date : b.start_date <= date && date <= b.end_date;
+        if (!covers) return;
+        // A party holds its room through a numbered slot; the older per-guest
+        // path carries no headcount, so that guest's own invited count is it.
+        if (a.party_id) {
+          if (a.slot_number === null || a.slot_number === undefined) return;
+          assigned += assignmentHeadcount(a);
+        } else if (a.guest_id) {
+          assigned += guestById[a.guest_id]?.invited_count || 1;
+        }
+      });
+      return {
+        date,
+        needed,
+        assigned,
+        short: Math.max(needed - assigned, 0),
+        events: timelineEvents.filter((e) => e.event_date === date).map((e) => e.name),
+      };
+    });
+    // neededDatesForGuest and assignmentHeadcount read the maps listed here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calendarDates, guests, assignments, bookingById, guestById, membersByParty, eventDateById, timelineEvents]);
 
   const demandSupply = useMemo(() => {
     return weddingDateAxis.map((date) => {
@@ -3121,18 +3281,27 @@ export default function Home() {
   function toggleGuestFocus(focus: GuestFocus) {
     setGuestFocus((prev) => (prev === focus ? null : focus));
   }
+  // Ceremonies add up rather than replace each other: picking haldi and then
+  // the wedding counts everyone invited to either. Unpicking the last one
+  // goes back to the whole list.
+  function toggleGuestEventScope(eventId: string) {
+    setGuestEventScope((prev) => (prev.includes(eventId) ? prev.filter((e) => e !== eventId) : [...prev, eventId]));
+  }
   function toggleGuestSelectMode() {
     setGuestSelectMode((prev) => {
       if (prev) setSelectedGuestIds(new Set());
       return !prev;
     });
   }
+  // Exports what's on screen, not the whole table: filtering to the people
+  // still without a bed and then exporting everyone would be the wrong file.
+  // With no search, ceremony or tile filter on, this is still the whole list.
   function exportGuestsCSV() {
     const header = [
       "Name", "Party", "Side", "Category", "Out of station", "Invited", "Replied headcount", "Headcount vs invited", "RSVP", "Events", "Accommodation needed",
       "Needed nights", "Room assignment", "Plate preference", "Contact",
     ];
-    const rows = guests.map((g) => {
+    const rows = focusedGuests.map((g) => {
       const needed = neededDatesForGuest(g);
       const party = g.party_id ? partyById[g.party_id] : undefined;
       const partySlot = party ? Object.values(slotsByBooking).flatMap((s) => Object.entries(s)).find(([, a]) => a.party_id === party.id) : undefined;
@@ -4490,6 +4659,46 @@ export default function Home() {
 
         {dataLoaded && tab === "guests" && (
           <div key="guests" className="fade-slide-up">
+            {eventOptions.length > 1 && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  flexWrap: "wrap",
+                  marginBottom: 14,
+                  fontSize: 12.5,
+                  color: "var(--color-text-muted)",
+                }}
+              >
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <CalendarRange size={14} color="var(--color-primary)" /> Counting
+                </span>
+                <button
+                  type="button"
+                  className={"chip-toggle btn-anim" + (guestEventScope.length === 0 ? " active" : "")}
+                  onClick={() => setGuestEventScope([])}
+                >
+                  every ceremony
+                </button>
+                {eventOptions.map((ev) => (
+                  <button
+                    key={ev.value}
+                    type="button"
+                    className={"chip-toggle btn-anim" + (guestEventScope.includes(ev.value) ? " active" : "")}
+                    onClick={() => toggleGuestEventScope(ev.value)}
+                  >
+                    {ev.label}
+                  </button>
+                ))}
+                {guestEventScope.length > 0 && (
+                  <span style={{ color: "var(--color-text-faint)" }}>
+                    — everything below counts only the {guestTotals.count} invited to {guestEventScope.length === 1 ? "it" : "any of these"}.
+                  </span>
+                )}
+              </div>
+            )}
+
             <StatBand
               title="Invitations"
               note="People, not rows — one invitation can stand for a whole family, and rooms and plates are sized from that number."
@@ -4545,30 +4754,56 @@ export default function Home() {
 
             <StatBand
               title="Accommodation"
-              note={`Out of the ${guestTotals.byStatus.confirmed.seats} confirmed. A bed held for someone who hasn't replied is a guess, so nothing below counts them.`}
+              note={
+                guestRoomUnit === "beds"
+                  ? `Out of the ${guestTotals.confirmedSeats} confirmed. A bed held for someone who hasn't replied is a guess, so nothing below counts them.`
+                  : `Out of the ${guestTotals.confirmedSeats} confirmed, at ${guestTotals.room.capacity} to a room. A party never shares with another party, so each is rounded up on its own.`
+              }
+              action={
+                <div className="view-toggle">
+                  <button
+                    type="button"
+                    className={"view-toggle-btn" + (guestRoomUnit === "beds" ? " active" : "")}
+                    onClick={() => setGuestRoomUnit("beds")}
+                  >
+                    <Users size={13} /> Beds
+                  </button>
+                  <button
+                    type="button"
+                    className={"view-toggle-btn" + (guestRoomUnit === "rooms" ? " active" : "")}
+                    onClick={() => setGuestRoomUnit("rooms")}
+                  >
+                    <DoorClosed size={13} /> Rooms
+                  </button>
+                </div>
+              }
             />
             <div className="stat-grid stat-grid-5">
               <Tile
-                label="Beds needed"
-                value={guestTotals.room.seatsNeeded}
-                sub={invitationsWord(guestTotals.room.guestsNeeded)}
+                label={roomsMode ? "Rooms needed" : "Beds needed"}
+                value={roomsMode ? guestTotals.room.roomsNeeded : guestTotals.room.seatsNeeded}
+                sub={roomUnitSub(guestTotals.room.seatsNeeded, invitationsWord(guestTotals.room.guestsNeeded))}
                 active={guestFocus === "room-needed"}
                 onClick={() => toggleGuestFocus("room-needed")}
-                title="Confirmed guests who asked for a room, counted in people."
+                title="Confirmed guests who asked for a room — everyone who needs housing, whether or not they have it yet."
               />
               <Tile
-                label="Beds assigned"
-                value={guestTotals.room.seatsPlaced}
-                sub={`${guestTotals.room.guestsPlaced} of ${guestTotals.room.guestsNeeded} sorted`}
+                label={roomsMode ? "Rooms in use" : "Beds assigned"}
+                value={roomsMode ? guestTotals.room.roomsPlaced : guestTotals.room.seatsPlaced}
+                sub={
+                  roomsMode
+                    ? `${guestTotals.room.seatsPlaced} people · ${guestTotals.room.guestsPlaced} of ${guestTotals.room.guestsNeeded} sorted`
+                    : `${guestTotals.room.guestsPlaced} of ${guestTotals.room.guestsNeeded} sorted`
+                }
                 tone="success"
                 active={guestFocus === "room-placed"}
                 onClick={() => toggleGuestFocus("room-placed")}
-                title="Already in a room, either through their party's slot on the Rooms tab or assigned to a booking on their own."
+                title="Already in a room, either through their party's slot on the Rooms tab or assigned to a booking on their own. Rooms in use is counted from the slots actually held, not estimated."
               />
               <Tile
-                label="Awaiting a room"
-                value={guestTotals.room.seatsPending}
-                sub={invitationsWord(guestTotals.room.guestsPending)}
+                label={roomsMode ? "Rooms still to find" : "Awaiting a room"}
+                value={roomsMode ? guestTotals.room.roomsPending : guestTotals.room.seatsPending}
+                sub={roomUnitSub(guestTotals.room.seatsPending, invitationsWord(guestTotals.room.guestsPending))}
                 tone={guestTotals.room.seatsPending > 0 ? "warning" : "success"}
                 active={guestFocus === "room-pending"}
                 onClick={() => toggleGuestFocus("room-pending")}
@@ -4576,8 +4811,8 @@ export default function Home() {
               />
               <Tile
                 label="Stay not answered"
-                value={guestTotals.room.seatsUnknown}
-                sub={`${guestTotals.room.guestsUnknown} travelling in`}
+                value={roomsMode ? guestTotals.room.roomsUnknown : guestTotals.room.seatsUnknown}
+                sub={roomUnitSub(guestTotals.room.seatsUnknown, `${guestTotals.room.guestsUnknown} travelling in`)}
                 tone="muted"
                 active={guestFocus === "room-unknown"}
                 onClick={() => toggleGuestFocus("room-unknown")}
@@ -4585,13 +4820,44 @@ export default function Home() {
               />
               <Tile
                 label="If the rest say yes"
-                value={guestTotals.room.seatsForecast}
-                sub={`${guestTotals.room.guestsForecast} yet to reply`}
+                value={roomsMode ? guestTotals.room.roomsForecast : guestTotals.room.seatsForecast}
+                sub={roomUnitSub(guestTotals.room.seatsForecast, `${guestTotals.room.guestsForecast} yet to reply`)}
                 tone="muted"
                 active={guestFocus === "room-forecast"}
                 onClick={() => toggleGuestFocus("room-forecast")}
                 title="Rooms already asked for by people who haven't replied yet. Not demand today, but what lands on top if every outstanding invitation comes back a yes."
               />
+            </div>
+
+            <StatBand
+              title="Plates"
+              note={`Out of the ${guestTotals.confirmedSeats} confirmed — the number the caterer asks for. A guest who hasn't said is counted apart rather than assumed.`}
+            />
+            <div className="stat-grid stat-grid-6">
+              {PLATE_BUCKETS.map((bucket) => {
+                const m = guestTotals.meals[bucket] || { guests: 0, seats: 0 };
+                const focus = `meal-${bucket}` as GuestFocus;
+                return (
+                  <Tile
+                    key={bucket}
+                    label={bucket === "not said" ? "Not said" : bucket[0].toUpperCase() + bucket.slice(1)}
+                    value={m.seats}
+                    sub={invitationsWord(m.guests)}
+                    tone={bucket === "not said" ? (m.seats > 0 ? "warning" : "muted") : bucket === "other" ? "muted" : "brand"}
+                    active={guestFocus === focus}
+                    onClick={() => toggleGuestFocus(focus)}
+                    title={
+                      bucket === "not said"
+                        ? "Confirmed, but no meal preference on their row — neither theirs nor one you set. The caterer needs these settled."
+                        : bucket === "other"
+                        ? guestTotals.mealOtherAnswers.length > 0
+                          ? `Answers outside the four the RSVP page offers: ${guestTotals.mealOtherAnswers.join(", ")}.`
+                          : "Anything typed in that isn't one of the four the RSVP page offers."
+                        : `Confirmed guests eating ${bucket}. Spelling is folded together, so "Veg" and "vegetarian" land here too.`
+                    }
+                  />
+                );
+              })}
             </div>
 
             {guestFocus && (
@@ -4609,7 +4875,7 @@ export default function Home() {
                 }}
               >
                 <Filter size={14} color="var(--color-primary)" />
-                Showing {focusedGuests.length} of {filteredGuests.length} — {GUEST_FOCUS_LABELS[guestFocus]}.
+                Showing {focusedGuests.length} of {filteredGuests.length} — {guestFocusLabel(guestFocus)}.
                 <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "3px 10px", fontSize: 12 }} onClick={() => setGuestFocus(null)}>
                   <X size={12} /> Clear
                 </button>
@@ -4715,8 +4981,25 @@ export default function Home() {
                       <option value="false">not needed</option>
                     </select>
                   </Field>
-                  <Field label="Plate preference" help="veg, non-veg, jain — whatever the caterer needs to know.">
-                    <input style={{ ...input, width: "100%" }} placeholder="e.g. veg" value={gPlatePref} onChange={(e) => setGPlatePref(e.target.value)} />
+                  <Field
+                    label="Plate preference"
+                    help="veg, non-veg, jain — whatever the caterer needs to know. The four the guest's own RSVP page offers are suggested; anything else you type is kept as it is and counted under Other."
+                  >
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      list="plate-options"
+                      placeholder="e.g. veg"
+                      value={gPlatePref}
+                      onChange={(e) => setGPlatePref(e.target.value)}
+                    />
+                    {/* Suggestions, not a vocabulary: a caterer's question is
+                        not always one of four, and the plate tiles bucket
+                        whatever else gets typed rather than losing it. */}
+                    <datalist id="plate-options">
+                      {PLATE_OPTIONS.map((pOpt) => (
+                        <option key={pOpt} value={pOpt} />
+                      ))}
+                    </datalist>
                   </Field>
                 </FormSection>
               </form>
@@ -6493,12 +6776,120 @@ export default function Home() {
 
         {dataLoaded && tab === "calendar" && (
           <div key="calendar" className="fade-slide-up" style={card}>
-            <SectionHeader
-              icon={CalendarDays}
-              title="Calendar — room bookings"
-              help="Each row is a booking; shaded cells are the nights it covers. Cell text is rooms assigned / rooms booked. Color follows payment status (green = paid, amber = partial, red = pending)."
-            />
-            {calendarDates.length === 0 || bookings.length === 0 ? (
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
+              <SectionHeader
+                icon={CalendarDays}
+                title={calendarView === "bookings" ? "Calendar — room bookings" : "Calendar — beds by night"}
+                help={
+                  calendarView === "bookings"
+                    ? "Each row is a booking; shaded cells are the nights it covers. Cell text is rooms assigned / rooms booked. Color follows payment status (green = paid, amber = partial, red = pending)."
+                    : "Beds wanted against beds already held, one column per night. Wanted counts confirmed guests who asked for a room, on every night their invited ceremonies span. Held counts the people actually assigned to a room that night — a whole-stay assignment covers every night of its booking."
+                }
+              />
+              <div className="view-toggle">
+                <button
+                  type="button"
+                  className={"view-toggle-btn" + (calendarView === "bookings" ? " active" : "")}
+                  onClick={() => setCalendarView("bookings")}
+                >
+                  <Grid3x3 size={13} /> Bookings
+                </button>
+                <button
+                  type="button"
+                  className={"view-toggle-btn" + (calendarView === "beds" ? " active" : "")}
+                  onClick={() => setCalendarView("beds")}
+                >
+                  <BedDouble size={13} /> Beds by night
+                </button>
+              </div>
+            </div>
+            {calendarView === "beds" ? (
+              calendarDates.length === 0 ? (
+                <p style={{ margin: "14px 0 0", fontSize: 13, color: "var(--color-text-muted)" }}>
+                  No event dates or bookings yet — nothing to lay a night against.
+                </p>
+              ) : (
+                <div className="scroll-x" style={{ marginTop: 14 }}>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: `200px repeat(${calendarDates.length}, 84px)`,
+                      gap: 3,
+                      minWidth: 200 + calendarDates.length * 87,
+                    }}
+                  >
+                    <div />
+                    {bedsByNight.map((d) => (
+                      <div key={d.date} style={{ fontSize: 11, color: "var(--color-text-muted)", textAlign: "center", padding: "4px 0" }}>
+                        {d.date.slice(5)}
+                        {d.events.length > 0 && <div style={{ fontSize: 10, color: "var(--color-primary)" }}>{d.events.join(", ")}</div>}
+                      </div>
+                    ))}
+
+                    <div style={{ fontSize: 13, padding: "6px 4px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
+                      <strong>Beds wanted</strong>
+                      <span style={{ fontSize: 11, color: "var(--color-text-faint)" }}>confirmed, asked for a room</span>
+                    </div>
+                    {bedsByNight.map((d) => (
+                      <div
+                        key={d.date}
+                        style={{
+                          background: d.needed > 0 ? "var(--color-surface-alt)" : "transparent",
+                          color: d.needed > 0 ? "var(--color-text)" : "var(--color-text-faint)",
+                          borderRadius: 4,
+                          fontSize: 12,
+                          textAlign: "center",
+                          padding: "8px 0",
+                        }}
+                      >
+                        {d.needed || "—"}
+                      </div>
+                    ))}
+
+                    <div style={{ fontSize: 13, padding: "6px 4px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
+                      <strong>Beds held</strong>
+                      <span style={{ fontSize: 11, color: "var(--color-text-faint)" }}>already assigned a room</span>
+                    </div>
+                    {bedsByNight.map((d) => (
+                      <div
+                        key={d.date}
+                        style={{
+                          background: d.assigned > 0 ? "var(--color-success-bg)" : "transparent",
+                          color: d.assigned > 0 ? "var(--color-success-fg)" : "var(--color-text-faint)",
+                          borderRadius: 4,
+                          fontSize: 12,
+                          textAlign: "center",
+                          padding: "8px 0",
+                        }}
+                      >
+                        {d.assigned || "—"}
+                      </div>
+                    ))}
+
+                    <div style={{ fontSize: 13, padding: "6px 4px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
+                      <strong>Short</strong>
+                      <span style={{ fontSize: 11, color: "var(--color-text-faint)" }}>still to place</span>
+                    </div>
+                    {bedsByNight.map((d) => (
+                      <div
+                        key={d.date}
+                        style={{
+                          background: d.short > 0 ? "var(--color-danger-bg)" : d.needed > 0 ? "var(--color-success-bg)" : "transparent",
+                          color: d.short > 0 ? "var(--color-danger-fg)" : d.needed > 0 ? "var(--color-success-fg)" : "var(--color-text-faint)",
+                          borderRadius: 4,
+                          fontSize: 12,
+                          fontWeight: 600,
+                          textAlign: "center",
+                          padding: "8px 0",
+                        }}
+                      >
+                        {d.needed === 0 ? "—" : d.short > 0 ? d.short : "0"}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )
+            ) : calendarDates.length === 0 || bookings.length === 0 ? (
               <p style={{ margin: "14px 0 0", fontSize: 13, color: "var(--color-text-muted)" }}>No bookings yet.</p>
             ) : (
               <div className="scroll-x" style={{ marginTop: 14 }}>
@@ -6736,9 +7127,10 @@ function SectionCount({ n }: { n: number }) {
   );
 }
 
-// The heading over a row of tiles: what this row counts, and the one caveat
-// that stops the numbers being read wrong.
-function StatBand({ title, note }: { title: string; note: string }) {
+// The heading over a row of tiles: what this row counts, the one caveat that
+// stops the numbers being read wrong, and whatever switches how they're
+// counted.
+function StatBand({ title, note, action }: { title: string; note: string; action?: React.ReactNode }) {
   return (
     <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
       <span
@@ -6753,6 +7145,7 @@ function StatBand({ title, note }: { title: string; note: string }) {
         {title}
       </span>
       <span style={{ fontSize: 12, color: "var(--color-text-faint)", flex: 1, minWidth: 220 }}>{note}</span>
+      {action}
     </div>
   );
 }

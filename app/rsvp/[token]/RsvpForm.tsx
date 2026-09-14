@@ -18,6 +18,7 @@ import {
   useNotificationFeed,
   type PushBinding,
 } from "../../components/Notifications";
+import { PLATE_OPTIONS } from "../../../lib/format";
 
 // The only data this page can ever see is the single row behind the token in
 // the URL — it goes through the rsvp_lookup / rsvp_submit SECURITY DEFINER
@@ -71,7 +72,6 @@ function eventsFromSlugs(slugs: string[]): EventRow[] {
   }));
 }
 
-const PLATE_OPTIONS = ["veg", "non-veg", "jain", "no preference"];
 // We never tell the guest how many seats we set aside — they know who was
 // invited. They may optionally tell us the headcount, up to this ceiling.
 const MAX_PARTY = 5;
