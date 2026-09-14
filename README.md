@@ -13,7 +13,7 @@ https://wedding-command-center-orcin.vercel.app
 ## Stack
 
 - Next.js 16.3.4, App Router, single client component (`app/page.tsx`)
-- Supabase Postgres + Auth — Google sign-in, email + password, or a magic link. Row Level Security is keyed on event membership (see "Events, sharing and permissions")
+- Supabase Postgres + Auth — Google sign-in or email + password. Row Level Security is keyed on event membership (see "Events, sharing and permissions")
 - lucide-react icons, self-hosted Fraunces + Inter fonts, CSS-custom-property design tokens in `app/globals.css` (see "Theme and colour")
 - Deployed on Vercel, team `subhadipgithubs-projects`, project `wedding-command-deck`
 
@@ -28,13 +28,15 @@ npm run dev
 
 One optional variable is worth setting on the deployment: `NEXT_PUBLIC_SITE_URL=https://your-domain` makes every link the app hands out — a guest's RSVP link, a driver's console link — point at the real site rather than at whatever origin the deck happens to be open on. Without it a link copied from localhost or a Vercel preview URL is one the recipient cannot open.
 
-Sign-in offers three routes, all landing on the same Supabase session: **Google**, **email + password**, and a **magic link** (kept so accounts created before passwords existed still work). What an account can see is decided by which events it is a member of, not by an allowlist.
+Sign-in offers two routes, both landing on the same Supabase session: **Google** and **email + password**. What an account can see is decided by which events it is a member of, not by an allowlist.
 
-Google sign-in needs the provider switched on once per Supabase project: Dashboard → Authentication → Providers → Google, with the client id/secret from the Google Cloud console and this app's origins in the redirect allowlist. Until that is done the button reports it isn't enabled and the other two routes still work.
+There is deliberately no sign-up form and no emailed sign-in link. **Google is how an account gets made** — it creates one on first use — and an event arrives by being shared to the address behind it. Supabase keys the account on that address either way, so which route someone took stops mattering the moment they are in. Anyone who already has a password keeps using it, and "Forgot your password?" is how they set a new one.
+
+Google sign-in needs the provider switched on once per Supabase project: Dashboard → Authentication → Providers → Google, with the client id/secret from the Google Cloud console and this app's origins in the redirect allowlist. Until that is done the button reports it isn't enabled and email + password still works — but with no sign-up form, an account can only be made through Google, so this is not optional on a fresh project.
 
 ### Password strength
 
-`lib/passwordPolicy.ts` is the single definition of "strong enough" — at least 8 characters, with a lowercase letter, an uppercase letter, a number and a symbol. `app/PasswordField.tsx` shows it as a live checklist wherever a password is set (create account, the reset-password page, Profile → Password) and the form's submit button stays disabled until every rule is met.
+`lib/passwordPolicy.ts` is the single definition of "strong enough" — at least 8 characters, with a lowercase letter, an uppercase letter, a number and a symbol. `app/PasswordField.tsx` shows it as a live checklist wherever a password is set (the reset-password page, Profile → Password) and the form's submit button stays disabled until every rule is met. Signing in is not the moment to grade an existing password, so the checklist stays off there.
 
 **Supabase is the one that actually decides.** These checks exist so someone finds out while typing instead of after a round trip, and so the message names the rule they missed. Keep them in step with Dashboard → Authentication → Providers → Email, which is where the minimum length and required character classes are really enforced; being stricter in the app than on the server is safe, being looser just means the server rejects something the app let through, which is handled.
 
@@ -48,7 +50,7 @@ Two things the server tells us that the app surfaces:
 ## Structure
 
 - `app/page.tsx` — the signed-in application (Overview, Calendar, Rooms, Events, Guests, Vendors, Sharing, Profile)
-- `app/AuthScreen.tsx` — sign in / create account: Google, email + password, magic link, password reset
+- `app/AuthScreen.tsx` — the sign-in screen: Google, email + password, password reset (see "The sign-in screen")
 - `app/PasswordField.tsx` — password input with a live rule checklist and a show/hide toggle
 - `app/ThemeToggle.tsx` — light / match-device / dark, on every screen
 - `app/CollapsibleSection.tsx` — a foldable block, open on desktop and folded on phones
@@ -267,6 +269,51 @@ wanting a chase, grey for nobody's problem yet, brand red for a plain count. The
 veg from non-veg before the label is read, and it is `aria-hidden`: the label already says it in words.
 The same vocabulary runs across the Overview and the Guests tab, because they are counting the same
 things.
+
+## The sign-in screen
+
+`app/AuthScreen.tsx` is the first thing anyone sees and the only page nobody has to be persuaded to look
+at, so it is the one place that spends on atmosphere.
+
+**The stage** is the deep end of the brand gradient under a dark scrim, with four blurred orbs drifting
+across it on durations that share no common multiple — 23s, 26s, 31s, 37s — so they never fall into step
+and the loop never announces itself. It is `filter: blur()` on a transform animation, which the
+compositor handles on its own; nothing here reflows, and every orb is promoted up front so the first
+frame doesn't judder. The scrim earns its place: the card's own panel is the same gradient family, and
+without it the panel's bottom corner dissolves into the page and the card stops reading as an object
+sitting on something.
+
+**The card** is two panels — the form, and a gradient panel carrying the mark, what the deck is for, and
+an inline SVG invitation with two rings and some confetti. The confetti twinkles on four different
+durations, for the same reason the orbs drift on four.
+
+**The form** arrives a row at a time, each one a beat behind the one above it, through a `--rise-delay`
+custom property on a shared `.auth-rise` class. `backwards` on the animation keeps a row invisible during
+its delay rather than flashing in and back out.
+
+Below 860px the shell is one column and the gradient panel becomes a slim band above the form, with the
+scene and the feature list dropped: decoration a phone scrolls past to reach the password field is
+decoration that has stopped helping. Every animation here is off under `prefers-reduced-motion`.
+
+### Field states
+
+Four of them, as the design calls for: static, focused, successfully filled, and refused.
+
+- **Focused** is the page's ordinary focus ring plus a brand-coloured border.
+- **Successfully filled** turns the email field green the moment what is in it could be an address. It is
+  a regex, not a verdict — the server is still the judge.
+- **Refused** turns both fields red, and only once the server has actually said no. A half-typed password
+  is not an error, and neither is a dropped connection: the red is reserved for
+  `invalid login credentials`, and any edit to either field clears it.
+
+The focus ring is tinted to match the field's state, because brand red over a green border reads as two
+rings arguing. It stays an `outline` rather than a `box-shadow` — an outline is the only ring that
+survives a forced-colours mode.
+
+`PasswordField` takes an optional `className` for this screen. The deck's shared `input` style is applied
+inline, and an inline style beats any rule a stylesheet can write, so the two have to be alternatives
+rather than layers: pass the class and the component drops the inline look, leave it unset and every
+other password field in the app is unchanged.
 
 ## Remembering where you were
 
