@@ -8,5 +8,5 @@ node_modules_trash_*/
 
 # Written by `next dev` on every run, for AI agents. Regenerated locally
 # rather than tracked, so it never lands in an unrelated diff.
-AGENTS.md
-CLAUDE.md
+/AGENTS.md
+/CLAUDE.md
