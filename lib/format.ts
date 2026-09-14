@@ -64,6 +64,27 @@ export function siteOrigin(): string {
   return typeof window !== "undefined" ? window.location.origin : "";
 }
 
+// What the RSVP page offers a guest as a meal preference, and what the Guests
+// tab counts plates against. The admin's own field stays free text — a
+// caterer's question is not always one of four — so the count normalizes what
+// it finds rather than trusting it to be one of these.
+export const PLATE_OPTIONS = ["veg", "non-veg", "jain", "no preference"] as const;
+
+// Folds a typed-in plate onto one of PLATE_OPTIONS. A guest picking from the
+// RSVP page always lands exactly; a row typed in by hand, or imported from a
+// spreadsheet someone else filled in, arrives as "Veg", "vegetarian", "Non
+// Veg". Anything genuinely different (a "gluten free") is left for the caller
+// to bucket as its own thing, and a blank stays blank.
+export function normalizePlate(raw: string | null | undefined): string {
+  const v = (raw || "").trim().toLowerCase().replace(/[\s_]+/g, " ");
+  if (!v) return "";
+  if (/^(veg|vegetarian|pure veg|veg only)$/.test(v)) return "veg";
+  if (/^(non[- ]?veg(etarian)?|nonveg|non veg only)$/.test(v)) return "non-veg";
+  if (/^(jain|jain veg)$/.test(v)) return "jain";
+  if (/^(no preference|none|any|no pref|anything)$/.test(v)) return "no preference";
+  return v;
+}
+
 // Every term in the query must appear somewhere in the row's own text.
 export function filterRows<T>(rows: T[], query: string, fields: (row: T) => (string | null | undefined)[]): T[] {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);

@@ -531,12 +531,22 @@ video {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+/* Two across rather than one, and tighter, below 420px. The Guests tab now
+   stacks three bands of tiles above its table; one per row put the table
+   itself most of a screen-and-a-half down on a phone. A tile is a number and
+   a short label — it reads fine at half a narrow screen. */
 @media (max-width: 420px) {
+  .stat-grid {
+    gap: 8px;
+  }
   .stat-grid-3,
   .stat-grid-4,
   .stat-grid-5,
   .stat-grid-6 {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .stat-grid > * {
+    padding: 12px;
   }
 }
 
@@ -660,6 +670,33 @@ video {
 }
 .party-chip:hover {
   border-color: var(--color-primary);
+}
+
+/* A pill that is on or off: the ceremony scope above the Guests tiles. Same
+   shape as .party-chip, but it carries a selected state rather than opening
+   something. */
+.chip-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-alt);
+  color: var(--color-text-muted);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.chip-toggle:hover {
+  border-color: var(--color-primary);
+  color: var(--color-text);
+}
+.chip-toggle.active {
+  border-color: var(--color-primary);
+  background: var(--color-accent-light);
+  color: var(--color-primary);
+  font-weight: 600;
 }
 
 /* ---- room slot grid (Rooms tab modal) ---- */
