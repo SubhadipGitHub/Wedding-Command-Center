@@ -23,6 +23,7 @@ import {
   SectionHeader,
   usePagedList,
 } from "./ui";
+import { LiveStatus } from "./StateViews";
 import {
   datesBetween,
   DUTY_LABELS,
@@ -163,6 +164,11 @@ export default function TransportTab({
   // "Driver dropped out" filter and the badge on the row.
   const [declines, setDeclines] = useState<RideDecline[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // Whether marker positions are still arriving over the websocket. Starts
+  // "reconnecting" rather than "live": until the channel says SUBSCRIBED we
+  // genuinely do not know, and claiming live updates we may not have is the
+  // one thing this is here to stop.
+  const [liveState, setLiveState] = useState<"live" | "reconnecting" | "off">("reconnecting");
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -304,7 +310,17 @@ export default function TransportTab({
         },
       }));
     });
-    channel.subscribe();
+    // A websocket that drops does it silently: the markers simply stop moving,
+    // and a family watching a cab cannot tell a driver who has parked from a
+    // socket that died ten minutes ago. Those need different reactions, so the
+    // channel's state is surfaced rather than swallowed. The 20s poll above
+    // keeps the map roughly right meanwhile, which is why this is a quiet chip
+    // and not an alarm.
+    channel.subscribe((status) => {
+      if (status === "SUBSCRIBED") setLiveState("live");
+      else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setLiveState("reconnecting");
+      else if (status === "CLOSED") setLiveState("off");
+    });
     return () => {
       supabase.removeChannel(channel);
     };
