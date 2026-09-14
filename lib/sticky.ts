@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 // Remembering which tab you were on.
 //
@@ -73,6 +73,110 @@ export function useStickyState<T>(
   }, [key, restoredFor, value]);
 
   return [value, setValue];
+}
+
+/** Sets `?param=value` without reloading. No-ops when it is already that. */
+function writeParam(param: string, value: string, how: "push" | "replace") {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get(param) === value) return;
+  url.searchParams.set(param, value);
+  const next = `${url.pathname}${url.search}${url.hash}`;
+  if (how === "push") window.history.pushState(null, "", next);
+  else window.history.replaceState(null, "", next);
+}
+
+/**
+ * `useStickyState` for a value that also belongs in the address bar.
+ *
+ * Which tab you are on is navigation, and navigation belongs in the URL. Kept
+ * only in storage, as this was, the deck had one address for ten different
+ * screens: you could not send someone "look at the transport tab", a bookmark
+ * always reopened wherever you happened to stop last, and the browser's Back
+ * button — pressed on the guests tab, meaning "back to rooms" — left the deck
+ * entirely. None of those are fixable from localStorage, because none of them
+ * are about this browser remembering; they are about the address naming what
+ * you are looking at.
+ *
+ * The URL wins whenever it carries a legal value: a link has to show the sender
+ * what they saw. Failing that the remembered choice is restored and written
+ * back with `replaceState`, so a reload lands where you were without inventing
+ * a history entry for a navigation nobody performed.
+ *
+ * Storage is kept alongside rather than replaced. It is what makes a fresh
+ * visit to a bare `/` open where you left off, which the URL alone cannot do.
+ */
+export function useUrlState<T extends string>(
+  param: string,
+  key: string | null,
+  fallback: T,
+  isValid: (v: unknown) => v is T
+): [T, (next: T) => void] {
+  const [value, setValue] = useState<T>(fallback);
+  // Same role as in useStickyState: lets the write effect skip its first pass so
+  // the fallback is never saved over the stored choice.
+  const [restoredFor, setRestoredFor] = useState<string | null>(null);
+
+  useEffect(() => {
+    // `key` is null until the account id is known, and the deck is not on screen
+    // before that. Waiting also keeps the first pass from stamping the fallback
+    // into the URL, which would then out-rank the stored choice on the second.
+    if (!key) return;
+    const fromUrl = new URLSearchParams(window.location.search).get(param);
+    if (isValid(fromUrl)) {
+      setValue(fromUrl);
+      setRestoredFor(key);
+      return;
+    }
+    let next = fallback;
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (raw !== null) {
+        const parsed = JSON.parse(raw);
+        if (isValid(parsed)) next = parsed;
+      }
+    } catch {
+      /* private browsing, or a half-written value — the fallback is fine */
+    }
+    setValue(next);
+    setRestoredFor(key);
+    writeParam(param, next, "replace");
+    // `fallback` and `isValid` are constants at every call site — see the note
+    // on the same effect in useStickyState.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, param]);
+
+  // Back and forward step between tabs rather than out of the deck.
+  useEffect(() => {
+    function onPop() {
+      const fromUrl = new URLSearchParams(window.location.search).get(param);
+      if (isValid(fromUrl)) setValue(fromUrl);
+    }
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [param]);
+
+  useEffect(() => {
+    if (!key || restoredFor !== key) return;
+    try {
+      window.localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      /* storage full or blocked — the app works, it just won't remember */
+    }
+  }, [key, restoredFor, value]);
+
+  // A real history entry, so Back undoes the tab change. `writeParam` no-ops
+  // when the tab is already the one asked for, which is what stops a second
+  // click on the active tab stacking a duplicate entry.
+  const set = useCallback(
+    (next: T) => {
+      setValue(next);
+      writeParam(param, next, "push");
+    },
+    [param]
+  );
+
+  return [value, set];
 }
 
 /** Builds the `isValid` guard for a fixed set of tab names. */

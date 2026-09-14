@@ -16,6 +16,35 @@ export function formatINR(n: number) {
   return "₹" + Math.round(n).toLocaleString("en-IN");
 }
 
+/**
+ * "10 December 2026" — a date a guest reads back, in the wedding's own timezone.
+ *
+ * A bare `toLocaleDateString()` renders whatever the reader's browser is set to,
+ * which for a numeric format is genuinely ambiguous: the same reply shows as
+ * 12/10/2026 to a guest in the US and 10/12/2026 to one in the UK, and the
+ * timestamp is an instant, so a late-evening IST reply can land on the previous
+ * day for a reader further west. Spelling the month out removes the first
+ * problem and pinning the zone removes the second.
+ */
+export function formatLongDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+
+/** "10 Dec 2026" — same guarantees as formatLongDate, for a dense table cell. */
+export function formatShortDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
 // Derives a pending/partial/paid status from the two amounts a booking or vendor
 // actually carries, so the pill can't drift out of sync with the numbers.
 export function derivePaymentStatus(totalCost: number | null, amountPaid: number): "pending" | "partial" | "paid" {

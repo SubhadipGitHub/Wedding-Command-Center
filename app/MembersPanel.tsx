@@ -190,6 +190,10 @@ export default function MembersPanel({
   }
 
   async function revoke(inv: EventInvitation) {
+    // The button sits inline in the list with nothing between a mis-tap and the
+    // delete. Re-inviting is easy, but the invitee's pending link stops working
+    // the moment this runs, so it is worth one question.
+    if (!window.confirm(`Cancel the invitation to ${inv.email}? Their invitation link stops working straight away.`)) return;
     setError(null);
     const { error } = await supabase.from("event_invitations").delete().eq("id", inv.id);
     if (error) {
@@ -491,6 +495,11 @@ export default function MembersPanel({
           <div style={{ display: "flex", gap: 10, marginTop: 12, flexWrap: "wrap" }}>
             <input
               style={{ ...input, flex: 1, minWidth: 200 }}
+              // The placeholder is the event's own name, so it is the thing to
+              // type rather than the name of the field — without this the field
+              // announces as the event name and reads like it is already filled.
+              aria-label={`Type ${event.name} to confirm deleting it`}
+              autoComplete="off"
               placeholder={event.name}
               value={deleteConfirm}
               onChange={(e) => setDeleteConfirm(e.target.value)}

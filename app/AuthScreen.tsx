@@ -276,7 +276,13 @@ export default function AuthScreen({ signedOutReason }: { signedOutReason?: stri
           {mode === "signup" && (
             <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
               <span style={{ fontSize: 12, color: "var(--color-text-muted)" }}>Your name</span>
-              <input style={input} placeholder="e.g. Subhadip Dutta" value={name} onChange={(e) => setName(e.target.value)} />
+              <input
+                style={input}
+                autoComplete="name"
+                placeholder="e.g. Subhadip Dutta"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
             </label>
           )}
 
@@ -289,6 +295,10 @@ export default function AuthScreen({ signedOutReason }: { signedOutReason?: stri
               type="email"
               required
               autoComplete="email"
+              // An address is not prose: the red squiggle under every one of them
+              // is noise, and on a phone autocapitalise turns "s" into "S".
+              spellCheck={false}
+              autoCapitalize="none"
               placeholder="you@email.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}

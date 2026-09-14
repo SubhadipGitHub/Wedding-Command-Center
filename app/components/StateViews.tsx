@@ -346,14 +346,21 @@ const TOAST_TONES: Record<Toast["tone"], { bg: string; fg: string }> = {
 };
 
 export function ToastStack({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: number) => void }) {
-  // `document` is absent during the server render, and there is nothing to show
-  // on a first paint anyway.
-  if (typeof document === "undefined" || toasts.length === 0) return null;
+  // `document` is absent during the server render.
+  if (typeof document === "undefined") return null;
+  // The container stays mounted even with nothing in it, and it — not each toast
+  // — is the live region. A live region has to be in the DOM *before* its content
+  // changes for a screen reader to announce the change; with the region and its
+  // text arriving in the same tick, as they did when this returned null on an
+  // empty list, the announcement is simply missed.
   return createPortal(
     <div
+      aria-live="polite"
+      aria-atomic="false"
       style={{
         position: "fixed",
-        bottom: 18,
+        // Clears the home indicator when the deck runs installed on a phone.
+        bottom: "calc(18px + env(safe-area-inset-bottom))",
         right: 18,
         left: 18,
         zIndex: 2000, // deliberately above .modal-overlay (1000)
@@ -369,7 +376,11 @@ export function ToastStack({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: 
         return (
           <div
             key={t.id}
-            role={t.tone === "error" ? "alert" : "status"}
+            // An error interrupts; a "Saved" waits its turn in the polite region
+            // on the container. `role="alert"` is the one live region that is
+            // reliably announced when the node carrying it is inserted, which is
+            // exactly what happens to a toast.
+            role={t.tone === "error" ? "alert" : undefined}
             className="fade-slide-up"
             style={{
               pointerEvents: "auto",

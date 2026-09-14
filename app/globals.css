@@ -182,6 +182,20 @@ body {
   color: var(--color-text);
   -webkit-font-smoothing: antialiased;
 }
+
+/* Mobile browsers hold a tap for ~300ms waiting to see whether a second one
+   turns it into a double-tap zoom. Every control here is a discrete tap, and
+   installed as a PWA the delay is the difference between "responsive" and
+   "did that register?". Pinch-zoom is untouched. */
+button,
+a,
+label,
+select,
+summary,
+[role="button"],
+[role="tab"] {
+  touch-action: manipulation;
+}
 h1,
 h2,
 h3 {
@@ -200,6 +214,34 @@ table {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
   border-radius: 4px;
+}
+
+/* Off-screen until focused, then a real button in the top-left. Moved rather
+   than hidden: `display: none` would take it out of the tab order, which is the
+   one thing it exists for. `top` clears the notch on a phone. */
+.skip-link {
+  position: fixed;
+  left: 8px;
+  top: calc(8px + env(safe-area-inset-top));
+  z-index: 3000;
+  transform: translateY(calc(-100% - 16px));
+  padding: 9px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: var(--shadow-md);
+  transition: transform var(--transition-fast);
+}
+.skip-link:focus-visible {
+  transform: translateY(0);
+}
+/* The landing target. Without this, following the link scrolls the heading hard
+   against the top edge, under the sticky header. */
+#main {
+  scroll-margin-top: 16px;
 }
 
 /* ---- animations ---- */
@@ -363,6 +405,10 @@ table {
   .pulse-soft,
   .skeleton {
     animation: none;
+  }
+  /* Reveal it, just without sliding it in. */
+  .skip-link {
+    transition: none;
   }
 }
 
@@ -664,6 +710,9 @@ video {
   width: 100%;
   max-height: 90vh;
   overflow-y: auto;
+  /* Without this, flicking past the end of a long form scrolls the deck behind
+     the overlay — so the modal closes onto a page that has moved. */
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
 }
@@ -704,6 +753,17 @@ video {
     width: 100%;
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     max-height: 92vh;
+  }
+  /* As a bottom sheet the panel sits flush against the bottom of the screen,
+     which on a phone with a home indicator is *under* it — the Save button was
+     half-covered. The inset is 0 on hardware that has no notch or indicator.
+     Both selectors are needed because a modal without a footer ends on its
+     body instead. */
+  .modal-footer {
+    padding-bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+  .modal-body:last-child {
+    padding-bottom: calc(18px + env(safe-area-inset-bottom));
   }
 }
 
@@ -1607,7 +1667,13 @@ video {
 .dropzone.dragging {
   border-color: var(--color-primary);
   background: var(--color-accent-light);
-  outline: none;
+}
+/* Hover and drag get the tint above; keyboard focus keeps the app's ring on top
+   of it. A border that changes colour is the same shape in the same place — on
+   its own it is not a focus indicator, it is a hover state. */
+.dropzone:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 /* "What each column accepts" — folded away by default so step 1 stays a
