@@ -63,7 +63,11 @@ function DetailIcon({ children }: { children: React.ReactNode }) {
   return <span style={{ flexShrink: 0, marginTop: 2, color: "var(--color-accent)" }}>{children}</span>;
 }
 
-function Hero({ event }: { event: EventRow }) {
+// `priority` is set on the first card only. That photo is the largest thing above
+// the fold on a guest's invitation — it *is* the LCP element — and lazy-loading
+// it meant the browser deliberately waited before fetching the one image the
+// score is measured against. Every card below it stays lazy.
+function Hero({ event, priority }: { event: EventRow; priority: boolean }) {
   // A photo when the family has set one, the ceremony's illustration when they
   // haven't — and the illustration again if the photo fails to load, so a dead
   // link never leaves a grey hole on someone's invitation.
@@ -100,7 +104,8 @@ function Hero({ event }: { event: EventRow }) {
           ref={imgRef}
           src={url}
           alt=""
-          loading="lazy"
+          loading={priority ? "eager" : "lazy"}
+          fetchPriority={priority ? "high" : "auto"}
           onError={() => setBroken(true)}
           style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
         />
@@ -193,7 +198,7 @@ function EventCard({
       }}
     >
       <div style={{ position: "relative" }}>
-        <Hero event={event} />
+        <Hero event={event} priority={index === 0} />
         <DateStamp iso={event.event_date} />
         {selected && (
           <div

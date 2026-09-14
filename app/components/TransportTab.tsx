@@ -16,6 +16,7 @@ import {
 import { btn, btnGhost, card, input, td, th } from "../../lib/ui";
 import {
   DropdownMenu,
+  LabeledField,
   Modal,
   NoMatches,
   Pager,
@@ -2334,23 +2335,41 @@ export default function TransportTab({
         title={vehicleModal === "__new__" ? "Add vehicle" : "Edit vehicle"}
         icon={Truck}
       >
-        <form id="vehicle-form" onSubmit={saveVehicle} className="form-grid">
-          <input style={input} required placeholder="vehicle (e.g. Toyota Innova Crysta)" value={veName} onChange={(e) => setVeName(e.target.value)} />
-          <input style={input} required placeholder="plate (e.g. WB01AB1234)" value={vePlate} onChange={(e) => setVePlate(e.target.value)} />
-          <input style={input} type="number" min={1} placeholder="seats" value={veSeats} onChange={(e) => setVeSeats(e.target.value)} />
-          <select style={input} value={veVendor} onChange={(e) => setVeVendor(e.target.value)}>
-            <option value="">— link a Transport vendor —</option>
-            {transportVendors.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name}
-              </option>
-            ))}
-          </select>
-          <input style={input} type="date" value={veStart} onChange={(e) => setVeStart(e.target.value)} aria-label="Hire from" />
-          <input style={input} type="date" value={veEnd} onChange={(e) => setVeEnd(e.target.value)} aria-label="Hire until" />
-          <input style={input} type="number" min={0} placeholder="total cost ₹" value={veCost} onChange={(e) => setVeCost(e.target.value)} />
-          <input style={input} type="number" min={0} placeholder="amount paid ₹" value={vePaid} onChange={(e) => setVePaid(e.target.value)} />
-          <input style={input} placeholder="notes" value={veNotes} onChange={(e) => setVeNotes(e.target.value)} />
+        <form id="vehicle-form" onSubmit={saveVehicle} className="form-grid" style={{ alignItems: "start" }}>
+          <LabeledField label="Vehicle" required>
+            <input style={input} required placeholder="e.g. Toyota Innova Crysta" value={veName} onChange={(e) => setVeName(e.target.value)} />
+          </LabeledField>
+          <LabeledField label="Plate" required>
+            <input style={input} required placeholder="e.g. WB01AB1234" value={vePlate} onChange={(e) => setVePlate(e.target.value)} />
+          </LabeledField>
+          <LabeledField label="Seats">
+            <input style={input} type="number" min={1} placeholder="e.g. 6" value={veSeats} onChange={(e) => setVeSeats(e.target.value)} />
+          </LabeledField>
+          <LabeledField label="Transport vendor">
+            <select style={input} value={veVendor} onChange={(e) => setVeVendor(e.target.value)}>
+              <option value="">— link a Transport vendor —</option>
+              {transportVendors.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          </LabeledField>
+          <LabeledField label="Hire from">
+            <input style={input} type="date" value={veStart} onChange={(e) => setVeStart(e.target.value)} />
+          </LabeledField>
+          <LabeledField label="Hire until">
+            <input style={input} type="date" value={veEnd} onChange={(e) => setVeEnd(e.target.value)} />
+          </LabeledField>
+          <LabeledField label="Total cost ₹">
+            <input style={input} type="number" min={0} placeholder="e.g. 18000" value={veCost} onChange={(e) => setVeCost(e.target.value)} />
+          </LabeledField>
+          <LabeledField label="Amount paid ₹">
+            <input style={input} type="number" min={0} placeholder="e.g. 9000" value={vePaid} onChange={(e) => setVePaid(e.target.value)} />
+          </LabeledField>
+          <LabeledField label="Notes" full>
+            <input style={input} placeholder="anything worth remembering about this vehicle" value={veNotes} onChange={(e) => setVeNotes(e.target.value)} />
+          </LabeledField>
         </form>
         <div className="modal-actions-row">
           <button className="btn-anim" style={btn} type="submit" form="vehicle-form" disabled={busy}>
@@ -2369,27 +2388,48 @@ export default function TransportTab({
         title={driverModal === "__new__" ? "Add driver" : "Edit driver"}
         icon={UserPlus}
       >
-        <form id="driver-form" onSubmit={saveDriver} className="form-grid">
-          <input style={input} required placeholder="driver name" value={drName} onChange={(e) => setDrName(e.target.value)} />
-          <input style={input} placeholder="phone (for WhatsApp)" value={drPhone} onChange={(e) => setDrPhone(e.target.value)} />
-          <select style={input} value={drVehicle} onChange={(e) => setDrVehicle(e.target.value)}>
-            <option value="">— assign a vehicle —</option>
-            {vehicles.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.vehicle_name} · {v.vehicle_plate}
-              </option>
-            ))}
-          </select>
-          <input
-            style={input}
-            required={driverModal === "__new__"}
-            placeholder={driverModal === "__new__" ? "4-digit PIN" : "new 4-digit PIN (leave blank to keep)"}
-            inputMode="numeric"
-            pattern="[0-9]{4}"
-            maxLength={4}
-            value={drPin}
-            onChange={(e) => setDrPin(e.target.value.replace(/\D/g, ""))}
-          />
+        <form id="driver-form" onSubmit={saveDriver} className="form-grid" style={{ alignItems: "start" }}>
+          <LabeledField label="Driver name" required>
+            <input style={input} required placeholder="e.g. Ratan Das" value={drName} onChange={(e) => setDrName(e.target.value)} />
+          </LabeledField>
+          <LabeledField label="Phone (for WhatsApp)">
+            <input
+              style={input}
+              type="tel"
+              inputMode="tel"
+              // Someone else's number, typed by an admin — the browser offering
+              // *their own* saved phone number here would be wrong every time.
+              autoComplete="off"
+              placeholder="+91…"
+              value={drPhone}
+              onChange={(e) => setDrPhone(e.target.value)}
+            />
+          </LabeledField>
+          <LabeledField label="Vehicle">
+            <select style={input} value={drVehicle} onChange={(e) => setDrVehicle(e.target.value)}>
+              <option value="">— assign a vehicle —</option>
+              {vehicles.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.vehicle_name} · {v.vehicle_plate}
+                </option>
+              ))}
+            </select>
+          </LabeledField>
+          <LabeledField label={driverModal === "__new__" ? "4-digit PIN" : "New 4-digit PIN"} required={driverModal === "__new__"}>
+            <input
+              style={input}
+              required={driverModal === "__new__"}
+              placeholder={driverModal === "__new__" ? "e.g. 4821" : "leave blank to keep the current one"}
+              inputMode="numeric"
+              pattern="[0-9]{4}"
+              maxLength={4}
+              // Keeps password managers from treating a shared 4-digit code as a
+              // credential worth saving against the admin's own account.
+              autoComplete="off"
+              value={drPin}
+              onChange={(e) => setDrPin(e.target.value.replace(/\D/g, ""))}
+            />
+          </LabeledField>
         </form>
         <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", margin: "12px 0 0" }}>
           A driver without a vehicle can&apos;t be auto-dispatched — the vehicle is what carries the seat count and
@@ -2412,18 +2452,28 @@ export default function TransportTab({
         title={placeModal === "__new__" ? "Add place" : "Edit place"}
         icon={MapPin}
       >
-        <form id="place-form" onSubmit={savePlace} className="form-grid">
-          <input style={input} required placeholder="name (e.g. Lakeside Banquet)" value={plName} onChange={(e) => setPlName(e.target.value)} />
-          <select style={input} value={plType} onChange={(e) => setPlType(e.target.value as LocationType)}>
-            {LOCATION_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {LOCATION_TYPE_LABELS[t]}
-              </option>
-            ))}
-          </select>
-          <input style={input} required type="number" step="any" placeholder="latitude (e.g. 22.5726)" value={plLat} onChange={(e) => setPlLat(e.target.value)} />
-          <input style={input} required type="number" step="any" placeholder="longitude (e.g. 88.3639)" value={plLng} onChange={(e) => setPlLng(e.target.value)} />
-          <input style={input} type="number" min={50} max={5000} placeholder="geofence radius in metres" value={plRadius} onChange={(e) => setPlRadius(e.target.value)} />
+        <form id="place-form" onSubmit={savePlace} className="form-grid" style={{ alignItems: "start" }}>
+          <LabeledField label="Name" required>
+            <input style={input} required placeholder="e.g. Lakeside Banquet" value={plName} onChange={(e) => setPlName(e.target.value)} />
+          </LabeledField>
+          <LabeledField label="Type">
+            <select style={input} value={plType} onChange={(e) => setPlType(e.target.value as LocationType)}>
+              {LOCATION_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {LOCATION_TYPE_LABELS[t]}
+                </option>
+              ))}
+            </select>
+          </LabeledField>
+          <LabeledField label="Latitude" required>
+            <input style={input} required type="number" step="any" placeholder="e.g. 22.5726" value={plLat} onChange={(e) => setPlLat(e.target.value)} />
+          </LabeledField>
+          <LabeledField label="Longitude" required>
+            <input style={input} required type="number" step="any" placeholder="e.g. 88.3639" value={plLng} onChange={(e) => setPlLng(e.target.value)} />
+          </LabeledField>
+          <LabeledField label="Geofence radius (metres)">
+            <input style={input} type="number" min={50} max={5000} placeholder="e.g. 200" value={plRadius} onChange={(e) => setPlRadius(e.target.value)} />
+          </LabeledField>
         </form>
         <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", margin: "12px 0 0" }}>
           To get coordinates: open the spot in Google Maps, long-press it, and copy the two numbers it shows.

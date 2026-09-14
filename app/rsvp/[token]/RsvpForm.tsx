@@ -18,7 +18,7 @@ import {
   useNotificationFeed,
   type PushBinding,
 } from "../../components/Notifications";
-import { PLATE_OPTIONS } from "../../../lib/format";
+import { formatLongDate, PLATE_OPTIONS } from "../../../lib/format";
 import { useOnline } from "../../../lib/useOnline";
 import { slowAfter, withTimeout } from "../../../lib/request";
 import { OfflineBanner, SlowHint, FieldError } from "../../components/StateViews";
@@ -897,7 +897,7 @@ export default function RsvpForm({ token }: { token: string }) {
                 marginBottom: 0,
               }}
             >
-              You replied on {new Date(row.rsvp_submitted_at).toLocaleDateString()}. Keep this link — we&apos;ll add
+              You replied on {formatLongDate(row.rsvp_submitted_at)}. Keep this link — we&apos;ll add
               details here as they&apos;re confirmed.
             </p>
           )}
@@ -929,7 +929,7 @@ export default function RsvpForm({ token }: { token: string }) {
         {guestCard}
         {row?.rsvp_submitted_at && (
           <div style={{ fontSize: 13, color: "var(--color-text-faint)", textAlign: "center", marginTop: -12, marginBottom: 20 }}>
-            Updating the reply you sent on {new Date(row.rsvp_submitted_at).toLocaleDateString()}.
+            Updating the reply you sent on {formatLongDate(row.rsvp_submitted_at)}.
           </div>
         )}
 

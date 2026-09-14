@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CheckCircle2, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { btnGhost, card, input, td } from "../../lib/ui";
@@ -99,9 +99,21 @@ export function SectionHeader({
   );
 }
 
+// Everything inside the panel that Tab can land on, in DOM order. `:not([disabled])`
+// earns its place: a modal footer's submit button is routinely disabled while a
+// save is in flight, and the cycle has to step over it rather than stop dead.
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 // Centered on desktop, bottom-sheet on mobile (see .modal-overlay/.modal-panel
 // in globals.css). Esc closes; clicking the backdrop closes; clicking inside
 // the panel does not.
+//
+// It is a real dialog to assistive tech — `role="dialog"` + `aria-modal` +
+// `aria-labelledby` on the heading — and it keeps Tab inside itself. Without the
+// trap, tabbing off the last field walked into the page *behind* the overlay,
+// where a screen reader would read a form the user cannot see and a sighted
+// keyboard user would lose the focus ring entirely.
 export function Modal({
   open,
   onClose,
@@ -119,20 +131,93 @@ export function Modal({
   footer?: React.ReactNode;
   maxWidth?: number;
 }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  // Whatever had focus before the dialog opened, so closing hands it back to the
+  // button that opened it instead of dropping it on <body> — which would send
+  // the next Tab to the top of the page.
+  const returnFocusTo = useRef<HTMLElement | null>(null);
+  // Recorded on mousedown: a text selection that starts inside the panel and
+  // releases over the backdrop must not read as "clicked outside".
+  const pressedBackdrop = useRef(false);
+
+  useEffect(() => {
+    if (!open) return;
+    returnFocusTo.current = document.activeElement as HTMLElement | null;
+    // The panel carries tabIndex={-1} so this lands a screen reader on the
+    // dialog's own title rather than leaving it out in the page behind.
+    panelRef.current?.focus();
+    return () => {
+      const previous = returnFocusTo.current;
+      if (previous && document.contains(previous)) previous.focus();
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const panel = panelRef.current;
+      if (!panel) return;
+      const active = document.activeElement;
+      // A DropdownMenu opened from inside the dialog renders through a portal on
+      // <body>, so it is outside the panel in the DOM while being inside it on
+      // screen. Let it run its own focus.
+      if (active instanceof Element && active.closest(".dropdown-menu")) return;
+      const items = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        (el) => el.offsetParent !== null || el === active
+      );
+      if (items.length === 0) {
+        e.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && (active === first || active === panel)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      } else if (active instanceof Node && !panel.contains(active)) {
+        // Focus got out some other way — a click on the page behind, a round
+        // trip through the browser chrome. Pull it back to the near end.
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
+
   if (!open) return null;
   return (
-    <div className="modal-overlay fade-in" onMouseDown={onClose}>
-      <div className="modal-panel scale-in" style={{ maxWidth }} onMouseDown={(e) => e.stopPropagation()}>
+    <div
+      className="modal-overlay fade-in"
+      onMouseDown={(e) => {
+        pressedBackdrop.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && pressedBackdrop.current) onClose();
+        pressedBackdrop.current = false;
+      }}
+    >
+      <div
+        ref={panelRef}
+        className="modal-panel scale-in"
+        style={{ maxWidth }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+      >
         <div className="modal-header">
-          <h2 style={{ fontSize: 17, margin: 0, display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--font-heading)" }}>
+          <h2 id={titleId} style={{ fontSize: 17, margin: 0, display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--font-heading)" }}>
             <Icon size={18} />
             {title}
           </h2>
@@ -144,6 +229,54 @@ export function Modal({
         {footer && <div className="modal-footer">{footer}</div>}
       </div>
     </div>
+  );
+}
+
+/**
+ * A labelled cell in a `.form-grid`.
+ *
+ * The transport admin forms used to lean on placeholders alone: "driver name",
+ * "latitude (e.g. 22.5726)". A placeholder is not a label — it is gone the
+ * moment anything is typed, and in the *edit* case every field arrives
+ * pre-filled, so the form opened as a grid of values with nothing saying which
+ * was which. Screen readers fare worse still, announcing the hint as the name
+ * or not at all.
+ *
+ * The label wraps the control, so the text is part of the field's hit target and
+ * no `htmlFor`/`id` pair has to be kept in sync. Mirrors `Field` on the admin
+ * deck, minus the help tooltip these forms have no use for.
+ */
+export function LabeledField({
+  label,
+  required,
+  full,
+  children,
+}: {
+  label: string;
+  required?: boolean;
+  full?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <label
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 5,
+        minWidth: 0,
+        gridColumn: full ? "1 / -1" : undefined,
+      }}
+    >
+      <span style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, color: "var(--color-text-muted)" }}>
+        {label}
+        {required && (
+          <span title="Required" style={{ color: "var(--color-danger-fg)", fontWeight: 700 }}>
+            *
+          </span>
+        )}
+      </span>
+      {children}
+    </label>
   );
 }
 

@@ -7,6 +7,7 @@ import {
   derivePaymentStatus,
   filterRows,
   formatINR,
+  formatShortDate,
   PLATE_OPTIONS,
   paymentBg,
   paymentFg,
@@ -46,7 +47,7 @@ import {
 } from "./components/Notifications";
 import { useDeckAlerts } from "./components/useDeckAlerts";
 import { InstallPrompt } from "./components/InstallPrompt";
-import { oneOf, useStickyState } from "../lib/sticky";
+import { oneOf, useStickyState, useUrlState } from "../lib/sticky";
 import {
   Assignment,
   DEFAULT_ROOM_CAPACITY,
@@ -1015,7 +1016,7 @@ export default function Home() {
   // slept through the afternoon — comes back to the tab that was being worked
   // on rather than to Rooms. Scoped to the account rather than to the event:
   // the tabs are the same everywhere, and "where was I" is about the person.
-  const [tab, setTab] = useStickyState<
+  const [tab, setTab] = useUrlState<
     | "overview"
     | "calendar"
     | "rooms"
@@ -1027,6 +1028,7 @@ export default function Home() {
     | "profile"
     | "help"
   >(
+    "tab",
     session?.user?.id ? `wcd.tab.${session.user.id}` : null,
     "rooms",
     oneOf("overview", "calendar", "rooms", "events", "guests", "vendors", "transport", "sharing", "profile", "help")
@@ -2793,7 +2795,23 @@ export default function Home() {
     await loadAll();
   }
 
+  // Who a room_assignments row is actually holding a bed for, for the
+  // confirmation prompts below. A row points at either a guest or a whole party.
+  function occupantOf(assignmentId: string): string {
+    const a = assignments.find((row) => row.id === assignmentId);
+    if (!a) return "this booking";
+    const guest = a.guest_id ? guestById[a.guest_id] : null;
+    if (guest) return guest.name;
+    const party = a.party_id ? parties.find((p) => p.id === a.party_id) : null;
+    return party ? `the ${party.name}` : "this booking";
+  }
+
   async function clearSlot(assignmentId: string) {
+    // Freeing a bed is one click next to a row of other one-click actions, and
+    // nothing here is undoable — re-placing someone means finding the room and
+    // the guest again, and on a shared plan the next person to look may not know
+    // it happened at all.
+    if (!window.confirm(`Free this bed? ${occupantOf(assignmentId)} loses this room and goes back to needing one.`)) return;
     setSavingSlot(true);
     const { error } = await supabase.from("room_assignments").delete().eq("id", assignmentId);
     setSavingSlot(false);
@@ -3010,6 +3028,7 @@ export default function Home() {
   }
 
   async function removeAssignment(id: string) {
+    if (!window.confirm(`Remove ${occupantOf(id)} from this room? The bed is freed and they go back to needing one.`)) return;
     const { error } = await supabase.from("room_assignments").delete().eq("id", id);
     if (error) setLoadError(error.message);
     else await loadAll();
@@ -3423,6 +3442,13 @@ export default function Home() {
 
   return (
     <div className="app-shell">
+      {/* First stop for anyone driving this by keyboard. The sidebar and the
+          mobile tab bar between here and the table are ~15 tab stops that get
+          walked again on every single page. Hidden until focused — see
+          .skip-link. */}
+      <a className="skip-link" href="#main">
+        Skip to main content
+      </a>
       <aside className="app-sidebar">
         <div className="sidebar-brand" style={{ padding: "22px 20px 14px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -3528,7 +3554,7 @@ export default function Home() {
         </div>
       </aside>
 
-      <main className="app-main">
+      <main id="main" tabIndex={-1} className="app-main">
         {/* Sticky, and above the hero: losing the network is the first thing
             worth knowing on a screen full of buttons that are about to fail. */}
         <OfflineBanner online={online} detail="You're offline. Everything here is the last thing we loaded — you can read it, but nothing can be changed until you're back." />
@@ -4229,6 +4255,9 @@ export default function Home() {
                         <img
                           src={eHeroImage.trim()}
                           alt=""
+                          width={56}
+                          height={40}
+                          loading="lazy"
                           style={{
                             width: 56,
                             height: 40,
@@ -4435,6 +4464,9 @@ export default function Home() {
                                           <img
                                             src={ev.hero_image_url}
                                             alt=""
+                                            width={52}
+                                            height={36}
+                                            loading="lazy"
                                             style={{
                                               width: 52,
                                               height: 36,
@@ -5121,6 +5153,7 @@ export default function Home() {
                           <input
                             className="checkbox-input"
                             type="checkbox"
+                            aria-label="Select every guest on this page"
                             checked={focusedGuests.length > 0 && selectedGuestIds.size === focusedGuests.length}
                             onChange={toggleAllGuestsSelect}
                           />
@@ -5158,6 +5191,7 @@ export default function Home() {
                                 <input
                                   className="checkbox-input"
                                   type="checkbox"
+                                  aria-label={`Select ${g.name}`}
                                   checked={selectedGuestIds.has(g.id)}
                                   onChange={() => toggleGuestSelect(g.id)}
                                 />
@@ -5241,7 +5275,7 @@ export default function Home() {
                               </span>
                               {g.rsvp_submitted_at && (
                                 <div style={{ fontSize: 11, color: "var(--color-text-faint)", marginTop: 3 }} title={g.rsvp_message || undefined}>
-                                  self-replied {new Date(g.rsvp_submitted_at).toLocaleDateString()}
+                                  self-replied {formatShortDate(g.rsvp_submitted_at)}
                                   {g.rsvp_attending_count != null ? ` · ${g.rsvp_attending_count} coming` : ""}
                                   {g.arrival_date ? ` · ${g.arrival_date}→${g.departure_date || "?"}` : ""}
                                 </div>
@@ -5460,12 +5494,14 @@ export default function Home() {
                                   )}
                                   <input
                                     style={{ ...input, width: 110 }}
+                                    aria-label="Room label"
                                     placeholder="room label"
                                     value={gaRoomLabel}
                                     onChange={(e) => setGaRoomLabel(e.target.value)}
                                   />
                                   <input
                                     style={input}
+                                    aria-label="Notes for this assignment"
                                     placeholder="notes"
                                     value={gaNotes}
                                     onChange={(e) => setGaNotes(e.target.value)}
@@ -5677,6 +5713,7 @@ export default function Home() {
                         <input
                           className="checkbox-input"
                           type="checkbox"
+                          aria-label="Select every vendor on this page"
                           checked={filteredVendors.length > 0 && selectedVendorIds.size === filteredVendors.length}
                           onChange={toggleAllVendorsSelect}
                         />
@@ -5701,6 +5738,7 @@ export default function Home() {
                             <input
                               className="checkbox-input"
                               type="checkbox"
+                              aria-label={`Select ${v.name}`}
                               checked={selectedVendorIds.has(v.id)}
                               onChange={() => toggleVendorSelect(v.id)}
                             />
@@ -6006,6 +6044,7 @@ export default function Home() {
                           <input
                             className="checkbox-input"
                             type="checkbox"
+                            aria-label="Select every booking on this page"
                             checked={filteredBookings.length > 0 && selectedBookingIds.size === filteredBookings.length}
                             onChange={toggleAllBookingsSelect}
                           />
@@ -6035,6 +6074,7 @@ export default function Home() {
                               <input
                                 className="checkbox-input"
                                 type="checkbox"
+                                aria-label={`Select the booking at ${hotel?.name || "this hotel"}`}
                                 checked={selectedBookingIds.has(b.id)}
                                 onChange={() => toggleBookingSelect(b.id)}
                               />
@@ -6211,6 +6251,7 @@ export default function Home() {
                             {canEdit ? (
                               <input
                                 style={{ ...input, minWidth: 260 }}
+                                aria-label={`Location for ${h.name}`}
                                 placeholder="address / area / map link"
                                 value={value}
                                 onChange={(e) => setHotelLocationEdits((prev) => ({ ...prev, [h.id]: e.target.value }))}
@@ -6453,6 +6494,8 @@ export default function Home() {
               <form onSubmit={saveProfile} style={{ display: "flex", gap: 10, marginTop: 14, flexWrap: "wrap", alignItems: "center" }}>
                 <input
                   style={{ ...input, minWidth: 240, flex: 1 }}
+                  aria-label="Your display name"
+                  autoComplete="name"
                   placeholder="e.g. Subhadip Dutta"
                   value={profileName}
                   onChange={(e) => {

@@ -17,6 +17,18 @@ const inter = Inter({
   display: "swap",
 });
 
+// The origin the browser should warm up during HTML parse. Derived from the same
+// env var the client uses so a preview or self-hosted deployment preconnects to
+// its own project rather than to the default one below.
+const SUPABASE_ORIGIN = (() => {
+  const configured = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  try {
+    return new URL(configured || "https://chyuonjrkiozevgweizd.supabase.co").origin;
+  } catch {
+    return "https://chyuonjrkiozevgweizd.supabase.co";
+  }
+})();
+
 export const metadata: Metadata = {
   title: "Wedding Command Deck",
   description: "Rooms, guests and vendor tracker for the Dutta wedding, Dec 10-13 2026",
@@ -40,6 +52,16 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${fraunces.variable} ${inter.variable}`} suppressHydrationWarning>
       <head>
+        {/* Every page here fetches its own data from Supabase after hydration, so
+            the connection to that origin — DNS, TCP, TLS — is on the critical
+            path of the first thing anyone sees, and it doesn't start until the
+            JS runs. Opening it during HTML parse takes that handshake off the
+            critical path entirely. The map tiles and avatars are the same story
+            one tier down, so they get the cheaper DNS-only hint. */}
+        <link rel="preconnect" href={SUPABASE_ORIGIN} crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href={SUPABASE_ORIGIN} />
+        <link rel="dns-prefetch" href="https://tile.openstreetmap.org" />
+        <link rel="dns-prefetch" href="https://www.gravatar.com" />
         {/* Runs before the first paint so someone who chose dark never sees a
             white flash. suppressHydrationWarning above is because this script
             mutates <html> before React looks at it. */}
