@@ -184,6 +184,17 @@ import {
   Smartphone,
   UploadCloud,
   Filter,
+  AlertTriangle,
+  Drumstick,
+  Hourglass,
+  Leaf,
+  MailCheck,
+  Salad,
+  Send,
+  TrendingUp,
+  Utensils,
+  UtensilsCrossed,
+  XCircle,
 } from "lucide-react";
 
 // One pill colour per RSVP status. Draft is the quiet one on purpose: it is
@@ -448,6 +459,18 @@ const NAV_ITEMS = [
 
 
 
+
+// One glyph per plate bucket, for the tiles above the guest list. Two tiles
+// fit across a phone and six buckets is a wall of numbers otherwise — the
+// icon is what tells veg from non-veg before the label is read.
+const PLATE_ICONS: Record<string, React.ComponentType<{ size?: number }>> = {
+  veg: Salad,
+  "non-veg": Drumstick,
+  jain: Leaf,
+  "no preference": Utensils,
+  other: UtensilsCrossed,
+  "not said": HelpCircle,
+};
 
 // Fills a saved template for one guest. A template written for a video is
 // still usable without one: a line that holds nothing but {{video}} is dropped
@@ -1033,6 +1056,15 @@ export default function Home() {
     "rooms",
     oneOf("overview", "calendar", "rooms", "events", "guests", "vendors", "transport", "sharing", "profile", "help")
   );
+
+  // The hero's orientation line, which only a phone folds away (the (i) beside
+  // the countdown). Not remembered and reset on every tab change: it is read
+  // once, for the tab you just landed on, and a hero that stayed expanded
+  // would push the numbers down on the next tab too.
+  const [heroHelpOpen, setHeroHelpOpen] = useState(false);
+  useEffect(() => {
+    setHeroHelpOpen(false);
+  }, [tab]);
 
   // Rooms tab: floor-plan map (default) vs. compact occupancy list
   const [roomView, setRoomView] = useStickyState<"map" | "list">(
@@ -3545,7 +3577,7 @@ export default function Home() {
             <ThemeToggle />
           </div>
           <button
-            className="btn-anim"
+            className="btn-anim sidebar-signout"
             style={{ ...btnGhost, width: "100%", justifyContent: "center", marginTop: 8 }}
             onClick={signOut}
           >
@@ -3588,13 +3620,18 @@ export default function Home() {
                 <activeNav.icon size={22} />
                 {activeNav.label}
               </h1>
-              <p style={{ color: "rgba(255, 250, 247, 0.8)", fontSize: 13, marginTop: 6, maxWidth: 540, lineHeight: 1.55 }}>
+              <p
+                id="page-hero-help"
+                className={"page-hero-help" + (heroHelpOpen ? " open" : "")}
+                style={{ color: "rgba(255, 250, 247, 0.8)", fontSize: 13, marginTop: 6, maxWidth: 540, lineHeight: 1.55 }}
+              >
                 {activeNav.help}
               </p>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               {countdown && (
                 <div
+                  className="page-hero-countdown"
                   style={{
                     display: "flex",
                     alignItems: "center",
@@ -3612,6 +3649,18 @@ export default function Home() {
                   <Clock3 size={14} /> {countdown.label}
                 </div>
               )}
+              {/* Only ever on a phone, where the line under the title is
+                  hidden — see .page-hero-info in globals.css. */}
+              <button
+                type="button"
+                className="page-hero-info btn-anim"
+                aria-expanded={heroHelpOpen}
+                aria-controls="page-hero-help"
+                aria-label={heroHelpOpen ? `Hide what ${activeNav.label} is for` : `What ${activeNav.label} is for`}
+                onClick={() => setHeroHelpOpen((o) => !o)}
+              >
+                <Info size={14} />
+              </button>
               <NotificationBell feed={feed} label="Alerts" />
             </div>
           </div>
@@ -4561,20 +4610,25 @@ export default function Home() {
                 }}
               >
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <CalendarRange size={14} color="var(--color-primary)" /> Counting
+                  <CalendarRange size={14} color="var(--color-primary)" aria-hidden="true" />
+                  <span className="hide-phone">Counting</span>
                 </span>
                 <button
                   type="button"
                   className={"chip-toggle btn-anim" + (guestEventScope.length === 0 ? " active" : "")}
+                  aria-pressed={guestEventScope.length === 0}
+                  aria-label="Count every ceremony"
                   onClick={() => setGuestEventScope([])}
                 >
-                  every ceremony
+                  <span className="hide-phone">every ceremony</span>
+                  <span className="phone-only">All</span>
                 </button>
                 {eventOptions.map((ev) => (
                   <button
                     key={ev.value}
                     type="button"
                     className={"chip-toggle btn-anim" + (guestEventScope.includes(ev.value) ? " active" : "")}
+                    aria-pressed={guestEventScope.includes(ev.value)}
                     onClick={() => toggleGuestEventScope(ev.value)}
                   >
                     {ev.label}
@@ -4582,24 +4636,31 @@ export default function Home() {
                 ))}
                 {guestEventScope.length > 0 && (
                   <span style={{ color: "var(--color-text-faint)" }}>
-                    — everything below counts only the {guestTotals.count} invited to {guestEventScope.length === 1 ? "it" : "any of these"}.
+                    <span className="hide-phone">
+                      — everything below counts only the {guestTotals.count} invited to{" "}
+                      {guestEventScope.length === 1 ? "it" : "any of these"}.
+                    </span>
+                    <span className="phone-only">— {guestTotals.count} invited</span>
                   </span>
                 )}
               </div>
             )}
 
             <StatBand
+              icon={MailCheck}
               title="Invitations"
               note="People, not rows — one invitation can stand for a whole family, and rooms and plates are sized from that number."
             />
             <div className="stat-grid stat-grid-5">
               <Tile
+                icon={Users}
                 label="Total invited"
                 value={guestTotals.totalInvited}
                 sub={`across ${invitationsWord(guestTotals.count)}`}
                 title="Everyone on the list, whatever they've replied — the sum of every invitation's Invited count."
               />
               <Tile
+                icon={Send}
                 label="Not sent"
                 value={guestTotals.byStatus.draft.seats}
                 sub={invitationsWord(guestTotals.byStatus.draft.guests)}
@@ -4609,6 +4670,7 @@ export default function Home() {
                 title="Still draft: nobody has been handed their link yet. Sending it on WhatsApp is what ends that."
               />
               <Tile
+                icon={Hourglass}
                 label="Awaiting reply"
                 value={guestTotals.byStatus.pending.seats}
                 sub={invitationsWord(guestTotals.byStatus.pending.guests)}
@@ -4618,6 +4680,7 @@ export default function Home() {
                 title="Their link has gone out and they haven't answered. These are the people to chase."
               />
               <Tile
+                icon={CheckCircle2}
                 label="Confirmed"
                 value={guestTotals.byStatus.confirmed.seats}
                 sub={
@@ -4631,6 +4694,7 @@ export default function Home() {
                 title="Seats set aside for the guests who said yes. Where they replied with fewer people than we set aside, the smaller number is underneath — rooms and plates are still sized from the larger one."
               />
               <Tile
+                icon={XCircle}
                 label="Declined"
                 value={guestTotals.byStatus.declined.seats}
                 sub={invitationsWord(guestTotals.byStatus.declined.guests)}
@@ -4642,6 +4706,7 @@ export default function Home() {
             </div>
 
             <StatBand
+              icon={BedDouble}
               title="Accommodation"
               note={
                 guestRoomUnit === "beds"
@@ -4669,6 +4734,7 @@ export default function Home() {
             />
             <div className="stat-grid stat-grid-5">
               <Tile
+                icon={roomsMode ? DoorClosed : BedDouble}
                 label={roomsMode ? "Rooms needed" : "Beds needed"}
                 value={roomsMode ? guestTotals.room.roomsNeeded : guestTotals.room.seatsNeeded}
                 sub={roomUnitSub(guestTotals.room.seatsNeeded, invitationsWord(guestTotals.room.guestsNeeded))}
@@ -4677,6 +4743,7 @@ export default function Home() {
                 title="Confirmed guests who asked for a room — everyone who needs housing, whether or not they have it yet."
               />
               <Tile
+                icon={CheckCircle2}
                 label={roomsMode ? "Rooms in use" : "Beds assigned"}
                 value={roomsMode ? guestTotals.room.roomsPlaced : guestTotals.room.seatsPlaced}
                 sub={
@@ -4690,6 +4757,7 @@ export default function Home() {
                 title="Already in a room, either through their party's slot on the Rooms tab or assigned to a booking on their own. Rooms in use is counted from the slots actually held, not estimated."
               />
               <Tile
+                icon={AlertTriangle}
                 label={roomsMode ? "Rooms still to find" : "Awaiting a room"}
                 value={roomsMode ? guestTotals.room.roomsPending : guestTotals.room.seatsPending}
                 sub={roomUnitSub(guestTotals.room.seatsPending, invitationsWord(guestTotals.room.guestsPending))}
@@ -4699,6 +4767,7 @@ export default function Home() {
                 title="Confirmed, asked for a room, and still without one — including a party whose rooms only hold some of it. This is the number the Rooms tab has to close."
               />
               <Tile
+                icon={HelpCircle}
                 label="Stay not answered"
                 value={roomsMode ? guestTotals.room.roomsUnknown : guestTotals.room.seatsUnknown}
                 sub={roomUnitSub(guestTotals.room.seatsUnknown, `${guestTotals.room.guestsUnknown} travelling in`)}
@@ -4708,6 +4777,7 @@ export default function Home() {
                 title="Confirmed and coming from out of station, but hasn't said whether they want a room. Neither demand nor not — an answer still to get."
               />
               <Tile
+                icon={TrendingUp}
                 label="If the rest say yes"
                 value={roomsMode ? guestTotals.room.roomsForecast : guestTotals.room.seatsForecast}
                 sub={roomUnitSub(guestTotals.room.seatsForecast, `${guestTotals.room.guestsForecast} yet to reply`)}
@@ -4719,6 +4789,7 @@ export default function Home() {
             </div>
 
             <StatBand
+              icon={UtensilsCrossed}
               title="Plates"
               note={`Out of the ${guestTotals.confirmedSeats} confirmed — the number the caterer asks for. A guest who hasn't said is counted apart rather than assumed.`}
             />
@@ -4729,6 +4800,7 @@ export default function Home() {
                 return (
                   <Tile
                     key={bucket}
+                    icon={PLATE_ICONS[bucket] || Utensils}
                     label={bucket === "not said" ? "Not said" : bucket[0].toUpperCase() + bucket.slice(1)}
                     value={m.seats}
                     sub={invitationsWord(m.guests)}
@@ -6473,7 +6545,7 @@ export default function Home() {
 
             <div style={{ ...card, marginBottom: 20, display: "flex", gap: 18, alignItems: "center", flexWrap: "wrap" }}>
               <Avatar name={displayName} seed={accountEmail} email={accountEmail} size={84} ring />
-              <div style={{ minWidth: 0 }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontSize: 20, fontFamily: "var(--font-heading)", fontWeight: 700 }}>{displayName}</div>
                 <div style={{ fontSize: 13, color: "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 6, marginTop: 4, wordBreak: "break-all" }}>
                   <Mail size={13} /> {accountEmail}
@@ -6483,6 +6555,18 @@ export default function Home() {
                   {role ? ROLE_LABELS[role] : "Signed in"} on {activeEvent?.name}
                 </div>
               </div>
+              {/* The way out. The sidebar has its own on a laptop; a phone has
+                  none, because the topbar the sidebar becomes has no room for
+                  a button nobody opens the deck to press. This is where a
+                  phone looks for it, next to the account it signs out of. */}
+              <button
+                type="button"
+                className="btn-anim"
+                style={{ ...btnGhost, color: "var(--color-danger-fg)", borderColor: "var(--color-danger-fg)" }}
+                onClick={signOut}
+              >
+                <LogOut size={14} /> Sign out
+              </button>
             </div>
 
             <div style={{ ...card, marginBottom: 20 }}>

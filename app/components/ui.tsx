@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CheckCircle2, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
+import { CheckCircle2, ChevronLeft, ChevronRight, Info, Search, X } from "lucide-react";
 import { btnGhost, card, input, td } from "../../lib/ui";
 
 // Shared UI components for the Command Deck.
@@ -88,13 +88,39 @@ export function SectionHeader({
   title: string;
   help?: string;
 }) {
+  const [helpOpen, setHelpOpen] = useState(false);
+  const helpId = useId();
   return (
     <div style={{ marginBottom: 4, flex: "1 1 260px", minWidth: 0 }}>
       <h2 style={{ fontSize: 17, margin: 0, display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--font-heading)" }}>
         <Icon size={18} style={{ flexShrink: 0 }} />
         {title}
+        {/* Only ever on a phone — see .section-header-info in globals.css.
+            These paragraphs run to three or four lines each and there is one
+            over every table in the deck, so on a phone they sat between the
+            heading and the thing being explained. */}
+        {help && (
+          <button
+            type="button"
+            className="section-header-info"
+            aria-expanded={helpOpen}
+            aria-controls={helpId}
+            aria-label={helpOpen ? `Hide help for ${title}` : `Show help for ${title}`}
+            onClick={() => setHelpOpen((o) => !o)}
+          >
+            <Info size={13} />
+          </button>
+        )}
       </h2>
-      {help && <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", margin: "4px 0 0", lineHeight: 1.55 }}>{help}</p>}
+      {help && (
+        <p
+          id={helpId}
+          className={"section-header-help" + (helpOpen ? " open" : "")}
+          style={{ fontSize: 12.5, color: "var(--color-text-muted)", margin: "4px 0 0", lineHeight: 1.55 }}
+        >
+          {help}
+        </p>
+      )}
     </div>
   );
 }
@@ -535,42 +561,77 @@ export function SectionCount({ n }: { n: number }) {
 // The heading over a row of tiles: what this row counts, the one caveat that
 // stops the numbers being read wrong, and whatever switches how they're
 // counted.
-export function StatBand({ title, note, action }: { title: string; note: string; action?: React.ReactNode }) {
+//
+// The caveat is a sentence or two of prose, which is worth its room on a
+// desktop and costs a third of a phone screen — three bands of it on the
+// Guests tab pushed the first number below the fold. So on a phone the note
+// folds behind the (i) beside the title: the same words, one tap away, and
+// the numbers start at the top of the screen where they belong. The button
+// only exists on a phone — see .stat-band-info in globals.css.
+export function StatBand({
+  icon: Icon,
+  title,
+  note,
+  action,
+}: {
+  icon?: React.ComponentType<{ size?: number }>;
+  title: string;
+  note: string;
+  action?: React.ReactNode;
+}) {
+  const [noteOpen, setNoteOpen] = useState(false);
+  const noteId = useId();
   return (
-    <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
-      <span
-        style={{
-          fontSize: 12,
-          fontWeight: 600,
-          letterSpacing: 0.4,
-          textTransform: "uppercase",
-          color: "var(--color-text-muted)",
-        }}
-      >
+    <div className="stat-band">
+      <span className="stat-band-title">
+        {Icon && <Icon size={13} />}
         {title}
       </span>
-      <span style={{ fontSize: 12, color: "var(--color-text-faint)", flex: 1, minWidth: 220 }}>{note}</span>
+      <button
+        type="button"
+        className="stat-band-info"
+        aria-expanded={noteOpen}
+        aria-controls={noteId}
+        aria-label={noteOpen ? `Hide what ${title} counts` : `What ${title} counts`}
+        onClick={() => setNoteOpen((o) => !o)}
+      >
+        <Info size={13} />
+      </button>
+      <span id={noteId} className={"stat-band-note" + (noteOpen ? " open" : "")}>
+        {note}
+      </span>
       {action}
     </div>
   );
 }
 
-const TILE_TONES: Record<string, string> = {
-  brand: "var(--color-primary)",
-  muted: "var(--color-text-muted)",
-  success: "var(--color-success-fg)",
-  warning: "var(--color-warning-fg)",
-  danger: "var(--color-danger-fg)",
+// Each tone is a colour and the wash it sits on: the number takes the colour,
+// the tile's icon takes both. Tone is the quickest read on a phone, where two
+// tiles fit across and the labels are down to 11px — green is settled, amber
+// wants chasing, grey is nobody's problem yet.
+const TILE_TONES: Record<string, { fg: string; bg: string }> = {
+  brand: { fg: "var(--color-primary)", bg: "var(--color-accent-light)" },
+  muted: { fg: "var(--color-text-muted)", bg: "var(--color-surface-alt)" },
+  success: { fg: "var(--color-success-fg)", bg: "var(--color-success-bg)" },
+  warning: { fg: "var(--color-warning-fg)", bg: "var(--color-warning-bg)" },
+  danger: { fg: "var(--color-danger-fg)", bg: "var(--color-danger-bg)" },
 };
 
 // A number with its label. `sub` is the second reading of the same figure —
 // people against rows, say — and a tile with an `onClick` becomes the way
 // into the list it is counting, so the number is never a dead end.
+//
+// `icon` is what the tile is, in one glyph, on the tone's own wash. It carries
+// most of the meaning where the label can't: two tiles across a phone leave
+// room for "Stay not answered" and little else, and a wall of numbers in the
+// same colour tells you nothing about which of them needs you. It is
+// decoration to a screen reader — the label says the same thing in words.
 export function Tile({
   label,
   value,
   sub,
   tone = "brand",
+  icon: Icon,
   title,
   onClick,
   active,
@@ -579,22 +640,31 @@ export function Tile({
   value: number | string;
   sub?: string;
   tone?: keyof typeof TILE_TONES;
+  icon?: React.ComponentType<{ size?: number }>;
   title?: string;
   onClick?: () => void;
   active?: boolean;
 }) {
+  const t = TILE_TONES[tone] || TILE_TONES.brand;
   const body = (
     <>
-      <div style={{ fontSize: 26, fontWeight: 700, color: TILE_TONES[tone] || TILE_TONES.brand, fontFamily: "var(--font-heading)" }}>
-        {value}
+      <div className="stat-tile-head">
+        {Icon && (
+          <span className="stat-tile-icon" style={{ background: t.bg, color: t.fg }} aria-hidden="true">
+            <Icon size={14} />
+          </span>
+        )}
+        <span className="stat-tile-value" style={{ color: t.fg }}>
+          {value}
+        </span>
       </div>
-      <div style={{ fontSize: 12, color: "var(--color-text-muted)" }}>{label}</div>
-      {sub && <div style={{ fontSize: 11.5, color: "var(--color-text-faint)", marginTop: 2 }}>{sub}</div>}
+      <div className="stat-tile-label">{label}</div>
+      {sub && <div className="stat-tile-sub">{sub}</div>}
     </>
   );
   if (!onClick) {
     return (
-      <div className="fade-in" style={card} title={title}>
+      <div className="fade-in stat-tile" style={card} title={title}>
         {body}
       </div>
     );
@@ -602,7 +672,7 @@ export function Tile({
   return (
     <button
       type="button"
-      className="fade-in btn-anim"
+      className="fade-in btn-anim stat-tile"
       title={title}
       aria-pressed={!!active}
       onClick={onClick}
