@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
+  Clock3,
   HeartHandshake,
   KeyRound,
   Loader2,
@@ -40,7 +41,7 @@ function redirectOrigin() {
   return typeof window !== "undefined" ? window.location.origin : undefined;
 }
 
-export default function AuthScreen() {
+export default function AuthScreen({ signedOutReason }: { signedOutReason?: string | null }) {
   const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -205,6 +206,31 @@ export default function AuthScreen() {
                 : "Sign in to your wedding, or to one that's been shared with you."}
           </p>
         </div>
+
+        {signedOutReason && (
+          <div
+            role="status"
+            className="fade-slide-down"
+            style={{
+              display: "flex",
+              gap: 8,
+              alignItems: "flex-start",
+              background: "var(--color-warning-bg)",
+              color: "var(--color-warning-fg)",
+              padding: "10px 12px",
+              borderRadius: "var(--radius-sm)",
+              fontSize: 13,
+              lineHeight: 1.5,
+              margin: "16px 0 0",
+              // The sign-in options follow immediately; without this the notice
+              // butts straight into the Google button.
+              marginBottom: 16,
+            }}
+          >
+            <Clock3 size={15} style={{ marginTop: 1, flexShrink: 0 }} />
+            <span>{signedOutReason}</span>
+          </div>
+        )}
 
         {mode !== "reset" && (
           <>

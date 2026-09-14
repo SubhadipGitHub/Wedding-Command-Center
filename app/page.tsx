@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { card, input, btn, btnGhost, th, td } from "../lib/ui";
 import {
@@ -25,6 +25,17 @@ import {
   Tile,
   usePagedList,
 } from "./components/ui";
+import {
+  ErrorState,
+  FormError,
+  OfflineBanner,
+  SectionSkeleton,
+  SlowHint,
+  ToastStack,
+  useToasts,
+} from "./components/StateViews";
+import { useOnline } from "../lib/useOnline";
+import { describeNetworkError, slowAfter, withTimeout } from "../lib/request";
 import TransportTab from "./components/TransportTab";
 import OverviewTab from "./components/OverviewTab";
 import {
@@ -99,6 +110,7 @@ import ThemeToggle from "./ThemeToggle";
 import CollapsibleSection from "./CollapsibleSection";
 import EventPicker from "./EventPicker";
 import MembersPanel from "./MembersPanel";
+import HelpContent from "./help/HelpContent";
 import {
   EventRole,
   EventSummary,
@@ -157,6 +169,7 @@ import {
   Hash,
   CalendarRange,
   UserCircle,
+  LifeBuoy,
   Save,
   Search,
   BadgeCheck,
@@ -421,6 +434,12 @@ const NAV_ITEMS = [
     label: "Profile",
     icon: UserCircle,
     help: "Your account, your Gravatar, and what you're signed in as.",
+  },
+  {
+    key: "help" as const,
+    label: "Help",
+    icon: LifeBuoy,
+    help: "Guides for the deck, what a guest and a driver see, and answers to the things that go wrong. The same page lives at /help, which can be sent to anyone.",
   },
 ];
 
@@ -924,6 +943,14 @@ function Avatar({ name, seed, size = 32, email, ring }: { name: string; seed: st
 export default function Home() {
   const [session, setSession] = useState<any>(null);
   const [authChecked, setAuthChecked] = useState(false);
+  // Why the sign-in screen is being shown, when it is not simply "you aren't
+  // signed in yet". Null on a first visit and after a deliberate sign-out.
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  // Set for the moment between pressing Sign out and Supabase saying so, which
+  // is how the listener above tells a chosen sign-out from an expired one. A
+  // ref rather than state: the listener needs the value in the same tick, and a
+  // re-render is neither needed nor wanted here.
+  const signingOutRef = useRef(false);
 
   // ---- which wedding are we looking at, and what may this account do to it ----
   // Every table below is scoped to `activeEventId`; the database enforces the
@@ -944,8 +971,20 @@ export default function Home() {
   const [messageTemplates, setMessageTemplates] = useState<MessageTemplate[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [savingFeature, setSavingFeature] = useState(false);
-  const [infoMessage, setInfoMessage] = useState<string | null>(null);
-  const [dataLoaded, setDataLoaded] = useState(false);
+  // Where the event's data has got to. Four states rather than a boolean,
+  // because "not loaded" was hiding two very different situations: still
+  // coming, and never coming. The second used to render as the first forever.
+  const [loadState, setLoadState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  // Set once a load has been running long enough to be worth mentioning.
+  const [loadSlow, setLoadSlow] = useState(false);
+  const dataLoaded = loadState === "ready";
+  // A dialog's own failure, shown inside that dialog. The page-level
+  // `loadError` banner cannot do this job: it renders in `.app-main`, which
+  // sits under `.modal-overlay`, so a save that failed while a dialog was open
+  // looked exactly like a save that did nothing at all.
+  const [formError, setFormError] = useState<string | null>(null);
+  const { toasts, toast, dismiss: dismissToast } = useToasts();
+  const online = useOnline();
 
   // booking form
   const [fHotelId, setFHotelId] = useState("");
@@ -986,10 +1025,11 @@ export default function Home() {
     | "transport"
     | "sharing"
     | "profile"
+    | "help"
   >(
     session?.user?.id ? `wcd.tab.${session.user.id}` : null,
     "rooms",
-    oneOf("overview", "calendar", "rooms", "events", "guests", "vendors", "transport", "sharing", "profile")
+    oneOf("overview", "calendar", "rooms", "events", "guests", "vendors", "transport", "sharing", "profile", "help")
   );
 
   // Rooms tab: floor-plan map (default) vs. compact occupancy list
@@ -1194,7 +1234,22 @@ export default function Home() {
       setSession(data.session);
       setAuthChecked(true);
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      // Losing a session and choosing to leave one look identical from here —
+      // both arrive as SIGNED_OUT with a null session — and they are very
+      // different to the reader. Supabase fires SIGNED_OUT when a refresh token
+      // is rejected too, which is what happens to a laptop left open overnight
+      // or to an account signed out on another device. That used to drop
+      // someone on the sign-in screen mid-sentence with no explanation, which
+      // reads as the app having lost their work.
+      //
+      // `signOut()` sets the flag below immediately before calling Supabase, so
+      // a SIGNED_OUT that arrives *without* it was not asked for.
+      if (event === "SIGNED_OUT" && !signingOutRef.current) {
+        setAuthNotice("Your session expired, so we signed you out. Sign in again to pick up where you left off — nothing was lost.");
+      }
+      if (event === "SIGNED_IN") setAuthNotice(null);
+      signingOutRef.current = false;
       setSession(s);
     });
     return () => sub.subscription.unsubscribe();
@@ -1354,53 +1409,115 @@ export default function Home() {
     if (session?.user) setWeakPassword(takeWeakPassword());
   }, [session?.user?.id]);
 
+  /**
+   * Fetch everything this event owns.
+   *
+   * The outcome is recorded in `loadState`, and every path out of here sets it.
+   * That is the whole point of the rewrite: this used to `return` early on a
+   * failed query without touching `dataLoaded`, so the deck showed the error
+   * banner *and* a "Loading your data…" spinner that turned forever, with no
+   * way to try again. An error is a place you can leave from; this now always
+   * lands in one of `ready` or `error`.
+   */
   async function loadAll() {
-    setLoadError(null);
     const ev = activeEventId;
     if (!ev) return;
-    // Row Level Security already hides other events' rows; these filters say
-    // which event we're asking about when an account belongs to several.
-    const [h, b, g, a, v, t, p] = await Promise.all([
-      supabase.from("hotels").select("*").eq("event_id", ev).order("name"),
-      supabase.from("room_bookings").select("*").eq("event_id", ev).order("start_date"),
-      supabase.from("guests").select("*").eq("event_id", ev).order("name"),
-      supabase.from("room_assignments").select("*").eq("event_id", ev),
-      supabase.from("vendors").select("*").eq("event_id", ev).order("name"),
-      supabase.from("timeline_events").select("*").eq("owner_event_id", ev).order("event_date"),
-      supabase.from("parties").select("*").eq("event_id", ev).order("name"),
-    ]);
-    // Templates are loaded on their own: on a project that hasn't had the
-    // message-templates migration this 404s, and an invite that falls back to
-    // the built-in wording is much better than a deck that won't load at all.
-    const tpl = await supabase.from("message_templates").select("*").eq("event_id", ev).order("name");
-    if (tpl.error) console.warn("message_templates unavailable, using the built-in invite:", tpl.error.message);
-    setMessageTemplates((tpl.data as MessageTemplate[]) || []);
-    if (h.error || b.error || g.error || a.error || v.error || t.error || p.error) {
-      setLoadError(
-        h.error?.message ||
-          b.error?.message ||
-          g.error?.message ||
-          a.error?.message ||
-          v.error?.message ||
-          t.error?.message ||
-          p.error?.message ||
-          "Failed to load data"
+    setLoadError(null);
+    setLoadState("loading");
+    // Reassure rather than alarm: past SLOW_MS we say the network is slow and
+    // keep waiting, because most slow requests do arrive.
+    setLoadSlow(false);
+    const stopSlowTimer = slowAfter(() => setLoadSlow(true));
+    try {
+      // Row Level Security already hides other events' rows; these filters say
+      // which event we're asking about when an account belongs to several.
+      const [h, b, g, a, v, t, p] = await withTimeout(
+        Promise.all([
+          supabase.from("hotels").select("*").eq("event_id", ev).order("name"),
+          supabase.from("room_bookings").select("*").eq("event_id", ev).order("start_date"),
+          supabase.from("guests").select("*").eq("event_id", ev).order("name"),
+          supabase.from("room_assignments").select("*").eq("event_id", ev),
+          supabase.from("vendors").select("*").eq("event_id", ev).order("name"),
+          supabase.from("timeline_events").select("*").eq("owner_event_id", ev).order("event_date"),
+          supabase.from("parties").select("*").eq("event_id", ev).order("name"),
+        ])
       );
-      return;
+      // Templates are loaded on their own: on a project that hasn't had the
+      // message-templates migration this 404s, and an invite that falls back to
+      // the built-in wording is much better than a deck that won't load at all.
+      const tpl = await supabase.from("message_templates").select("*").eq("event_id", ev).order("name");
+      if (tpl.error) console.warn("message_templates unavailable, using the built-in invite:", tpl.error.message);
+      setMessageTemplates((tpl.data as MessageTemplate[]) || []);
+      const failure = h.error || b.error || g.error || a.error || v.error || t.error || p.error;
+      if (failure) throw failure;
+      setHotels(h.data || []);
+      setBookings(b.data || []);
+      setGuests(g.data || []);
+      setAssignments(a.data || []);
+      setVendors(v.data || []);
+      setTimelineEvents(t.data || []);
+      setParties(p.data || []);
+      setLoadState("ready");
+    } catch (err: any) {
+      // Two translations, in order: `describeNetworkError` turns a timeout or an
+      // unreachable host into something a reader can act on, and
+      // `describeAccessError` does the same for a permissions refusal. Anything
+      // else falls through as its own message.
+      setLoadError(describeAccessError(describeNetworkError(err, navigator.onLine), role));
+      setLoadState("error");
+    } finally {
+      stopSlowTimer();
+      setLoadSlow(false);
     }
-    setHotels(h.data || []);
-    setBookings(b.data || []);
-    setGuests(g.data || []);
-    setAssignments(a.data || []);
-    setVendors(v.data || []);
-    setTimelineEvents(t.data || []);
-    setParties(p.data || []);
-    setDataLoaded(true);
+  }
+
+  /**
+   * What went wrong saving a dialog, in the reader's terms.
+   *
+   * Two translations in order, the same pair `loadAll` uses:
+   * `describeNetworkError` handles a timeout or a host we can't reach,
+   * `describeAccessError` handles a Row Level Security refusal and knows the
+   * reader's role. Anything else keeps its own message, which at least names
+   * the column that was rejected.
+   */
+  // Which dialog is open, as one value. A dialog opening or closing clears
+  // whatever the last one was complaining about — otherwise "Guest name is
+  // required" greets you inside the vendor dialog you opened next.
+  const openDialog =
+    (editingEventId && `event:${editingEventId}`) ||
+    (editingGuestId && `guest:${editingGuestId}`) ||
+    (editingVendorId && `vendor:${editingVendorId}`) ||
+    (partyModalId && `party:${partyModalId}`) ||
+    (editingTemplateId && `template:${editingTemplateId}`) ||
+    (slotsModalBookingId && `slots:${slotsModalBookingId}`) ||
+    (bookingModalOpen ? "booking" : "") ||
+    "";
+
+  useEffect(() => {
+    setFormError(null);
+  }, [openDialog]);
+
+  function describeSaveError(err: any): string {
+    return describeAccessError(describeNetworkError(err, navigator.onLine), role);
+  }
+
+  /**
+   * Refuse a write while there is no network, rather than letting it fail as a
+   * "Failed to fetch" nobody can act on. Returns true when the caller should
+   * stop. Not a substitute for handling the error — a connection can drop
+   * between this check and the request — just a better first answer.
+   */
+  function blockedOffline(): boolean {
+    if (online) return false;
+    setFormError("You're offline, so this can't be saved yet. It'll work again as soon as you're back on the network.");
+    return true;
   }
 
   async function signOut() {
+    signingOutRef.current = true;
+    setAuthNotice(null);
     await supabase.auth.signOut();
-    setDataLoaded(false);
+    setLoadState("idle");
     setEvents([]);
     setActiveEventId(null);
     setHotels([]);
@@ -1641,7 +1758,7 @@ export default function Home() {
     }
     try {
       await navigator.clipboard.writeText(link);
-      setInfoMessage(`RSVP link for ${g.name} copied to the clipboard.`);
+      toast(`RSVP link for ${g.name} copied to the clipboard.`);
     } catch {
       setLoadError(`Couldn't copy automatically. The link is: ${link}`);
     }
@@ -1831,8 +1948,9 @@ export default function Home() {
 
   async function saveEvent(e: React.FormEvent) {
     e.preventDefault();
+    setFormError(null);
+    if (blockedOffline()) return;
     setSavingEvent(true);
-    setLoadError(null);
     try {
       const name = eName.trim();
       if (!name) throw new Error("Event name is required");
@@ -1875,7 +1993,7 @@ export default function Home() {
         }
         if (!inserted) throw new Error(`Couldn't find a free id for "${base}" — try a different name.`);
         if (slug !== base) {
-          setInfoMessage(`Saved as "${slug}" — the id "${base}" was already taken by another event in this workspace.`);
+          toast(`Saved as "${slug}" — the id "${base}" was already taken by another event in this workspace.`);
         }
       } else if (editingEventId) {
         const { error } = await supabase
@@ -1886,9 +2004,10 @@ export default function Home() {
         if (error) throw error;
       }
       resetEventForm();
+      toast(editingEventId === "__new__" ? `${name} added.` : `${name} saved.`);
       await loadAll();
     } catch (err: any) {
-      setLoadError(err.message || String(err));
+      setFormError(describeSaveError(err));
     } finally {
       setSavingEvent(false);
     }
@@ -1918,7 +2037,7 @@ export default function Home() {
       setLoadError(error.message);
       return;
     }
-    setInfoMessage(
+    toast(
       `${eventById[eventId]?.name || "Event"} deleted${
         affected.length ? ` — removed from ${affected.length} guest invitation${affected.length === 1 ? "" : "s"}` : ""
       }.`
@@ -2062,8 +2181,9 @@ export default function Home() {
 
   async function saveVendor(e: React.FormEvent) {
     e.preventDefault();
+    setFormError(null);
+    if (blockedOffline()) return;
     setSavingVendor(true);
-    setLoadError(null);
     try {
       const payload = {
         name: vName.trim(),
@@ -2085,9 +2205,10 @@ export default function Home() {
         if (error) throw error;
       }
       resetVendorForm();
+      toast(`${payload.name} saved.`);
       await loadAll();
     } catch (err: any) {
-      setLoadError(err.message || String(err));
+      setFormError(describeSaveError(err));
     } finally {
       setSavingVendor(false);
     }
@@ -2188,8 +2309,9 @@ export default function Home() {
 
   async function saveTemplate(e: React.FormEvent) {
     e.preventDefault();
+    setFormError(null);
+    if (blockedOffline()) return;
     setSavingTemplate(true);
-    setLoadError(null);
     try {
       const name = tName.trim();
       const body = tBody.trim();
@@ -2208,9 +2330,10 @@ export default function Home() {
         if (error) throw error;
       }
       resetTemplateForm();
+      toast(`Template "${payload.name}" saved.`);
       await loadAll();
     } catch (err: any) {
-      setLoadError(err.message || String(err));
+      setFormError(describeSaveError(err));
     } finally {
       setSavingTemplate(false);
     }
@@ -2303,8 +2426,9 @@ export default function Home() {
 
   async function saveGuest(e: React.FormEvent) {
     e.preventDefault();
+    setFormError(null);
+    if (blockedOffline()) return;
     setSavingGuest(true);
-    setLoadError(null);
     try {
       const payload = {
         name: gName.trim(),
@@ -2328,9 +2452,10 @@ export default function Home() {
         if (error) throw error;
       }
       resetGuestForm();
+      toast(`${payload.name} saved.`);
       await loadAll();
     } catch (err: any) {
-      setLoadError(err.message || String(err));
+      setFormError(describeSaveError(err));
     } finally {
       setSavingGuest(false);
     }
@@ -2366,7 +2491,7 @@ export default function Home() {
       made++;
     }
     setCreatingParties(false);
-    if (made > 0) setInfoMessage(`Created ${made} part${made === 1 ? "y" : "ies"} — each sized to that guest's invite count.`);
+    if (made > 0) toast(`Created ${made} part${made === 1 ? "y" : "ies"} — each sized to that guest's invite count.`);
     await loadAll();
   }
 
@@ -2468,7 +2593,7 @@ export default function Home() {
       done++;
     }
     setSyncingInvited(false);
-    if (done > 0) setInfoMessage(`Updated ${done} guest${done === 1 ? "" : "s"} to the headcount they replied with.`);
+    if (done > 0) toast(`Updated ${done} guest${done === 1 ? "" : "s"} to the headcount they replied with.`);
     await loadAll();
   }
 
@@ -2511,8 +2636,9 @@ export default function Home() {
 
   async function saveParty(e: React.FormEvent) {
     e.preventDefault();
+    setFormError(null);
+    if (blockedOffline()) return;
     setSavingParty(true);
-    setLoadError(null);
     try {
       const name = pName.trim();
       if (!name) throw new Error("Party name is required");
@@ -2551,9 +2677,10 @@ export default function Home() {
       }
 
       resetPartyForm();
+      toast(`${name} saved.`);
       await loadAll();
     } catch (err: any) {
-      setLoadError(err.message || String(err));
+      setFormError(describeSaveError(err));
     } finally {
       setSavingParty(false);
     }
@@ -2568,7 +2695,7 @@ export default function Home() {
       setLoadError(error.message);
       return;
     }
-    setInfoMessage(`${partyById[partyId]?.name || "Party"} deleted — its guests are now unassigned to any party.`);
+    toast(`${partyById[partyId]?.name || "Party"} deleted — its guests are now unassigned to any party.`);
     await loadAll();
   }
 
@@ -2657,11 +2784,11 @@ export default function Home() {
     const name = partyById[partyId]?.name || "Party";
     const roomsUsed = inserts.length + (existing ? 1 : 0);
     if (remaining > 0) {
-      setInfoMessage(
+      toast(
         `${name}: ${total - remaining} of ${total} placed across ${roomsUsed} room${roomsUsed === 1 ? "" : "s"} — ${remaining} still need a bed, and this booking has no free rooms left.`
       );
     } else if (roomsUsed > 1) {
-      setInfoMessage(`${name} (${total} people) placed across ${roomsUsed} rooms.`);
+      toast(`${name} (${total} people) placed across ${roomsUsed} rooms.`);
     }
     await loadAll();
   }
@@ -2721,7 +2848,7 @@ export default function Home() {
       setLoadError(err);
       return;
     }
-    setInfoMessage(`${hotelById[b.hotel_id]?.name || "Booking"} is now linked to a vendor — add its cost in the Vendors table.`);
+    toast(`${hotelById[b.hotel_id]?.name || "Booking"} is now linked to a vendor — add its cost in the Vendors table.`);
     await loadAll();
   }
 
@@ -2739,7 +2866,7 @@ export default function Home() {
       done++;
     }
     setLinkingVendorFor(null);
-    if (done > 0) setInfoMessage(`Linked ${done} booking(s) to a vendor — add their costs in the Vendors table.`);
+    if (done > 0) toast(`Linked ${done} booking(s) to a vendor — add their costs in the Vendors table.`);
     await loadAll();
   }
 
@@ -2778,8 +2905,9 @@ export default function Home() {
 
   async function saveBooking(e: React.FormEvent) {
     e.preventDefault();
+    setFormError(null);
+    if (blockedOffline()) return;
     setSaving(true);
-    setLoadError(null);
     try {
       let hotelId = fHotelId;
       if (!hotelId && fNewHotel.trim()) {
@@ -2817,9 +2945,10 @@ export default function Home() {
         if (error) throw error;
       }
       resetForm();
+      toast(fEditingBookingId ? "Booking saved." : "Booking added.");
       await loadAll();
     } catch (err: any) {
-      setLoadError(err.message || String(err));
+      setFormError(describeSaveError(err));
     } finally {
       setSaving(false);
     }
@@ -2875,7 +3004,7 @@ export default function Home() {
       setLoadError(error.message);
       return;
     }
-    setInfoMessage(`${guestById[guestId]?.name || "Guest"} assigned.`);
+    toast(`${guestById[guestId]?.name || "Guest"} assigned.`);
     setGuestAssignOpenId(null);
     await loadAll();
   }
@@ -2958,7 +3087,7 @@ export default function Home() {
       setBulkBookingSaving(false);
       return;
     }
-    setInfoMessage(`Updated ${selectedBookingIds.size} booking(s).`);
+    toast(`Updated ${selectedBookingIds.size} booking(s).`);
     setSelectedBookingIds(new Set());
     setBulkBookingColumn("");
     setBulkBookingValue("");
@@ -3116,7 +3245,7 @@ export default function Home() {
       setBulkGuestSaving(false);
       return;
     }
-    setInfoMessage(`Updated ${selectedGuestIds.size} guest(s).`);
+    toast(`Updated ${selectedGuestIds.size} guest(s).`);
     setSelectedGuestIds(new Set());
     setBulkGuestColumn("");
     setBulkGuestValue("");
@@ -3179,7 +3308,7 @@ export default function Home() {
       setBulkVendorSaving(false);
       return;
     }
-    setInfoMessage(`Updated ${selectedVendorIds.size} vendor(s).`);
+    toast(`Updated ${selectedVendorIds.size} vendor(s).`);
     setSelectedVendorIds(new Set());
     setBulkVendorColumn("");
     setBulkVendorValue("");
@@ -3245,7 +3374,7 @@ export default function Home() {
     const parts: string[] = [];
     if (result.created) parts.push(`added ${result.created}`);
     if (result.updated) parts.push(`updated ${result.updated}`);
-    if (parts.length) setInfoMessage(`Bulk upload: ${parts.join(", ")} ${noun}.`);
+    if (parts.length) toast(`Bulk upload: ${parts.join(", ")} ${noun}.`);
   }
 
   if (!authChecked) {
@@ -3257,7 +3386,7 @@ export default function Home() {
   }
 
   if (!session) {
-    return <AuthScreen />;
+    return <AuthScreen signedOutReason={authNotice} />;
   }
 
   const accountEmail: string = session.user.email || "";
@@ -3274,14 +3403,14 @@ export default function Home() {
         onPick={(id) => {
           setActiveEventId(id);
           setSwitchingEvent(false);
-          setDataLoaded(false);
+          setLoadState("idle");
           setTab("rooms");
         }}
         onCreated={async (id) => {
           await refreshEvents();
           setActiveEventId(id);
           setSwitchingEvent(false);
-          setDataLoaded(false);
+          setLoadState("idle");
           setTab("events");
         }}
         onCancel={switchingEvent && activeEventId ? () => setSwitchingEvent(false) : undefined}
@@ -3400,6 +3529,10 @@ export default function Home() {
       </aside>
 
       <main className="app-main">
+        {/* Sticky, and above the hero: losing the network is the first thing
+            worth knowing on a screen full of buttons that are about to fail. */}
+        <OfflineBanner online={online} detail="You're offline. Everything here is the last thing we loaded — you can read it, but nothing can be changed until you're back." />
+
         {dataLoaded && (
           <div
             className="surface-hero fade-in page-hero"
@@ -3458,13 +3591,26 @@ export default function Home() {
           </div>
         )}
 
-        {loadError && (
+        {/* Failures from an action rather than from the load — a refused delete,
+            a bulk edit that hit a constraint. A failed *load* is not shown here:
+            it gets the full `ErrorState` below, which carries the Retry that a
+            banner has never had. Showing both would say the same thing twice. */}
+        {loadError && loadState !== "error" && (
           <div
+            role="alert"
             className="fade-slide-down"
             style={{ ...card, borderColor: "var(--color-danger-fg)", color: "var(--color-danger-fg)", marginBottom: 16, display: "flex", gap: 8, alignItems: "flex-start" }}
           >
             <AlertCircle size={16} style={{ marginTop: 1, flexShrink: 0 }} />
-            <span>{describeAccessError(loadError, role)}</span>
+            <span style={{ flex: 1, minWidth: 0 }}>{describeAccessError(loadError, role)}</span>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={() => setLoadError(null)}
+              style={{ background: "none", border: "none", cursor: "pointer", color: "inherit", padding: 2, opacity: 0.75 }}
+            >
+              <X size={14} />
+            </button>
           </div>
         )}
 
@@ -3518,25 +3664,29 @@ export default function Home() {
           </div>
         )}
 
-        {infoMessage && (
-          <div
-            className="fade-slide-down"
-            style={{ ...card, borderColor: "var(--color-primary)", background: "var(--color-surface-alt)", marginBottom: 16, fontSize: 13, display: "flex", alignItems: "center", gap: 8 }}
-          >
-            <CheckCircle2 size={15} color="var(--color-primary)" />
-            {infoMessage}
-            <button
-              style={{ border: "none", background: "none", color: "var(--color-primary)", cursor: "pointer", fontSize: 13, marginLeft: "auto" }}
-              onClick={() => setInfoMessage(null)}
-            >
-              dismiss
-            </button>
-          </div>
+        {loadState === "error" && tab !== "profile" && tab !== "help" && (
+          <ErrorState
+            message={loadError || "Something went wrong loading this event."}
+            onRetry={loadAll}
+            title="We couldn't load this event"
+          />
         )}
 
-        {!dataLoaded && tab !== "profile" && (
-          <div style={{ display: "flex", alignItems: "center", gap: 10, color: "var(--color-text-muted)", padding: "40px 0" }}>
-            <Loader2 size={18} className="spin" /> Loading your data…
+        {loadState !== "ready" && loadState !== "error" && tab !== "profile" && tab !== "help" && (
+          <div key={`loading-${tab}`}>
+            {loadSlow && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+                <Loader2 size={14} className="spin" color="var(--color-text-faint)" />
+                <SlowHint show />
+              </div>
+            )}
+            {/* Shaped like the tab it is standing in for, so nothing jumps when
+                the rows land. The tile counts match each tab's stat band. */}
+            <SectionSkeleton
+              tiles={tab === "overview" ? 4 : tab === "guests" ? 6 : tab === "transport" ? 4 : tab === "sharing" ? 0 : 4}
+              rows={tab === "sharing" ? 4 : 7}
+              cols={tab === "guests" ? 6 : 5}
+            />
           </div>
         )}
 
@@ -3815,6 +3965,7 @@ export default function Home() {
                   icon={DoorOpen}
                   maxWidth={720}
                 >
+                  <FormError message={formError} />
                   <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", marginTop: 0, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     {slotsBooking.start_date} → {slotsBooking.end_date} · {capacity} bed{capacity === 1 ? "" : "s"} per room, for the whole stay. A party bigger than one room spills into the next free rooms.
                     <span
@@ -3956,6 +4107,7 @@ export default function Home() {
               title={editingEventId === "__new__" ? "Add event" : "Edit event"}
               icon={editingEventId === "__new__" ? Plus : Pencil}
             >
+              <FormError message={formError} />
               <FormLegend />
               <form id="event-form" onSubmit={saveEvent}>
                 <FormSection title="The event" required help="The name and where this event sits. Everything below this section can be filled in later.">
@@ -4593,6 +4745,7 @@ export default function Home() {
               title={editingGuestId === "__new__" ? "Add guest" : "Edit guest"}
               icon={editingGuestId === "__new__" ? Plus : Pencil}
             >
+              <FormError message={formError} />
               <FormLegend />
               <form id="guest-form" onSubmit={saveGuest}>
                 <FormSection title="Who they are" required>
@@ -4726,6 +4879,7 @@ export default function Home() {
               icon={Users2}
               maxWidth={560}
             >
+              <FormError message={formError} />
               <FormLegend />
               <form id="party-form" onSubmit={saveParty}>
                 <FormSection title="The party" required help="A party is a group who share one room allocation — usually a family travelling together.">
@@ -5355,6 +5509,7 @@ export default function Home() {
               title={editingVendorId === "__new__" ? "Add vendor" : "Edit vendor"}
               icon={editingVendorId === "__new__" ? Plus : Pencil}
             >
+              <FormError message={formError} />
               <FormLegend />
               <form id="vendor-form" onSubmit={saveVendor}>
                 <FormSection title="The vendor" required>
@@ -5650,6 +5805,7 @@ export default function Home() {
               title={fEditingBookingId ? "Edit booking" : "Add a booking"}
               icon={fEditingBookingId ? Pencil : Plus}
             >
+              <FormError message={formError} />
               <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", marginTop: 0 }}>
                 One row per accommodation booking, spanning a start–end date range. A hotel can have more than one booking (e.g. extra rooms added later).
               </p>
@@ -6140,15 +6296,33 @@ export default function Home() {
             onChanged={refreshEvents}
             onLeft={async () => {
               setActiveEventId(null);
-              setDataLoaded(false);
+              setLoadState("idle");
               await refreshEvents();
             }}
             onDeleted={async () => {
               setActiveEventId(null);
-              setDataLoaded(false);
+              setLoadState("idle");
               await refreshEvents();
             }}
           />
+        )}
+
+        {tab === "help" && (
+          <div key="help" className="fade-slide-up">
+            {/* The same component the public /help route renders, given this
+                reader's event so the contact section and the diagnostics know
+                what to say. `bare` drops its own header — the page already has
+                one above. */}
+            <HelpContent
+              bare
+              ctx={{
+                accountEmail,
+                eventName: activeEvent?.name ?? null,
+                eventId: activeEventId,
+                role: role ? ROLE_LABELS[role] : null,
+              }}
+            />
+          </div>
         )}
 
         {tab === "profile" && (
@@ -6159,6 +6333,7 @@ export default function Home() {
               title={editingTemplateId === "__new__" ? "New invite message" : "Edit invite message"}
               icon={editingTemplateId === "__new__" ? Plus : Pencil}
             >
+              <FormError message={formError} />
               <form id="template-form" onSubmit={saveTemplate}>
                 <FormSection title="The message" required>
                   <Field label="Name" required help="Just for you — how this version shows up in the list.">
@@ -6685,7 +6860,40 @@ export default function Home() {
           />
         )}
 
+        <footer
+          style={{
+            display: "flex",
+            gap: "6px 14px",
+            flexWrap: "wrap",
+            alignItems: "center",
+            marginTop: 40,
+            paddingTop: 16,
+            borderTop: "1px solid var(--color-border)",
+            fontSize: 12.5,
+            color: "var(--color-text-faint)",
+          }}
+        >
+          <button
+            type="button"
+            className="btn-anim"
+            onClick={() => setTab("help")}
+            style={{ border: "none", background: "none", padding: 0, font: "inherit", color: "var(--color-text-muted)", cursor: "pointer" }}
+          >
+            Help
+          </button>
+          <a href="/privacy" style={{ color: "var(--color-text-muted)" }}>
+            Privacy
+          </a>
+          <a href="/terms" style={{ color: "var(--color-text-muted)" }}>
+            Terms
+          </a>
+          <span style={{ marginLeft: "auto" }}>Wedding Command Deck</span>
+        </footer>
       </main>
+
+      {/* Renders through a portal above `.modal-overlay`, so a save confirmed
+          from inside a dialog is actually visible. */}
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

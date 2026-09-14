@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
-import { CheckCircle2, Loader2, AlertCircle, HeartHandshake, Pencil, Users, Utensils, Car } from "lucide-react";
+import { CheckCircle2, Loader2, AlertCircle, HeartHandshake, Pencil, RefreshCw, Users, Utensils, Car } from "lucide-react";
 import ThemeToggle from "../../ThemeToggle";
 import CategoryArt from "./CategoryArt";
 import TravelTab from "./TravelTab";
@@ -19,6 +19,9 @@ import {
   type PushBinding,
 } from "../../components/Notifications";
 import { PLATE_OPTIONS } from "../../../lib/format";
+import { useOnline } from "../../../lib/useOnline";
+import { slowAfter, withTimeout } from "../../../lib/request";
+import { OfflineBanner, SlowHint, FieldError } from "../../components/StateViews";
 
 // The only data this page can ever see is the single row behind the token in
 // the URL — it goes through the rsvp_lookup / rsvp_submit SECURITY DEFINER
@@ -137,9 +140,48 @@ const btnPrimary: React.CSSProperties = {
   gap: 8,
 };
 
+// Reachable from both of a guest's views. They are the people this app holds
+// the most about and the only ones with no account through which to ask, so the
+// links go on the page itself rather than behind a sign-in they don't have.
+function LegalFooter() {
+  return (
+    <p
+      style={{
+        display: "flex",
+        gap: "4px 12px",
+        flexWrap: "wrap",
+        justifyContent: "center",
+        fontSize: 12,
+        color: "var(--color-text-faint)",
+        marginTop: 22,
+        marginBottom: 0,
+      }}
+    >
+      <a href="/privacy" style={{ color: "var(--color-text-muted)" }}>
+        What we hold about you
+      </a>
+      <span aria-hidden>·</span>
+      <a href="/terms" style={{ color: "var(--color-text-muted)" }}>
+        Terms
+      </a>
+      <span aria-hidden>·</span>
+      <a href="/help" style={{ color: "var(--color-text-muted)" }}>
+        Help
+      </a>
+    </p>
+  );
+}
+
 export default function RsvpForm({ token }: { token: string }) {
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  // The load didn't work, as opposed to the token not matching anybody. The
+  // first is worth a Try again; the second never will be.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const online = useOnline();
+  const confirmationRef = useRef<HTMLDivElement | null>(null);
+  // The load is taking long enough to be worth saying so.
+  const [slow, setSlow] = useState(false);
   const [row, setRow] = useState<RsvpRow | null>(null);
   const [eventRows, setEventRows] = useState<EventRow[]>([]);
   const [roomRows, setRoomRows] = useState<RoomRow[]>([]);
@@ -209,14 +251,42 @@ export default function RsvpForm({ token }: { token: string }) {
   // only way the summary shows what was actually recorded rather than what we
   // hoped we sent.
   const load = useCallback(async () => {
-    const [{ data, error: rpcError }, { data: evData, error: evError }, { data: roomData, error: roomError }] =
-      await Promise.all([
-        supabase.rpc("rsvp_lookup", { p_token: token }),
-        supabase.rpc("rsvp_events", { p_token: token }),
-        supabase.rpc("rsvp_room", { p_token: token }),
-      ]);
+    setLoadFailed(false);
+    setError(null);
+    setLoading(true);
+    // Past a few seconds, say the connection looks slow rather than leaving a
+    // spinner that could mean anything. Most slow requests still arrive.
+    setSlow(false);
+    const stopSlowTimer = slowAfter(() => setSlow(true));
+    let result;
+    try {
+      result = await withTimeout(
+        Promise.all([
+          supabase.rpc("rsvp_lookup", { p_token: token }),
+          supabase.rpc("rsvp_events", { p_token: token }),
+          supabase.rpc("rsvp_room", { p_token: token }),
+        ])
+      );
+    } catch (err) {
+      // A timeout or a host we can't reach. This used to be a dead end: a
+      // sentence with no button, on a page a guest opened from a WhatsApp
+      // message and cannot otherwise get back to.
+      setError(
+        navigator.onLine
+          ? "We couldn't load your invitation — your connection looks slow. Please try again."
+          : "You're offline, so we can't load your invitation. It'll work as soon as you're back on the network."
+      );
+      setLoadFailed(true);
+      setLoading(false);
+      return;
+    } finally {
+      stopSlowTimer();
+      setSlow(false);
+    }
+    const [{ data, error: rpcError }, { data: evData, error: evError }, { data: roomData, error: roomError }] = result;
     if (rpcError) {
       setError("We couldn't load your invitation right now. Please try again in a moment.");
+      setLoadFailed(true);
       setLoading(false);
       return;
     }
@@ -454,12 +524,40 @@ export default function RsvpForm({ token }: { token: string }) {
     return days > 0 ? days : null;
   }, [eventRows]);
 
+  // What's wrong with the stay dates, if anything.
+  //
+  // `min`/`max` on the date inputs cover the wedding window, and `required`
+  // covers a blank field elsewhere on the form. Neither can say "you asked for
+  // a room but didn't tell us when", or catch a departure that has ended up
+  // before an arrival because the arrival was changed afterwards. Both are
+  // quiet mistakes: they submit cleanly and surface days later as a room nobody
+  // can size. Computed rather than held in state so they can never go stale
+  // against the fields they describe.
+  const wantsRoom = status === "confirmed" && outOfStation && accommodation;
+  const arrivalError = wantsRoom && !arrival ? "Tell us when you arrive so we can hold the room from the right night." : null;
+  const departureError =
+    wantsRoom && departure && arrival && departure < arrival
+      ? "That's before the day you arrive."
+      : wantsRoom && !departure
+        ? "Tell us when you leave, so the room isn't held past the night you need it."
+        : null;
+  const stayInvalid = !!(arrivalError || departureError);
+
   function toggleEvent(e: string) {
     setEvents((prev) => (prev.includes(e) ? prev.filter((x) => x !== e) : [...prev, e]));
   }
 
   async function submit(ev: React.FormEvent) {
     ev.preventDefault();
+    // The messages are already under the fields; this is what stops the send.
+    if (stayInvalid) {
+      setError("Please check your arrival and departure dates before sending.");
+      return;
+    }
+    if (!online) {
+      setError("You're offline, so we can't send this yet. It'll work again as soon as you're back on the network — nothing you've typed is lost.");
+      return;
+    }
     setSaving(true);
     setError(null);
     const { data, error: rpcError } = await supabase.rpc("rsvp_submit", {
@@ -487,6 +585,10 @@ export default function RsvpForm({ token }: { token: string }) {
     setSaving(false);
     setEditing(false);
     setDone(true);
+    // After the summary has rendered in place of the form.
+    requestAnimationFrame(() => {
+      confirmationRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
   }
 
   if (loading) {
@@ -495,6 +597,33 @@ export default function RsvpForm({ token }: { token: string }) {
         <div style={{ ...card, textAlign: "center", color: "var(--color-text-muted)" }}>
           <Loader2 size={22} className="spin" style={{ marginBottom: 8 }} />
           <div>Loading your invitation…</div>
+          {slow && (
+            <div style={{ marginTop: 8 }}>
+              <SlowHint show>Still loading — your connection looks slow. Hang on.</SlowHint>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Couldn't load, as opposed to a link that matches nobody. This one has a way
+  // out of it: the guest is holding a link from a message thread and often has
+  // no easy way back to this page if they close it.
+  if (loadFailed) {
+    return (
+      <div style={shell}>
+        <div style={{ ...card, textAlign: "center" }}>
+          <AlertCircle size={26} style={{ color: "var(--color-danger-fg)" }} />
+          <h1 style={{ fontFamily: "var(--font-heading)", fontSize: 22, margin: "10px 0 6px" }}>
+            We couldn&apos;t open your invitation
+          </h1>
+          <p style={{ color: "var(--color-text-muted)", fontSize: 14.5, margin: "0 0 18px", lineHeight: 1.55 }}>
+            {error || "Something went wrong at our end."}
+          </p>
+          <button type="button" className="btn-anim" style={btnPrimary} onClick={load}>
+            <RefreshCw size={16} /> Try again
+          </button>
         </div>
       </div>
     );
@@ -604,6 +733,10 @@ export default function RsvpForm({ token }: { token: string }) {
     return (
       <div style={shell}>
         <div style={card}>
+          <OfflineBanner
+            online={online}
+            detail="You're offline. This is your last saved reply — anything about your cab may be out of date until you're back."
+          />
           {header}
           {guestCard}
 
@@ -673,6 +806,8 @@ export default function RsvpForm({ token }: { token: string }) {
               fontSize: 14.5,
               lineHeight: 1.5,
             }}
+            role="status"
+            ref={confirmationRef}
           >
             <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: 1 }} />
             <span>
@@ -768,6 +903,7 @@ export default function RsvpForm({ token }: { token: string }) {
           )}
           </>
           )}
+          <LegalFooter />
         </div>
       </div>
     );
@@ -776,6 +912,10 @@ export default function RsvpForm({ token }: { token: string }) {
   return (
     <div style={shell}>
       <form style={card} onSubmit={submit}>
+        <OfflineBanner
+          online={online}
+          detail="You're offline. You can keep filling this in — you just can't send it until you're back on the network."
+        />
         {header}
         {/* Same judgement as the bell above: only a guest who is coming has a
             cab to be told about, and only they get asked to install anything. */}
@@ -888,12 +1028,17 @@ export default function RsvpForm({ token }: { token: string }) {
                       <input
                         id="arrival"
                         type="date"
-                        style={input}
+                        style={{ ...input, borderColor: arrivalError ? "var(--color-danger-fg)" : undefined }}
                         min={WINDOW_START}
                         max={WINDOW_END}
                         value={arrival}
+                        aria-invalid={!!arrivalError}
+                        aria-describedby={arrivalError ? "arrival-error" : undefined}
                         onChange={(e) => setArrival(e.target.value)}
                       />
+                      <span id="arrival-error" style={{ display: "block", marginTop: 5 }}>
+                        <FieldError message={arrivalError} />
+                      </span>
                     </div>
                     <div style={{ flex: 1 }}>
                       <label style={label} htmlFor="departure">
@@ -902,12 +1047,17 @@ export default function RsvpForm({ token }: { token: string }) {
                       <input
                         id="departure"
                         type="date"
-                        style={input}
+                        style={{ ...input, borderColor: departureError ? "var(--color-danger-fg)" : undefined }}
                         min={arrival || WINDOW_START}
                         max={WINDOW_END}
                         value={departure}
+                        aria-invalid={!!departureError}
+                        aria-describedby={departureError ? "departure-error" : undefined}
                         onChange={(e) => setDeparture(e.target.value)}
                       />
+                      <span id="departure-error" style={{ display: "block", marginTop: 5 }}>
+                        <FieldError message={departureError} />
+                      </span>
                     </div>
                   </div>
                 )}
@@ -946,6 +1096,7 @@ export default function RsvpForm({ token }: { token: string }) {
 
         {error && (
           <div
+            role="alert"
             style={{
               display: "flex",
               gap: 8,
@@ -962,7 +1113,11 @@ export default function RsvpForm({ token }: { token: string }) {
           </div>
         )}
 
-        <button type="submit" className="btn-anim" style={btnPrimary} disabled={saving}>
+        {/* Disabled while the dates don't make sense, so the reason is the
+            message under the field rather than a bounce after a press. Not
+            disabled while offline: the guest should be able to press it and be
+            told why, rather than find a dead button and no explanation. */}
+        <button type="submit" className="btn-anim" style={btnPrimary} disabled={saving || stayInvalid}>
           {saving ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />}
           {saving ? "Sending…" : row?.rsvp_submitted_at ? "Update my RSVP" : "Send my RSVP"}
         </button>
@@ -995,6 +1150,7 @@ export default function RsvpForm({ token }: { token: string }) {
         >
           This link is personal to you. Please don&apos;t forward it — anyone with it can change your reply.
         </p>
+        <LegalFooter />
       </form>
     </div>
   );

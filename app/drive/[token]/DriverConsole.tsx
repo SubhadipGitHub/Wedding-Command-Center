@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
+import { useOnline } from "../../../lib/useOnline";
 import { checkGeofence, formatDistance, type LatLng } from "../../../lib/geo";
 import {
   formatClock,
@@ -233,7 +234,9 @@ export default function DriverConsole({ token }: { token: string }) {
   // family's map stayed empty and the guest waited on a spinner.
   const [lastPingAt, setLastPingAt] = useState<string | null>(null);
   const [pingError, setPingError] = useState<string | null>(null);
-  const [online, setOnline] = useState(true);
+  // Moved to `lib/useOnline.ts` once the deck and the RSVP page needed the
+  // same thing. Behaviour is unchanged — this was the implementation.
+  const online = useOnline();
   const [queueDepth, setQueueDepth] = useState(0);
 
   // trip-start PIN sheet
@@ -398,19 +401,6 @@ export default function DriverConsole({ token }: { token: string }) {
       cancelled = true;
     };
   }, [token]);
-
-  // ---- online/offline ------------------------------------------------------
-  useEffect(() => {
-    const on = () => setOnline(true);
-    const off = () => setOnline(false);
-    setOnline(navigator.onLine);
-    window.addEventListener("online", on);
-    window.addEventListener("offline", off);
-    return () => {
-      window.removeEventListener("online", on);
-      window.removeEventListener("offline", off);
-    };
-  }, []);
 
   async function signIn() {
     setLoginBusy(true);
@@ -2002,6 +1992,33 @@ export default function DriverConsole({ token }: { token: string }) {
         </p>
           </>
         )}
+        {/* A driver's location is the most sensitive thing this app records, and
+            a driver has no account through which to ask about it. So the page
+            that does the recording carries the link. */}
+        <p
+          style={{
+            display: "flex",
+            gap: "4px 12px",
+            flexWrap: "wrap",
+            justifyContent: "center",
+            fontSize: 12,
+            color: "var(--color-text-faint)",
+            marginTop: 18,
+            marginBottom: 0,
+          }}
+        >
+          <a href="/privacy" style={{ color: "var(--color-text-muted)" }}>
+            What we record about you
+          </a>
+          <span aria-hidden>·</span>
+          <a href="/terms" style={{ color: "var(--color-text-muted)" }}>
+            Terms
+          </a>
+          <span aria-hidden>·</span>
+          <a href="/help" style={{ color: "var(--color-text-muted)" }}>
+            Help
+          </a>
+        </p>
       </div>
     </div>
   );
