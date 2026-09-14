@@ -19,8 +19,13 @@ import { useChangeAlerts, type NoticeFeed } from "./Notifications";
 // This is only ever the *source* of alerts. Anything the family acts on still
 // happens in the tab that owns it, against its own load; nothing here is
 // rendered, so the two can never disagree on screen.
+//
+// The rides poll is handed back so the Overview can count what is in flight
+// without opening a second one. `null` there is not "no rides": it is a
+// project without the transport migrations, or a viewer who cannot read them,
+// and the difference matters — a row of zeros would be a lie.
 
-type AlertRide = {
+export type AlertRide = {
   ride_id: string;
   status: string;
   override_status: string | null;
@@ -70,6 +75,13 @@ function overdueUnaccepted(r: { assigned_at?: string | null; scheduled_time: str
   return heldTooLong || soon;
 }
 
+export type DeckAlerts = {
+  /** Every ride on this event as of the last poll, or null when the rides
+      table could not be read at all (no transport migrations, or no access).
+      An empty array means transport is there and nothing is booked. */
+  rides: AlertRide[] | null;
+};
+
 export function useDeckAlerts({
   eventId,
   enabled,
@@ -80,7 +92,7 @@ export function useDeckAlerts({
       while the deck is still working out which event it is showing. */
   enabled: boolean;
   push: NoticeFeed["push"];
-}) {
+}): DeckAlerts {
   const [rides, setRides] = useState<AlertRide[] | null>(null);
   const [guests, setGuests] = useState<AlertGuest[] | null>(null);
 
@@ -255,4 +267,6 @@ export function useDeckAlerts({
     },
     onNotice: push,
   });
+
+  return { rides };
 }

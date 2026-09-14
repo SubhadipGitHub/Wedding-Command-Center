@@ -1,0 +1,147 @@
+// The row shapes the deck loads out of Supabase, and the small vocabularies
+// that come with them.
+//
+// These lived inside app/page.tsx until the Overview needed the same counting
+// rules as the Guests tab. Splitting the counting into lib/guests.ts and
+// lib/insights.ts meant the types had to sit somewhere both could import
+// without pointing back at a component — so they moved here rather than being
+// declared twice. Shapes are unchanged from the declarations they replace.
+//
+// Transport rows live in lib/transport.ts and the event/permission rows in
+// lib/eventAccess.ts; this file is the core planning data only.
+
+export type Hotel = {
+  id: string;
+  name: string;
+  location: string | null;
+  contact_name: string | null;
+  contact_phone: string | null;
+};
+
+export type Vendor = {
+  id: string;
+  name: string;
+  category: "accommodation" | "food" | "venue" | "photography" | "decor" | "transport" | "other";
+  platform: string | null;
+  contact_name: string | null;
+  contact_phone: string | null;
+  booking_link: string | null;
+  notes: string | null;
+  total_cost: number | null;
+  amount_paid: number;
+};
+
+export type TimelineEvent = {
+  event_id: string;
+  name: string;
+  event_date: string | null;
+  notes: string | null;
+  // Added by the event-details migration. A child event points at its umbrella
+  // event; guests are only ever invited to children (the leaves).
+  parent_event_id: string | null;
+  venue_name: string | null;
+  venue_address: string | null;
+  venue_map_url: string | null;
+  start_time: string | null;
+  end_time: string | null;
+  dress_code: string | null;
+  guest_note: string | null;
+  sort_order: number | null;
+  // A link to a hosted photo. Blank is fine — the guest page draws the
+  // ceremony's own illustration instead.
+  hero_image_url: string | null;
+};
+
+// One saved invite message. Several may exist; exactly one is active (a
+// partial unique index in the database enforces that), and the active one is
+// what the Guests tab sends.
+export type MessageTemplate = {
+  id: string;
+  name: string;
+  body: string;
+  video_url: string | null;
+  is_active: boolean;
+};
+
+export type RoomBooking = {
+  id: string;
+  hotel_id: string;
+  vendor_id: string | null;
+  start_date: string;
+  end_date: string;
+  rooms_booked: number;
+  booking_confirmation: string | null;
+  payment_status: "pending" | "partial" | "paid";
+  notes: string | null;
+  total_cost: number | null;
+  amount_paid: number;
+  room_capacity: number | null;
+};
+
+// Where a guest is in the invitation cycle. `draft` is ours alone — it means
+// nobody has sent them their link yet, and sending it is what ends it. The
+// other three are the reply cycle, and rsvp_submit() in the database only ever
+// writes the last two.
+export const RSVP_STATUSES = ["draft", "pending", "confirmed", "declined"] as const;
+export type RsvpStatus = (typeof RSVP_STATUSES)[number];
+// A status the guest has already been carried past — sending their link again
+// must not undo a reply, and must not restate a pending they're already in.
+export const RSVP_SENT_STATUSES: readonly string[] = ["pending", "confirmed", "declined"];
+
+export type Guest = {
+  id: string;
+  name: string;
+  contact: string | null;
+  invited_count: number | null;
+  side: string | null;
+  category: string | null;
+  // Set by us when the guest is created: only out-of-station guests are
+  // offered accommodation on their RSVP page.
+  out_of_station: boolean | null;
+  events_invited: string[] | null;
+  rsvp_status: RsvpStatus | null;
+  accommodation_needed: boolean | null;
+  plate_preference: string | null;
+  party_id: string | null;
+  // Guest-facing RSVP portal (/rsvp/<rsvp_token>) — the guest fills these in
+  // themselves; rsvp_token is their personal, unguessable link.
+  rsvp_token: string | null;
+  rsvp_attending_count: number | null;
+  arrival_date: string | null;
+  departure_date: string | null;
+  rsvp_message: string | null;
+  rsvp_submitted_at: string | null;
+};
+
+export type Party = {
+  id: string;
+  name: string;
+  head_of_party_guest_id: string | null;
+  notes: string | null;
+};
+
+export type Assignment = {
+  id: string;
+  room_booking_id: string;
+  guest_id: string | null;
+  party_id: string | null;
+  slot_number: number | null;
+  assignment_date: string | null; // null = every night in the booking's range ("whole stay")
+  room_label: string | null;
+  notes: string | null;
+  // How many people of the party this room holds. A party larger than one
+  // room's capacity spans several rooms, each with its own share. null on
+  // rows written before rooms had a capacity — those held a whole party.
+  headcount: number | null;
+};
+
+export const EVENTS = ["sangeet", "haldi", "wedding", "reception"] as const;
+
+// Beds per room when a booking doesn't say otherwise.
+export const DEFAULT_ROOM_CAPACITY = 3;
+
+export const VENDOR_CATEGORIES = ["accommodation", "food", "venue", "photography", "decor", "transport", "other"] as const;
+
+// The four guest categories. The RSVP page draws a matching illustration for
+// each, so this list and CategoryArt in app/rsvp/[token] move together.
+export const GUEST_CATEGORIES = ["family", "friends", "colleagues", "others"] as const;

@@ -57,6 +57,7 @@ Two things the server tells us that the app surfaces:
 - `app/MembersPanel.tsx` — the Sharing tab: who can reach this event and what they may do
 - `app/rsvp/[token]/` — the public, per-guest RSVP form (no sign-in; see "Guest RSVP portal" below)
 - `app/drive/[token]/` — the public driver console: trips, history and profile (no sign-in, PIN-gated; see "Transport" below)
+- `app/components/OverviewTab.tsx` — the Overview tab: the four stat bands, the suggestions card, demand vs supply, the ceremony breakdown and the reply-rate chart (see "The Overview")
 - `app/components/TransportTab.tsx` — the Transport tab: live map, dispatch queue, rides, drivers, fleet, shifts, places
 - `app/components/LiveMap.tsx` — the Leaflet map, imported with `ssr: false` because Leaflet reaches for `window`
 - `app/components/Notifications.tsx` — the bell, its feed and the change-watcher behind it, shared by all three surfaces (see "Notifications and sound")
@@ -68,6 +69,11 @@ Two things the server tells us that the app surfaces:
 - `app/layout.tsx` — root layout, font loading
 - `app/globals.css` — design tokens, animations, layout shell
 - `lib/supabaseClient.ts` — Supabase client setup
+- `lib/types.ts` — the row shapes the deck loads (`Guest`, `Vendor`, `RoomBooking`, `Assignment`, `TimelineEvent`, …) and the vocabularies that come with them, so the counting modules and the components can share them without importing a component
+- `lib/guests.ts` — **one** definition of how guests, beds, rooms and plates are counted: `computeGuestTotals` behind every tile on both the Guests tab and the Overview, `makeRoomPlacement` behind every "does this person have a bed" question, plus `pickRoomCapacity` and `roomsFor`
+- `lib/insights.ts` — the Overview's standing checks (`buildInsights`), the readiness score derived from them, the per-ceremony breakdown, the reply-rate projection and the per-unit money figures. Pure functions: no React, no network, no writes
+- `lib/dates.ts` — ISO date arithmetic on `YYYY-MM-DD` strings, in UTC so a stay never shifts a night because the laptop is in another zone. `dateRangeISO` caps at 60 days on purpose: it feeds the Calendar grid, and a booking typed in with the wrong year would otherwise draw thousands of columns
+- `lib/vendors.ts` — the vendor category labels and their icons, shared by the vendors table, the vendor form and the Overview's payments breakdown
 - `lib/vcard.ts` — the `.vcf` reader: unfolds lines, decodes quoted-printable, and throws photo data away as it reads rather than after
 - `lib/contactMatch.ts` — scores a contact's name against the guest list, and turns the reader's per-contact decisions into the same import plan a CSV produces
 - `lib/eventAccess.ts` — the role vocabulary and the capability checks the UI uses
@@ -90,6 +96,103 @@ Two things the server tells us that the app surfaces:
 - A guest is linked to a room through their **party**: the Rooms tab assigns `parties` to numbered slots in `room_assignments`, and `guests.party_id` is what ties a person to that. (An older per-guest path sets `room_assignments.guest_id` directly; both are honoured.) `hotels.location` is free text — either an address or a pasted map link — and both the admin and the guest page turn it into a Maps URL at render time.
 - Transport adds `authorized_locations` (geofenced pickup/drop-off points), `fleet_vehicles` (a hired car and what it costs), `drivers` (including `photo_url`, the driver's own photograph — see "The driver's photo"), `driver_shifts` (one driver's hours on one day), `driver_locations` (one row per driver, upserted), `driver_sessions`, `rides`, `ride_guests` (a guest on a ride, and their PIN) and `ride_route_points` (the breadcrumb trail). All nine carry `event_id` and sit behind the same per-role policies as everything else. `events` also carries `transport_window_start` / `transport_window_end` / `transport_buffer_days`, which decide the dates a guest may book within.
 - `room_blocks_archived_20260901` is a leftover archive table from an earlier per-date booking model — safe to drop once the range-booking model has been in use a while
+
+## The Overview
+
+The tab the deck opens on. Everything here is derived from rows already loaded — it
+makes no query of its own and writes nothing — and it answers two questions: where the
+wedding actually stands, and what to go and do about it.
+
+### Four bands, and they match the Guests tab
+
+Invitations, accommodation, money, readiness. The first two are the **same tiles as the
+Guests tab**, in the same order, reading the same numbers, because they now come from the
+same function (`computeGuestTotals` in `lib/guests.ts`).
+
+They used to disagree. The Overview counted guest *rows* with its own inline filter while
+the Guests tab counted people and rounded each party up to whole rooms — so a family of
+five read as `1` on one tab and `5 people / 2 rooms` on the other, and there was no way to
+tell which was wrong without reading the source. One function, called once per scope, is
+the fix.
+
+The one deliberate difference: the Overview is **not** scoped by the Guests tab's ceremony
+chips. It is the whole-wedding view, and a ceremony picked on another tab must not quietly
+shrink it. The per-ceremony split is its own table further down.
+
+Every tile is a way into the list it counts — clicking one opens the tab that owns it with
+the matching filter already on, the same `GuestFocus` the Guests tiles use. A number that
+can't hand you its rows is a number you have to re-derive by hand.
+
+### What needs you
+
+The deck already tells you about things that *arrive* — an RSVP lands, a guest books a cab
+(see "Notifications and sound"). This is the other half: what is quietly true and stays
+true. Five confirmed guests with no bed, a ceremony with no venue, twelve invitations
+nobody ever sent. None of those fire an event; they just sit there until somebody clicks
+through six tabs and notices.
+
+Each check is a plain function of the rows (`buildInsights`), and each carries the action
+that answers it. Nothing here writes — the button navigates, and the fix happens in the tab
+that owns it, against its own load. Worst first, sorted by severity then weight then id, so
+the list is stable across polls rather than reshuffling under the cursor.
+
+### The readiness score
+
+"Plan complete" is the same check set weighed up, not a second calculation — so the number
+on the tile and the list underneath it cannot contradict each other. Weighted, so a night
+short of rooms moves it more than a missing start time.
+
+Two things are deliberately left out of it:
+
+- **Checks that can't be judged yet.** "A vendor has no cost" is not a failure when no
+  vendor has been entered. Without this an untouched event reads 0%, which says nothing.
+- **Checks that are live state rather than plan completeness** (`scored: false`). A driver
+  waiting to be unlocked needs answering *now*, but it is not the plan being incomplete —
+  counting it made an event with nothing in it but one stuck cab read "0% complete".
+
+With nothing applicable the tile reads `—`, "not enough set up to judge", rather than a
+number that would be read as bad news.
+
+### Demand vs supply, by night
+
+Supply is rooms, so demand has to be rooms too. This column used to subtract *parties* from
+rooms and call the difference a gap — which read "+1 spare" on a night with four rooms and
+three parties of five, a night that is actually two rooms short. Demand is now whole rooms,
+each party rounded up on its own at the capacity every other room count uses. The parties
+and people columns stay alongside for context.
+
+### Ceremony by ceremony
+
+One row per ceremony, in people. Confirmed, awaiting, not sent and declined add up to that
+ceremony's invited — the "not sent" column exists because without it the row visibly falls
+short of its own total and the reader is left to guess why. The column *down* the page is
+not a slice of the guest list and won't total it: a guest invited to three ceremonies counts
+in all three, which is the point. Clicking a ceremony opens the Guests tab counting only
+that one.
+
+### How fast replies are coming in
+
+Every reply since the first, added up, with the trailing-fortnight rate carried on to the
+first ceremony. The projection is the **same line, dashed** rather than a second colour:
+one series continued under an assumption is what it actually is, and checked against the
+palette, a muted grey beside the brand red is indistinguishable to a deuteranope in dark
+mode anyway.
+
+It refuses to project on thin data. Fewer than three days with a reply on them is not a
+trend, it is three points, so that case says so and draws nothing — a confident line
+through four points is worse than no line, because somebody would plan against it.
+
+Gridlines are round (`niceTicks`: steps from the 1/2/5 family, no 2.5, because every scale
+here counts whole people), only the endpoints are labelled, the hovered day's figures print
+as text under the chart rather than in a floating box so a keyboard reaches them too, and
+*Show the numbers* gives the whole series as a table.
+
+### Transport
+
+Four tiles from the rides `useDeckAlerts` is already polling — no second query and no extra
+poll. `null` there is not "no rides": it is a project without the transport migrations, or a
+viewer who cannot read them, and the band renders nothing at all in that case. An empty
+array means transport is set up and nothing is booked, which is a row of zeros and true.
 
 ## Theme and colour
 

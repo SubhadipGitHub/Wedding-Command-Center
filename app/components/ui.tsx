@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CheckCircle2, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
-import { btnGhost, input, td } from "../../lib/ui";
+import { btnGhost, card, input, td } from "../../lib/ui";
 
 // Shared UI components for the Command Deck.
 //
@@ -375,5 +375,115 @@ export function DropdownMenu({
           client-only — the menu is closed on first paint either way. */}
       {open && typeof document !== "undefined" && createPortal(panel, document.body)}
     </div>
+  );
+}
+
+// Sits in a collapsible's summary: folding a section away shouldn't also hide
+// how much is inside it.
+export function SectionCount({ n }: { n: number }) {
+  return (
+    <span
+      style={{
+        fontSize: 11.5,
+        fontWeight: 600,
+        color: "var(--color-text-muted)",
+        background: "var(--color-surface-alt)",
+        border: "1px solid var(--color-border)",
+        borderRadius: 999,
+        padding: "1px 9px",
+        flexShrink: 0,
+      }}
+    >
+      {n}
+    </span>
+  );
+}
+
+// The heading over a row of tiles: what this row counts, the one caveat that
+// stops the numbers being read wrong, and whatever switches how they're
+// counted.
+export function StatBand({ title, note, action }: { title: string; note: string; action?: React.ReactNode }) {
+  return (
+    <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
+      <span
+        style={{
+          fontSize: 12,
+          fontWeight: 600,
+          letterSpacing: 0.4,
+          textTransform: "uppercase",
+          color: "var(--color-text-muted)",
+        }}
+      >
+        {title}
+      </span>
+      <span style={{ fontSize: 12, color: "var(--color-text-faint)", flex: 1, minWidth: 220 }}>{note}</span>
+      {action}
+    </div>
+  );
+}
+
+const TILE_TONES: Record<string, string> = {
+  brand: "var(--color-primary)",
+  muted: "var(--color-text-muted)",
+  success: "var(--color-success-fg)",
+  warning: "var(--color-warning-fg)",
+  danger: "var(--color-danger-fg)",
+};
+
+// A number with its label. `sub` is the second reading of the same figure —
+// people against rows, say — and a tile with an `onClick` becomes the way
+// into the list it is counting, so the number is never a dead end.
+export function Tile({
+  label,
+  value,
+  sub,
+  tone = "brand",
+  title,
+  onClick,
+  active,
+}: {
+  label: string;
+  value: number | string;
+  sub?: string;
+  tone?: keyof typeof TILE_TONES;
+  title?: string;
+  onClick?: () => void;
+  active?: boolean;
+}) {
+  const body = (
+    <>
+      <div style={{ fontSize: 26, fontWeight: 700, color: TILE_TONES[tone] || TILE_TONES.brand, fontFamily: "var(--font-heading)" }}>
+        {value}
+      </div>
+      <div style={{ fontSize: 12, color: "var(--color-text-muted)" }}>{label}</div>
+      {sub && <div style={{ fontSize: 11.5, color: "var(--color-text-faint)", marginTop: 2 }}>{sub}</div>}
+    </>
+  );
+  if (!onClick) {
+    return (
+      <div className="fade-in" style={card} title={title}>
+        {body}
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="fade-in btn-anim"
+      title={title}
+      aria-pressed={!!active}
+      onClick={onClick}
+      style={{
+        ...card,
+        cursor: "pointer",
+        textAlign: "left",
+        font: "inherit",
+        color: "inherit",
+        borderColor: active ? "var(--color-primary)" : "var(--color-border)",
+        background: active ? "var(--color-accent-light)" : "var(--color-surface)",
+      }}
+    >
+      {body}
+    </button>
   );
 }
