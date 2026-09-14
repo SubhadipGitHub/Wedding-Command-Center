@@ -7,7 +7,6 @@ import {
   derivePaymentStatus,
   filterRows,
   formatINR,
-  normalizePlate,
   PLATE_OPTIONS,
   paymentBg,
   paymentFg,
@@ -27,6 +26,7 @@ import {
   usePagedList,
 } from "./components/ui";
 import TransportTab from "./components/TransportTab";
+import OverviewTab from "./components/OverviewTab";
 import {
   NotificationBell,
   useAudioUnlock,
@@ -63,12 +63,20 @@ import {
   matchesGuestFocus,
   pickRoomCapacity,
   PLATE_BUCKETS,
-  plateBucket,
   roomsFor,
   rsvpStatus,
   seatsOf,
 } from "../lib/guests";
 import { VENDOR_CATEGORY_ICONS, VENDOR_CATEGORY_LABELS } from "../lib/vendors";
+import { dateRangeISO, daysBetweenISO, todayISO } from "../lib/dates";
+import {
+  buildInsights,
+  ceremonyMatrix,
+  moneyDerived,
+  readinessScore,
+  rsvpVelocity,
+  type NightDemand,
+} from "../lib/insights";
 import { downloadCSV } from "../lib/csv";
 import {
   insertPayloads,
@@ -130,13 +138,10 @@ import {
   ListChecks,
   MessageCircle,
   Video,
-  IndianRupee,
   Users2,
   MoreVertical,
   Download,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   DoorClosed,
   DoorOpen,
   Crown,
@@ -146,12 +151,6 @@ import {
   Grid3x3,
   List as ListIcon,
   Hotel as HotelIcon,
-  Building2,
-  Utensils,
-  Camera,
-  Truck,
-  Landmark,
-  Palette,
   Phone,
   Copy,
   Link2,
@@ -425,22 +424,6 @@ const NAV_ITEMS = [
   },
 ];
 
-function addDaysISO(iso: string, n: number) {
-  const d = new Date(iso + "T00:00:00Z");
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-}
-function dateRangeISO(startISO: string, endISO: string) {
-  const out: string[] = [];
-  let cur = startISO;
-  let guard = 0;
-  while (cur <= endISO && guard < 60) {
-    out.push(cur);
-    cur = addDaysISO(cur, 1);
-    guard++;
-  }
-  return out;
-}
 
 
 
@@ -2030,21 +2013,27 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [calendarDates, guests, assignments, bookingById, guestById, membersByParty, eventDateById, timelineEvents]);
 
-  const demandSupply = useMemo(() => {
+  // Supply is rooms; demand has to be rooms too or the gap is nonsense. It
+  // used to subtract *parties* from rooms, which read "+1 spare" on a night
+  // with four rooms and three parties of five — a night that is two rooms
+  // short. Each party is rounded up on its own, at the same capacity every
+  // other room count uses, because a party never shares with another party.
+  const demandSupply = useMemo<NightDemand[]>(() => {
     return weddingDateAxis.map((date) => {
       const supply = bookings
         .filter((b) => b.start_date <= date && date <= b.end_date)
         .reduce((s, b) => s + (b.rooms_booked || 0), 0);
       const eventsToday = timelineEvents.filter((e) => e.event_date === date).map((e) => e.name);
       const demandGuests = guests.filter(
-        (g) => g.rsvp_status === "confirmed" && g.accommodation_needed === true && neededDatesForGuest(g).includes(date)
+        (g) => rsvpStatus(g) === "confirmed" && g.accommodation_needed === true && neededDatesForGuest(g).includes(date)
       );
       const demandParties = demandGuests.length;
-      const demandHeadcount = demandGuests.reduce((s, g) => s + (g.invited_count || 1), 0);
-      return { date, supply, eventsToday, demandParties, demandHeadcount, gap: supply - demandParties };
+      const demandHeadcount = demandGuests.reduce((s, g) => s + seatsOf(g), 0);
+      const demandRooms = demandGuests.reduce((s, g) => s + roomsFor(seatsOf(g), planningRoomCapacity), 0);
+      return { date, supply, eventsToday, demandParties, demandHeadcount, demandRooms, gap: supply - demandRooms };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [weddingDateAxis, bookings, timelineEvents, guests, eventDateById]);
+  }, [weddingDateAxis, bookings, timelineEvents, guests, eventDateById, planningRoomCapacity]);
 
   const unknownAccommodationConfirmed = useMemo(
     () =>
@@ -2054,17 +2043,21 @@ export default function Home() {
     [guests]
   );
 
+  // The header pill's wording, and the same fact as a number — the insight
+  // rules ask "how close is this" and a sentence can't answer that.
+  // daysToGo is null once the first ceremony has started: nothing is "in
+  // N days" any more, and a rule that escalates on closeness must not fire.
   const countdown = useMemo(() => {
     if (weddingDateAxis.length === 0) return null;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayISO();
     const start = weddingDateAxis[0];
     const end = weddingDateAxis[weddingDateAxis.length - 1];
     if (today < start) {
-      const days = dateRangeISO(today, start).length - 1;
-      return `${days} day${days === 1 ? "" : "s"} to go`;
+      const days = daysBetweenISO(today, start);
+      return { label: `${days} day${days === 1 ? "" : "s"} to go`, daysToGo: days, start };
     }
-    if (today <= end) return "Happening now";
-    return "Celebrated ✓";
+    if (today <= end) return { label: "Happening now", daysToGo: null as number | null, start };
+    return { label: "Celebrated ✓", daysToGo: null as number | null, start };
   }, [weddingDateAxis]);
 
   async function saveVendor(e: React.FormEvent) {
@@ -2390,6 +2383,72 @@ export default function Home() {
   // Only the over-count needs a decision from us — it's the one that breaks
   // room sizing and plate counts, both of which are driven by invited_count.
   const guestsOverInvited = useMemo(() => guests.filter((g) => (invitedDelta(g) ?? 0) > 0), [guests]);
+
+  // ---- what the Overview reads ----
+  //
+  // All of it derived from rows already loaded, and none of it scoped by the
+  // Guests tab's ceremony chips: the Overview answers for the whole wedding,
+  // and the per-ceremony split is a table of its own down the page.
+
+  const overviewMoney = useMemo(
+    () =>
+      moneyDerived({
+        totalCost: paymentTotals.totalCost,
+        totalPaid: paymentTotals.totalPaid,
+        confirmedAttending: guestTotalsAll.confirmedAttending,
+        bookings,
+        vendors,
+      }),
+    [paymentTotals, guestTotalsAll, bookings, vendors]
+  );
+
+  // Every standing check, passed or not. The readiness score is this same set
+  // weighed up rather than a second sum, so the number on the tile and the
+  // list underneath it cannot disagree.
+  const insights = useMemo(
+    () =>
+      buildInsights({
+        guests,
+        totals: guestTotalsAll,
+        bookings,
+        vendors,
+        leafEvents,
+        nights: demandSupply,
+        roomsUnassigned: totals.unassigned,
+        bookingsWithoutVendor: bookingsWithoutVendor.length,
+        guestsNeedingParty: guestsNeedingParty.length,
+        guestsOverInvited: guestsOverInvited.length,
+        payments: { totalCost: paymentTotals.totalCost, totalPaid: paymentTotals.totalPaid },
+        daysToGo: countdown?.daysToGo ?? null,
+        rides,
+      }),
+    [
+      guests,
+      guestTotalsAll,
+      bookings,
+      vendors,
+      leafEvents,
+      demandSupply,
+      totals.unassigned,
+      bookingsWithoutVendor,
+      guestsNeedingParty,
+      guestsOverInvited,
+      paymentTotals,
+      countdown,
+      rides,
+    ]
+  );
+  const readiness = useMemo(() => readinessScore(insights), [insights]);
+
+  const ceremonyRows = useMemo(
+    () => ceremonyMatrix(guests, leafEvents, planningRoomCapacity),
+    [guests, leafEvents, planningRoomCapacity]
+  );
+
+  const velocity = useMemo(
+    () => rsvpVelocity(guests, { weddingStart: countdown?.start ?? null }),
+    [guests, countdown]
+  );
 
   // Take the guest at their word: raise our planning number to the headcount
   // they replied with. Room and plate maths follow from invited_count.
@@ -3391,7 +3450,7 @@ export default function Home() {
                     whiteSpace: "nowrap",
                   }}
                 >
-                  <Clock3 size={14} /> {countdown}
+                  <Clock3 size={14} /> {countdown.label}
                 </div>
               )}
               <NotificationBell feed={feed} label="Alerts" />
@@ -6594,151 +6653,38 @@ export default function Home() {
         )}
 
         {dataLoaded && tab === "overview" && (
-          <div key="overview" className="fade-slide-up">
-            <div className="stat-grid stat-grid-4">
-              <Tile label="Nights booked" value={nightsBooked.length} />
-              <Tile label="Total rooms booked" value={totals.roomsBooked} />
-              <Tile
-                label="Confirmed needing rooms"
-                value={guests.filter((g) => g.rsvp_status === "confirmed" && g.accommodation_needed === true).length}
-              />
-              <Tile label="Confirmed, accommodation TBD" value={unknownAccommodationConfirmed} />
-            </div>
-
-            <div style={{ ...card, marginBottom: 20 }}>
-              <SectionHeader
-                icon={IndianRupee}
-                title="Payments — everything booked, paid, and left"
-                help="Every cost is tracked on its vendor (Vendors tab) — accommodation, wedding hall, catering, photography, decor, transport, other. Room bookings inherit their cost from the vendor they're linked to, so nothing is counted twice."
-              />
-              <div className="stat-grid stat-grid-3" style={{ marginTop: 14, marginBottom: 16 }}>
-                <Tile label="Total cost" value={formatINR(paymentTotals.totalCost)} />
-                <Tile label="Paid so far" value={formatINR(paymentTotals.totalPaid)} />
-                <Tile label="Remaining" value={formatINR(Math.max(paymentTotals.remaining, 0))} />
-              </div>
-              {paymentTotals.totalCost === 0 ? (
-                <p style={{ margin: 0, fontSize: 13, color: "var(--color-text-muted)", display: "flex", gap: 8, alignItems: "flex-start" }}>
-                  <Info size={15} style={{ marginTop: 1, flexShrink: 0 }} />
-                  No costs entered yet — add total cost / amount paid on a vendor in the Vendors tab.
-                </p>
-              ) : (
-                <div className="scroll-x">
-                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 520 }}>
-                    <thead>
-                      <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
-                        <th style={th}>Category</th>
-                        <th style={th}>Cost</th>
-                        <th style={th}>Paid</th>
-                        <th style={th}>Remaining</th>
-                        <th style={th}>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {Object.entries(paymentTotals.byCategory)
-                        .filter(([, v]) => v.cost > 0 || v.paid > 0)
-                        .map(([key, v]) => {
-                          const label = VENDOR_CATEGORY_LABELS[key] || key;
-                          const status = derivePaymentStatus(v.cost, v.paid);
-                          const catRemaining = v.cost - v.paid;
-                          return (
-                            <tr key={key} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                              <td style={td}>
-                                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                                  {(() => {
-                                    const CatIcon = VENDOR_CATEGORY_ICONS[key] || Store;
-                                    return <CatIcon size={14} color="var(--color-primary)" />;
-                                  })()}
-                                  {label}
-                                </span>
-                              </td>
-                              <td style={td}>{formatINR(v.cost)}</td>
-                              <td style={td}>{formatINR(v.paid)}</td>
-                              <td style={td}>{formatINR(Math.max(catRemaining, 0))}</td>
-                              <td style={td}>
-                                <span
-                                  style={{
-                                    padding: "2px 8px",
-                                    borderRadius: 12,
-                                    fontSize: 12,
-                                    background: paymentBg(status),
-                                    color: paymentFg(status),
-                                  }}
-                                >
-                                  {status}
-                                </span>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            {weddingDateAxis.length === 0 ? (
-              <div style={card}>
-                <p style={{ margin: 0, fontSize: 13, color: "var(--color-text-muted)", display: "flex", gap: 8, alignItems: "flex-start" }}>
-                  <Info size={15} style={{ marginTop: 1, flexShrink: 0 }} />
-                  No event dates set yet in the Timeline — nothing to compute demand against.
-                </p>
-              </div>
-            ) : (
-              <div style={card}>
-                <SectionHeader
-                  icon={LayoutDashboard}
-                  title="Demand vs supply, by night"
-                  help='Demand = confirmed guests marked "accommodation needed" whose invited events span that night (earliest to latest invited event, inclusive). One guest record ≈ one room (a party), not one room per person. Supply = rooms booked that night across every booking whose date range covers it.'
-                />
-                <div className="scroll-x" style={{ marginTop: 14 }}>
-                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 620 }}>
-                    <thead>
-                      <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
-                        <th style={th}>Date</th>
-                        <th style={th}>Events</th>
-                        <th style={th}>Supply (rooms)</th>
-                        <th style={th}>Demand (parties)</th>
-                        <th style={th}>Demand (people)</th>
-                        <th style={th}>Gap</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {demandSupply.map((d) => (
-                        <tr key={d.date} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                          <td style={td}>{d.date}</td>
-                          <td style={td}>{d.eventsToday.join(", ") || "—"}</td>
-                          <td style={td}>{d.supply}</td>
-                          <td style={td}>{d.demandParties}</td>
-                          <td style={td}>{d.demandHeadcount}</td>
-                          <td style={td}>
-                            <span
-                              style={{
-                                padding: "2px 8px",
-                                borderRadius: 12,
-                                fontSize: 12,
-                                background: d.gap >= 0 ? "var(--color-success-bg)" : "var(--color-danger-bg)",
-                                color: d.gap >= 0 ? "var(--color-success-fg)" : "var(--color-danger-fg)",
-                              }}
-                            >
-                              {d.gap >= 0 ? `+${d.gap} spare` : `${d.gap} short`}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                {unknownAccommodationConfirmed > 0 && (
-                  <p style={{ fontSize: 12, color: "var(--color-warning-fg)", marginTop: 12, marginBottom: 0, display: "flex", gap: 6, alignItems: "flex-start" }}>
-                    <Info size={13} style={{ marginTop: 1, flexShrink: 0 }} />
-                    {unknownAccommodationConfirmed} confirmed guest(s) haven't had their accommodation preference
-                    set yet — not counted in demand above until you mark it in the Guests tab.
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
+          <OverviewTab
+            totals={guestTotalsAll}
+            payments={paymentTotals}
+            money={overviewMoney}
+            rooms={{ roomsBooked: totals.roomsBooked, unassigned: totals.unassigned, bookings: totals.bookings }}
+            nights={demandSupply}
+            nightsBooked={nightsBooked.length}
+            weddingWindow={weddingDateAxis}
+            ceremonies={ceremonyRows}
+            velocity={velocity}
+            insights={insights}
+            readiness={readiness}
+            countdown={countdown}
+            unknownAccommodationConfirmed={unknownAccommodationConfirmed}
+            rides={rides}
+            roomUnit={guestRoomUnit}
+            onRoomUnitChange={setGuestRoomUnit}
+            onGoToTab={setTab}
+            onFocusGuests={(focus) => {
+              setGuestFocus(focus);
+              setTab("guests");
+            }}
+            onScopeCeremony={(eventId) => {
+              // Set rather than toggle: arriving from a row of the ceremony
+              // table means "count only this one", whatever the chips were.
+              setGuestEventScope([eventId]);
+              setGuestFocus(null);
+              setTab("guests");
+            }}
+          />
         )}
+
       </main>
     </div>
   );
