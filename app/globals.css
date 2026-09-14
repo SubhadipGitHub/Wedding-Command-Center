@@ -459,6 +459,30 @@ table {
   white-space: nowrap;
 }
 
+/* Two spellings of the same thing, one of which is always hidden: a phone
+   gets "All", a laptop gets "every ceremony". Both are in the DOM, so any
+   control that swaps its own text carries an aria-label saying the whole
+   thing — otherwise a screen reader would read out both halves. Use these
+   only for a word or two; anything longer belongs behind an (i) toggle
+   instead, the way the hero and the stat bands do it.
+
+   640px is the phone breakpoint for everything that shortens or folds —
+   here, the page hero, the stat bands and the section headings. It is where
+   .stat-grid already drops to two columns, which is the point the content
+   actually runs out of width; 860px is the layout's own (sidebar to topbar)
+   and 560px belongs to the two rules that predate this. */
+.phone-only {
+  display: none;
+}
+@media (max-width: 640px) {
+  .phone-only {
+    display: inline;
+  }
+  .hide-phone {
+    display: none;
+  }
+}
+
 /* Announced, never seen. The loading skeletons are `aria-hidden` bars with one
    of these alongside, so a screen reader hears "Loading…" once rather than
    reading out a grid of empty placeholders. */
@@ -536,9 +560,13 @@ table {
   .app-sidebar .sidebar-footer .account-chip span {
     display: none;
   }
-  .app-sidebar .sidebar-footer > button:last-child {
-    margin-top: 0 !important;
-    width: auto !important;
+  /* Sign out is off the phone topbar entirely. It was a full-width button's
+     worth of the two rows the tabs have to share, for the one action nobody
+     opens the deck to do — and one mis-tap from the event switcher it sits
+     beside. It lives under Profile on a phone, at the foot of the account
+     card, which is where a phone user looks for it anyway. */
+  .app-sidebar .sidebar-signout {
+    display: none;
   }
   /* The theme control sits inline with the account rather than stacked. */
   .app-sidebar .sidebar-theme {
@@ -609,8 +637,58 @@ table {
   .app-sidebar .sidebar-footer .account-chip {
     display: none;
   }
-  .app-sidebar .sidebar-footer > button:last-child span {
+  /* Nothing left but the theme switch, so the divider it sat behind is just
+     a line in the middle of the row. */
+  .app-sidebar .sidebar-footer {
+    border-left: none !important;
+    padding: 8px 12px !important;
+  }
+}
+
+/* ---- the page hero on a phone ----------------------------------------------
+   The strip of prose under the title is an orientation line: worth its room
+   the first time, worth none of it on the twentieth visit, and on a phone it
+   is three lines above the first number. So on a phone it folds behind the
+   (i) beside the countdown, the same affordance the stat bands and the
+   section headings use, and the hero itself loses the padding it was
+   spending on a title and a pill. The base rule comes first — a
+   `display: none` declared after the media query would win over it and the
+   button would never appear. */
+.page-hero-info {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 250, 247, 0.28);
+  background: rgba(255, 250, 247, 0.16);
+  color: var(--color-on-primary);
+  cursor: pointer;
+}
+.page-hero-info[aria-expanded="true"] {
+  background: rgba(255, 250, 247, 0.32);
+}
+
+@media (max-width: 640px) {
+  .page-hero {
+    padding: 14px 16px !important;
+    gap: 8px !important;
+    margin-bottom: 16px !important;
+  }
+  .page-hero h1 {
+    gap: 8px !important;
+  }
+  .page-hero-help {
     display: none;
+  }
+  .page-hero-help.open {
+    display: block;
+  }
+  .page-hero-info {
+    display: inline-flex;
+  }
+  .page-hero-countdown {
+    padding: 5px 10px !important;
   }
 }
 
@@ -638,6 +716,126 @@ video {
 /* horizontal scroll containers should never bleed outside their card */
 .scroll-x {
   overflow-x: auto;
+}
+
+/* ---- the heading over a table or a card ------------------------------------
+   Same fold as the hero and the stat bands: on a phone the explanation goes
+   behind the (i) in the heading, so the table starts where the heading ends.
+   The base rule comes first — a `display: none` declared after the media
+   query would win over it and the button would never appear. */
+.section-header-info {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: var(--color-text-faint);
+  cursor: pointer;
+}
+.section-header-info[aria-expanded="true"] {
+  color: var(--color-primary);
+}
+@media (max-width: 640px) {
+  .section-header-info {
+    display: inline-flex;
+  }
+  .section-header-help {
+    display: none;
+  }
+  .section-header-help.open {
+    display: block;
+  }
+}
+
+/* ---- the heading over a row of tiles ----------------------------------------
+   Title, the caveat that stops the numbers being read wrong, and whatever
+   switches how they're counted. On a phone the caveat folds behind the (i):
+   see the note in StatBand for why. */
+.stat-band {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.stat-band-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.stat-band-title svg {
+  color: var(--color-primary);
+  flex-shrink: 0;
+}
+.stat-band-note {
+  font-size: 12px;
+  color: var(--color-text-faint);
+  flex: 1;
+  min-width: 220px;
+}
+.stat-band-info {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  /* 24px square: a 13px glyph is a thumb-sized target only if it is padded
+     out to one. */
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: var(--color-text-faint);
+  cursor: pointer;
+  /* Centred against the title rather than hanging off its baseline. */
+  align-self: center;
+}
+.stat-band-info[aria-expanded="true"] {
+  color: var(--color-primary);
+}
+
+/* ---- one tile: an icon on its tone's wash, the number, what it counts ---- */
+.stat-tile-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.stat-tile-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+.stat-tile-value {
+  font-family: var(--font-heading);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.15;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.stat-tile-label {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  margin-top: 4px;
+}
+.stat-tile-sub {
+  font-size: 11.5px;
+  color: var(--color-text-faint);
+  margin-top: 2px;
 }
 
 /* ---- responsive stat-tile grids ---- */
@@ -689,6 +887,43 @@ video {
   }
   .stat-grid > * {
     padding: 12px;
+  }
+}
+
+/* Two tiles across a phone: the number stays the loudest thing in the tile,
+   everything under it gets out of its way, and the icon carries what the
+   label no longer has the width to say. */
+@media (max-width: 640px) {
+  .stat-band-note {
+    display: none;
+  }
+  .stat-band-note.open {
+    display: block;
+    flex-basis: 100%;
+    min-width: 0;
+    margin-top: 2px;
+    line-height: 1.5;
+  }
+  .stat-band-info {
+    display: inline-flex;
+  }
+  .stat-tile-head {
+    gap: 7px;
+  }
+  .stat-tile-icon {
+    width: 22px;
+    height: 22px;
+    border-radius: 7px;
+  }
+  .stat-tile-value {
+    font-size: 21px;
+  }
+  .stat-tile-label {
+    font-size: 11.5px;
+    line-height: 1.35;
+  }
+  .stat-tile-sub {
+    font-size: 10.5px;
   }
 }
 
@@ -853,6 +1088,15 @@ video {
   background: var(--color-accent-light);
   color: var(--color-primary);
   font-weight: 600;
+}
+/* "All" is four characters, and four characters at 4px of padding is a pill
+   too small to hit with a thumb. The scope row is the one control above the
+   numbers on a phone — it gets a proper target. */
+@media (max-width: 640px) {
+  .chip-toggle {
+    min-height: 32px;
+    padding: 4px 14px;
+  }
 }
 
 /* ---- room slot grid (Rooms tab modal) ---- */

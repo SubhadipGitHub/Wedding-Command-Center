@@ -223,6 +223,51 @@ Only colour tokens are redefined for dark, so a newly added token is never silen
 
 `app/CollapsibleSection.tsx` wraps `<details>`/`<summary>`, so keyboard and screen-reader behaviour come for free and the content is in the HTML before hydration. The default differs by screen: **open on desktop, folded below 860px**, decided once on mount and then left to the reader — reopening on resize would fight whatever they had just chosen.
 
+## On a phone
+
+Below 860px the sidebar stops being a sidebar: it turns into a two-row topbar — the event switcher and
+the account controls on the first row, the tabs scrolling across the second — and `app-main` takes the
+full width. Nothing about the markup changes; it is the same `.app-shell` restyled in `app/globals.css`.
+
+**Sign out is not on that topbar.** It was a full-width button's worth of the two rows the tabs have to
+share, for the one action nobody opens the deck to do, sitting one mis-tap from the event switcher. It
+lives at the top of the **Profile** tab instead, beside the account it signs out of, and stays in the
+sidebar footer on a laptop where there is room for it.
+
+### Prose folds behind an (i)
+
+Three kinds of explanation were written for a laptop and cost a third of a phone screen each: the
+orientation line under a page hero, the caveat beside a `StatBand` title, and the help paragraph under a
+`SectionHeader`. On the Guests tab that was the hero line plus three band notes above the first number.
+
+All three now use the same affordance below 640px — the words fold behind a small **(i)** next to their
+heading, one tap away, and the numbers start at the top of the screen. Nothing is removed and the
+desktop layout is untouched: each has a base rule (`display: none` on the button) *before* the media
+query that reveals it, because a `display: none` declared after the media query would win over it.
+
+640px is the phone breakpoint for everything that folds or shortens, including `.phone-only` below. It
+is where `.stat-grid` already drops to two columns — the point the content genuinely runs out of width —
+rather than a fourth number alongside the 860px the layout itself switches at.
+
+The reset is deliberate too: the hero's fold closes on every tab change, so landing on a tab never
+inherits an expanded hero from the last one.
+
+### Two spellings of the same thing
+
+`.phone-only` / `.hide-phone` carry both, and hide one. The scope row above the guest tiles reads
+*"Counting · every ceremony"* on a laptop and *"· All"* on a phone. Both spellings are in the DOM, so any
+control that swaps its own text carries an `aria-label` saying the whole thing — otherwise a screen
+reader reads out both halves. They are for a word or two; anything longer belongs behind an (i).
+
+### A tile is an icon, a colour and a number
+
+Two tiles fit across a phone, which leaves "Stay not answered" about as much width as it needs and no
+more. So every `Tile` takes an `icon`, drawn on its tone's own wash — green for settled, amber for
+wanting a chase, grey for nobody's problem yet, brand red for a plain count. The glyph is what separates
+veg from non-veg before the label is read, and it is `aria-hidden`: the label already says it in words.
+The same vocabulary runs across the Overview and the Guests tab, because they are counting the same
+things.
+
 ## Remembering where you were
 
 Every surface here is a set of tabs over live data that people leave open: the deck on a laptop at the

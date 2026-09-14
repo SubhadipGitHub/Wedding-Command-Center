@@ -3,19 +3,30 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  BedDouble,
   CalendarRange,
+  Car,
   CheckCircle2,
   ChevronRight,
   Circle,
   ClipboardCheck,
+  Clock3,
   DoorClosed,
+  HelpCircle,
+  Hourglass,
   Info,
   IndianRupee,
+  KeyRound,
   LayoutDashboard,
   MailCheck,
+  Moon,
+  Percent,
+  Send,
   Store,
   TrendingUp,
   Users,
+  Wallet,
+  XCircle,
 } from "lucide-react";
 import { SectionHeader, StatBand, Tile } from "./ui";
 import { btnGhost, card, td, th } from "../../lib/ui";
@@ -124,11 +135,13 @@ export default function OverviewTab({
     <div key="overview" className="fade-slide-up">
       {/* ---- invitations: the same tiles as the Guests tab, deliberately ---- */}
       <StatBand
+        icon={MailCheck}
         title="Invitations"
         note="People, not rows — one invitation can stand for a whole family, and rooms and plates are sized from that number. The whole wedding, whatever the Guests tab is filtered to."
       />
       <div className="stat-grid stat-grid-5">
         <Tile
+          icon={Users}
           label="Total invited"
           value={totals.totalInvited}
           sub={`across ${invitationsWord(totals.count)}`}
@@ -136,6 +149,7 @@ export default function OverviewTab({
           onClick={() => onGoToTab("guests")}
         />
         <Tile
+          icon={Send}
           label="Not sent"
           value={totals.byStatus.draft.seats}
           sub={invitationsWord(totals.byStatus.draft.guests)}
@@ -144,6 +158,7 @@ export default function OverviewTab({
           title="Still draft: nobody has been handed their link yet. Sending it on WhatsApp is what ends that."
         />
         <Tile
+          icon={Hourglass}
           label="Awaiting reply"
           value={totals.byStatus.pending.seats}
           sub={invitationsWord(totals.byStatus.pending.guests)}
@@ -152,6 +167,7 @@ export default function OverviewTab({
           title="Their link has gone out and they haven't answered. These are the people to chase."
         />
         <Tile
+          icon={CheckCircle2}
           label="Confirmed"
           value={totals.byStatus.confirmed.seats}
           sub={
@@ -164,6 +180,7 @@ export default function OverviewTab({
           title="Seats set aside for the guests who said yes. Where they replied with fewer people than we set aside, the smaller number is underneath — rooms and plates are still sized from the larger one."
         />
         <Tile
+          icon={XCircle}
           label="Declined"
           value={totals.byStatus.declined.seats}
           sub={invitationsWord(totals.byStatus.declined.guests)}
@@ -175,6 +192,7 @@ export default function OverviewTab({
 
       {/* ---- accommodation ---- */}
       <StatBand
+        icon={BedDouble}
         title="Accommodation"
         note={
           roomsMode
@@ -202,6 +220,7 @@ export default function OverviewTab({
       />
       <div className="stat-grid stat-grid-5">
         <Tile
+          icon={roomsMode ? DoorClosed : BedDouble}
           label={roomsMode ? "Rooms needed" : "Beds needed"}
           value={roomsMode ? totals.room.roomsNeeded : totals.room.seatsNeeded}
           sub={unitSub(totals.room.seatsNeeded, invitationsWord(totals.room.guestsNeeded))}
@@ -209,6 +228,7 @@ export default function OverviewTab({
           title="Confirmed guests who asked for a room — everyone who needs housing, whether or not they have it yet."
         />
         <Tile
+          icon={CheckCircle2}
           label={roomsMode ? "Rooms in use" : "Beds assigned"}
           value={roomsMode ? totals.room.roomsPlaced : totals.room.seatsPlaced}
           sub={`${totals.room.guestsPlaced} of ${totals.room.guestsNeeded} sorted`}
@@ -217,6 +237,7 @@ export default function OverviewTab({
           title="Already placed in a room, counted party by party."
         />
         <Tile
+          icon={AlertTriangle}
           label={roomsMode ? "Rooms still to find" : "Awaiting a room"}
           value={roomsMode ? totals.room.roomsPending : totals.room.seatsPending}
           sub={unitSub(totals.room.seatsPending, invitationsWord(totals.room.guestsPending))}
@@ -225,6 +246,7 @@ export default function OverviewTab({
           title="Confirmed, asked for a room, and still without one. This is the queue."
         />
         <Tile
+          icon={HelpCircle}
           label="Stay not answered"
           value={roomsMode ? totals.room.roomsUnknown : totals.room.seatsUnknown}
           sub={unitSub(totals.room.seatsUnknown, invitationsWord(totals.room.guestsUnknown))}
@@ -233,6 +255,7 @@ export default function OverviewTab({
           title="Confirmed and travelling in, but the accommodation question is still blank. Neither demand nor not — they're in none of the counts above."
         />
         <Tile
+          icon={TrendingUp}
           label="If the rest say yes"
           value={roomsMode ? totals.room.roomsForecast : totals.room.seatsForecast}
           sub={unitSub(totals.room.seatsForecast, invitationsWord(totals.room.guestsForecast))}
@@ -244,19 +267,22 @@ export default function OverviewTab({
 
       {/* ---- money ---- */}
       <StatBand
+        icon={IndianRupee}
         title="Money"
         note="Tracked on vendors only. A room booking inherits its cost from the vendor it's linked to, so nothing is counted twice — and an unlinked booking is counted nowhere."
       />
       <div className="stat-grid stat-grid-4">
-        <Tile label="Total cost" value={formatINR(payments.totalCost)} onClick={() => onGoToTab("vendors")} />
-        <Tile label="Paid so far" value={formatINR(payments.totalPaid)} tone="success" onClick={() => onGoToTab("vendors")} />
+        <Tile icon={IndianRupee} label="Total cost" value={formatINR(payments.totalCost)} onClick={() => onGoToTab("vendors")} />
+        <Tile icon={Wallet} label="Paid so far" value={formatINR(payments.totalPaid)} tone="success" onClick={() => onGoToTab("vendors")} />
         <Tile
+          icon={AlertTriangle}
           label="Left to pay"
           value={formatINR(Math.max(payments.remaining, 0))}
           tone={payments.remaining > 0 ? "warning" : "success"}
           onClick={() => onGoToTab("vendors")}
         />
         <Tile
+          icon={Percent}
           label="Paid"
           value={money.paidShare === null ? "—" : `${Math.round(money.paidShare * 100)}%`}
           sub={money.paidShare === null ? "no costs entered yet" : undefined}
@@ -291,11 +317,13 @@ export default function OverviewTab({
 
       {/* ---- readiness ---- */}
       <StatBand
+        icon={ClipboardCheck}
         title="Readiness"
         note="How much of the plan is actually filled in, weighed so a night short of rooms counts for more than a missing start time. Checks that can't be judged yet are left out."
       />
       <div className="stat-grid stat-grid-4">
         <Tile
+          icon={Clock3}
           label="Days to go"
           value={countdown ? (countdown.daysToGo ?? countdown.label) : "—"}
           sub={countdown ? undefined : "no ceremony has a date yet"}
@@ -303,6 +331,7 @@ export default function OverviewTab({
           onClick={() => onGoToTab("events")}
         />
         <Tile
+          icon={ClipboardCheck}
           label="Plan complete"
           value={readiness.score === null ? "—" : `${readiness.score}%`}
           sub={
@@ -323,6 +352,7 @@ export default function OverviewTab({
           title="Click to jump to what's open."
         />
         <Tile
+          icon={CalendarRange}
           label="Ceremonies dated"
           value={`${datedCeremonies} of ${ceremonies.length}`}
           sub={weddingWindow.length > 0 ? `${weddingWindow.length}-day window` : "no window yet"}
@@ -330,6 +360,7 @@ export default function OverviewTab({
           onClick={() => onGoToTab("events")}
         />
         <Tile
+          icon={Moon}
           label="Nights booked"
           value={nightsBooked}
           sub={`${rooms.roomsBooked} rooms across ${rooms.bookings} ${rooms.bookings === 1 ? "booking" : "bookings"}`}
@@ -648,12 +679,14 @@ function TransportBand({ rides, onGoToTab }: { rides: AlertRide[]; onGoToTab: (t
   return (
     <>
       <StatBand
+        icon={Car}
         title="Transport"
         note="Every cab on this event as of a moment ago. Guests book their own pickup from their invitation and the nearest free driver is assigned automatically — these are the ones that needed a person."
       />
       <div className="stat-grid stat-grid-4">
-        <Tile label="Trips today" value={stats.today} onClick={() => onGoToTab("transport")} />
+        <Tile icon={Car} label="Trips today" value={stats.today} onClick={() => onGoToTab("transport")} />
         <Tile
+          icon={AlertTriangle}
           label="Waiting on a driver"
           value={stats.undispatched}
           tone={stats.undispatched > 0 ? "danger" : "success"}
@@ -661,6 +694,7 @@ function TransportBand({ rides, onGoToTab }: { rides: AlertRide[]; onGoToTab: (t
           title="Nobody free was found. A request left in the queue is cancelled after 24 hours."
         />
         <Tile
+          icon={Hourglass}
           label="Not yet accepted"
           value={stats.unaccepted}
           tone={stats.unaccepted > 0 ? "warning" : "success"}
@@ -668,6 +702,7 @@ function TransportBand({ rides, onGoToTab }: { rides: AlertRide[]; onGoToTab: (t
           title="A driver holds the trip but hasn't confirmed it."
         />
         <Tile
+          icon={KeyRound}
           label="Needs unlocking"
           value={stats.overrides}
           tone={stats.overrides > 0 ? "danger" : "success"}
