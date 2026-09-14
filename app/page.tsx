@@ -20,7 +20,10 @@ import {
   NoMatches,
   Pager,
   SearchInput,
+  SectionCount,
   SectionHeader,
+  StatBand,
+  Tile,
   usePagedList,
 } from "./components/ui";
 import TransportTab from "./components/TransportTab";
@@ -33,6 +36,39 @@ import {
 import { useDeckAlerts } from "./components/useDeckAlerts";
 import { InstallPrompt } from "./components/InstallPrompt";
 import { oneOf, useStickyState } from "../lib/sticky";
+import {
+  Assignment,
+  DEFAULT_ROOM_CAPACITY,
+  EVENTS,
+  Guest,
+  GUEST_CATEGORIES,
+  Hotel,
+  MessageTemplate,
+  Party,
+  RoomBooking,
+  RSVP_SENT_STATUSES,
+  RSVP_STATUSES,
+  RsvpStatus,
+  TimelineEvent,
+  Vendor,
+  VENDOR_CATEGORIES,
+} from "../lib/types";
+import {
+  bookingCapacity,
+  computeGuestTotals,
+  GuestFocus,
+  guestFocusLabel,
+  invitationsWord,
+  makeRoomPlacement,
+  matchesGuestFocus,
+  pickRoomCapacity,
+  PLATE_BUCKETS,
+  plateBucket,
+  roomsFor,
+  rsvpStatus,
+  seatsOf,
+} from "../lib/guests";
+import { VENDOR_CATEGORY_ICONS, VENDOR_CATEGORY_LABELS } from "../lib/vendors";
 import { downloadCSV } from "../lib/csv";
 import {
   insertPayloads,
@@ -137,215 +173,14 @@ import {
   Filter,
 } from "lucide-react";
 
-type Hotel = { id: string; name: string; location: string | null; contact_name: string | null; contact_phone: string | null };
-type Vendor = {
-  id: string;
-  name: string;
-  category: "accommodation" | "food" | "venue" | "photography" | "decor" | "transport" | "other";
-  platform: string | null;
-  contact_name: string | null;
-  contact_phone: string | null;
-  booking_link: string | null;
-  notes: string | null;
-  total_cost: number | null;
-  amount_paid: number;
-};
-type TimelineEvent = {
-  event_id: string;
-  name: string;
-  event_date: string | null;
-  notes: string | null;
-  // Added by the event-details migration. A child event points at its umbrella
-  // event; guests are only ever invited to children (the leaves).
-  parent_event_id: string | null;
-  venue_name: string | null;
-  venue_address: string | null;
-  venue_map_url: string | null;
-  start_time: string | null;
-  end_time: string | null;
-  dress_code: string | null;
-  guest_note: string | null;
-  sort_order: number | null;
-  // A link to a hosted photo. Blank is fine — the guest page draws the
-  // ceremony's own illustration instead.
-  hero_image_url: string | null;
-};
-// One saved invite message. Several may exist; exactly one is active (a
-// partial unique index in the database enforces that), and the active one is
-// what the Guests tab sends.
-type MessageTemplate = {
-  id: string;
-  name: string;
-  body: string;
-  video_url: string | null;
-  is_active: boolean;
-};
-
-type RoomBooking = {
-  id: string;
-  hotel_id: string;
-  vendor_id: string | null;
-  start_date: string;
-  end_date: string;
-  rooms_booked: number;
-  booking_confirmation: string | null;
-  payment_status: "pending" | "partial" | "paid";
-  notes: string | null;
-  total_cost: number | null;
-  amount_paid: number;
-  room_capacity: number | null;
-};
-type Guest = {
-  id: string;
-  name: string;
-  contact: string | null;
-  invited_count: number | null;
-  side: string | null;
-  category: string | null;
-  // Set by us when the guest is created: only out-of-station guests are
-  // offered accommodation on their RSVP page.
-  out_of_station: boolean | null;
-  events_invited: string[] | null;
-  rsvp_status: RsvpStatus | null;
-  accommodation_needed: boolean | null;
-  plate_preference: string | null;
-  party_id: string | null;
-  // Guest-facing RSVP portal (/rsvp/<rsvp_token>) — the guest fills these in
-  // themselves; rsvp_token is their personal, unguessable link.
-  rsvp_token: string | null;
-  rsvp_attending_count: number | null;
-  arrival_date: string | null;
-  departure_date: string | null;
-  rsvp_message: string | null;
-  rsvp_submitted_at: string | null;
-};
-type Party = {
-  id: string;
-  name: string;
-  head_of_party_guest_id: string | null;
-  notes: string | null;
-};
-type Assignment = {
-  id: string;
-  room_booking_id: string;
-  guest_id: string | null;
-  party_id: string | null;
-  slot_number: number | null;
-  assignment_date: string | null; // null = every night in the booking's range ("whole stay")
-  room_label: string | null;
-  notes: string | null;
-  // How many people of the party this room holds. A party larger than one
-  // room's capacity spans several rooms, each with its own share. null on
-  // rows written before rooms had a capacity — those held a whole party.
-  headcount: number | null;
-};
-
-const EVENTS = ["sangeet", "haldi", "wedding", "reception"] as const;
-
-// Beds per room when a booking doesn't say otherwise.
-const DEFAULT_ROOM_CAPACITY = 3;
-const VENDOR_CATEGORIES = ["accommodation", "food", "venue", "photography", "decor", "transport", "other"] as const;
-// The four guest categories. The RSVP page draws a matching illustration for
-// each, so this list and CategoryArt in app/rsvp/[token] move together.
-const GUEST_CATEGORIES = ["family", "friends", "colleagues", "others"] as const;
-
-// Where a guest is in the invitation cycle. `draft` is ours alone — it means
-// nobody has sent them their link yet, and sending it is what ends it. The
-// other three are the reply cycle, and rsvp_submit() in the database only ever
-// writes the last two.
-const RSVP_STATUSES = ["draft", "pending", "confirmed", "declined"] as const;
-type RsvpStatus = (typeof RSVP_STATUSES)[number];
-// A status the guest has already been carried past — sending their link again
-// must not undo a reply, and must not restate a pending they're already in.
-const RSVP_SENT_STATUSES: readonly string[] = ["pending", "confirmed", "declined"];
-// One pill colour per status. Draft is the quiet one on purpose: it is the
-// absence of an invitation, not the absence of a reply, so it shouldn't sit in
-// the table looking as urgent as a guest who hasn't got back to us.
+// One pill colour per RSVP status. Draft is the quiet one on purpose: it is
+// the absence of an invitation, not the absence of a reply, so it shouldn't
+// sit in the table looking as urgent as a guest who hasn't got back to us.
 const RSVP_TONES: Record<string, { bg: string; fg: string }> = {
   draft: { bg: "var(--color-surface-alt)", fg: "var(--color-text-muted)" },
   pending: { bg: "var(--color-warning-bg)", fg: "var(--color-warning-fg)" },
   confirmed: { bg: "var(--color-success-bg)", fg: "var(--color-success-fg)" },
   declined: { bg: "var(--color-danger-bg)", fg: "var(--color-danger-fg)" },
-};
-// What one Guests tile narrows the table to when it's clicked. The four RSVP
-// ones are the invitation funnel; the room-* ones are the accommodation
-// funnel that hangs off the confirmed guests.
-type GuestFocus =
-  | "draft"
-  | "pending"
-  | "confirmed"
-  | "declined"
-  | "room-needed"
-  | "room-placed"
-  | "room-pending"
-  | "room-unknown"
-  | "room-forecast"
-  | `meal-${string}`;
-
-// The plate buckets the Guests tab counts, in the order they're shown. The
-// four the RSVP page offers, plus the two a free-text field makes unavoidable:
-// something nobody has a bucket for, and nobody having said at all.
-const PLATE_BUCKETS: readonly string[] = [...PLATE_OPTIONS, "other", "not said"];
-// What a row's plate_preference counts as. Anything outside the four known
-// answers is "other" so the caterer's total still adds up; the tile's tooltip
-// lists what those actually said.
-function plateBucket(raw: string | null | undefined): string {
-  const v = normalizePlate(raw);
-  if (!v) return "not said";
-  return (PLATE_OPTIONS as readonly string[]).includes(v) ? v : "other";
-}
-
-// What the line above the table says a focused list is showing.
-const GUEST_FOCUS_LABELS: Record<string, string> = {
-  draft: "invitation not sent yet",
-  pending: "waiting on their reply",
-  confirmed: "confirmed",
-  declined: "declined",
-  "room-needed": "confirmed and asked for a room",
-  "room-placed": "confirmed, asked for a room, and has one",
-  "room-pending": "confirmed, asked for a room, still without one",
-  "room-unknown": "confirmed, travelling in, stay not answered",
-  "room-forecast": "asked for a room but hasn't replied yet",
-};
-// The meal buckets share one label shape, so they're described rather than
-// listed — GUEST_FOCUS_LABELS stays the place to look for the rest.
-function guestFocusLabel(focus: GuestFocus): string {
-  if (focus.startsWith("meal-")) {
-    const bucket = focus.slice("meal-".length);
-    return bucket === "not said" ? "confirmed, no meal preference recorded" : `confirmed, eating ${bucket}`;
-  }
-  return GUEST_FOCUS_LABELS[focus] || focus;
-}
-
-// A row written before this column had a vocabulary can still be null. The
-// database backfilled those to draft; read them the same way here so a stale
-// tab and a fresh one agree.
-const rsvpStatus = (g: { rsvp_status: string | null }): string => g.rsvp_status || "draft";
-// Guest rows counted as what they are: one invitation, however many people it
-// brings. The tiles above the guest list read "84 people across 31 invitations".
-const invitationsWord = (n: number): string => `${n} invitation${n === 1 ? "" : "s"}`;
-
-const VENDOR_CATEGORY_LABELS: Record<string, string> = {
-  accommodation: "Accommodation",
-  food: "Catering",
-  venue: "Wedding hall / venue",
-  photography: "Photography",
-  decor: "Decor",
-  transport: "Transport",
-  other: "Other",
-};
-
-// One icon per vendor category, so a row reads at a glance without parsing
-// the label — reused in the vendors table, the vendor form, and the Overview
-// payments breakdown.
-const VENDOR_CATEGORY_ICONS: Record<string, React.ComponentType<{ size?: number; color?: string }>> = {
-  accommodation: HotelIcon,
-  food: Utensils,
-  venue: Landmark,
-  photography: Camera,
-  decor: Palette,
-  transport: Truck,
-  other: Building2,
 };
 
 // ---- bulk upload: what a template column means ----
@@ -1477,7 +1312,7 @@ export default function Home() {
   useAudioUnlock();
   // Watched from the shell rather than from the Transport tab, so a guest
   // booking a cab is heard while the family is in the middle of the guest list.
-  useDeckAlerts({ eventId: activeEventId, enabled: !!session && !!activeEventId, push: feed.push });
+  const { rides } = useDeckAlerts({ eventId: activeEventId, enabled: !!session && !!activeEventId, push: feed.push });
 
   useEffect(() => {
     if (session && activeEventId) loadAll();
@@ -1673,59 +1508,15 @@ export default function Home() {
   // for a one-click fix rather than left silently uncounted.
   const bookingsWithoutVendor = useMemo(() => bookings.filter((b) => !b.vendor_id), [bookings]);
 
-  // A party's size in people — the sum of its members' invited_count, since
-  // one guest row can stand for a couple or a family.
-  function partyHeadcount(partyId: string | null | undefined): number {
-    if (!partyId) return 0;
-    return (membersByParty[partyId] || []).reduce((n, g) => n + (g.invited_count || 1), 0);
-  }
-
-  function bookingCapacity(b: RoomBooking | undefined): number {
-    return Math.max(1, b?.room_capacity || DEFAULT_ROOM_CAPACITY);
-  }
-
-  // How many of a party's people this one room holds. Rows written before
-  // capacity existed carried the whole party, so null falls back to that.
-  function assignmentHeadcount(a: Assignment): number {
-    if (a.headcount !== null && a.headcount !== undefined) return a.headcount;
-    return partyHeadcount(a.party_id);
-  }
-
-  // People of a party already placed in a room, anywhere. `exceptId` skips the
-  // assignment about to be overwritten so a re-assign doesn't count itself.
-  function partyPlaced(partyId: string, exceptId?: string): number {
-    return assignments
-      .filter((a) => a.party_id === partyId && a.slot_number !== null && a.slot_number !== undefined && a.id !== exceptId)
-      .reduce((n, a) => n + assignmentHeadcount(a), 0);
-  }
-
-  // Beds a party still owes, counted only against members who have confirmed
-  // and asked for a room. A declined member, or one who never wanted a bed,
-  // must not make their party read as under-housed. Members placed on their
-  // own are left out here and counted separately, so neither path is double
-  // counted against the other.
-  function partyRoomDemand(partyId: string): number {
-    return (membersByParty[partyId] || [])
-      .filter(
-        (m) =>
-          rsvpStatus(m) === "confirmed" &&
-          m.accommodation_needed === true &&
-          (assignmentsByGuest[m.id] || []).length === 0
-      )
-      .reduce((n, m) => n + (m.invited_count || 1), 0);
-  }
-
-  // Where one guest stands on a bed. Their own assignment places them
-  // outright — that path carries no headcount, which is how the Room column
-  // reads it too. Everyone else gets a bed through their party, and "partial"
-  // is a party whose rooms hold some of the people who asked but not all.
-  function roomPlacementOf(g: Guest): "placed" | "partial" | "none" {
-    if ((assignmentsByGuest[g.id] || []).length > 0) return "placed";
-    if (!g.party_id) return "none";
-    const placed = partyPlaced(g.party_id);
-    if (placed <= 0) return "none";
-    return placed >= partyRoomDemand(g.party_id) ? "placed" : "partial";
-  }
+  // Where people stand on beds. One closure over the three maps above, shared
+  // with the tile counts and the insight rules in lib/guests.ts, so the
+  // assign dialog, the tiles and the Overview can never disagree about who
+  // already has a room.
+  const placement = useMemo(
+    () => makeRoomPlacement({ assignments, membersByParty, assignmentsByGuest }),
+    [assignments, membersByParty, assignmentsByGuest]
+  );
+  const { partyHeadcount, assignmentHeadcount, partyPlaced, partyRoomDemand, roomPlacementOf } = placement;
 
   function slotsFilledCount(bookingId: string) {
     return Object.keys(slotsByBooking[bookingId] || {}).length;
@@ -1935,176 +1726,32 @@ export default function Home() {
     return { totalCost, totalPaid, remaining: totalCost - totalPaid, byCategory };
   }, [vendors]);
 
-  // The room size the demand estimate divides by. Bookings carry their own
-  // capacity, so the commonest one across them is a better guess than the
-  // built-in default — which is what's used while there are no bookings yet.
-  // This reads how big a room is, never how many are free: what's already
-  // booked is the Rooms tab's question, not this tab's.
-  const planningRoomCapacity = useMemo(() => {
-    const tally: Record<number, number> = {};
-    bookings.forEach((b) => {
-      const cap = Math.max(1, b.room_capacity || DEFAULT_ROOM_CAPACITY);
-      tally[cap] = (tally[cap] || 0) + Math.max(1, b.rooms_booked || 1);
-    });
-    const best = Object.entries(tally).sort((a, b) => b[1] - a[1])[0];
-    return best ? Number(best[0]) : DEFAULT_ROOM_CAPACITY;
-  }, [bookings]);
+  // The room size a demand estimate divides by — the commonest capacity across
+  // the bookings, or the built-in default while there are none.
+  const planningRoomCapacity = useMemo(() => pickRoomCapacity(bookings), [bookings]);
 
-  // Everything the Guests tab counts, in one pass.
-  //
-  // Two things make this more than a row count. A guest row stands for as many
-  // people as its invited_count — rooms and plate counts are sized from that
-  // number — so every tile counts people and keeps the row count underneath.
-  // And the accommodation question only means something once someone has said
-  // yes: a bed held for a guest who hasn't replied is a guess, so the room
-  // funnel hangs off the confirmed people rather than off the whole list.
-  const guestTotals = useMemo(() => {
-    const seatsOf = (g: Guest) => g.invited_count || 1;
-    // Parties never share a room with another party, so rooms are counted
-    // group by group and rounded up each time. Adding every bed together and
-    // dividing once would say three single guests fit in one triple.
-    const roomsFor = (people: number) => (people > 0 ? Math.ceil(people / planningRoomCapacity) : 0);
+  // What every count needs: how big a room is, and who already has one.
+  const totalsContext = useMemo(
+    () => ({ capacity: planningRoomCapacity, assignments, assignmentsByGuest, placement }),
+    [planningRoomCapacity, assignments, assignmentsByGuest, placement]
+  );
 
-    const byStatus: Record<string, { guests: number; seats: number }> = Object.fromEntries(
-      RSVP_STATUSES.map((s) => [s, { guests: 0, seats: 0 }])
-    );
-    let totalInvited = 0;
-    // What the confirmed guests actually replied with. rsvp_submit clamps this
-    // to invited_count, so it is only ever the same or fewer — the gap is
-    // seats we're holding that nobody is coming to sit in.
-    let confirmedAttending = 0;
-    scopedGuests.forEach((g) => {
-      const st = rsvpStatus(g);
-      byStatus[st] = byStatus[st] || { guests: 0, seats: 0 };
-      byStatus[st].guests += 1;
-      byStatus[st].seats += seatsOf(g);
-      totalInvited += seatsOf(g);
-      if (st === "confirmed") confirmedAttending += g.rsvp_attending_count ?? seatsOf(g);
-    });
+  // Everything the Guests tab counts, in one pass — over the guests invited to
+  // the ceremonies the chips above the tiles are counting.
+  const guestTotals = useMemo(
+    () => computeGuestTotals(scopedGuests, totalsContext),
+    [scopedGuests, totalsContext]
+  );
 
-    // ---- the room funnel, out of the confirmed people ----
-    const confirmed = scopedGuests.filter((g) => rsvpStatus(g) === "confirmed");
-    const wantRoom = confirmed.filter((g) => g.accommodation_needed === true);
-    const seatsNeeded = wantRoom.reduce((n, g) => n + seatsOf(g), 0);
-
-    // Beds and rooms already found. Guests placed on their own count for their
-    // whole row; everyone else is counted once per party rather than once per
-    // member, since a party's rooms are booked for the party as a whole.
-    let seatsPlaced = 0;
-    let guestsPlaced = 0;
-    let roomsNeeded = 0;
-    let roomsPlaced = 0;
-    let roomsPending = 0;
-    const wantRoomByParty: Record<string, Guest[]> = {};
-    wantRoom.forEach((g) => {
-      if (roomPlacementOf(g) === "placed") guestsPlaced += 1;
-      if ((assignmentsByGuest[g.id] || []).length > 0) {
-        seatsPlaced += seatsOf(g);
-        roomsNeeded += roomsFor(seatsOf(g));
-        roomsPlaced += roomsFor(seatsOf(g));
-        return;
-      }
-      if (!g.party_id) {
-        roomsNeeded += roomsFor(seatsOf(g));
-        roomsPending += roomsFor(seatsOf(g));
-        return;
-      }
-      wantRoomByParty[g.party_id] = wantRoomByParty[g.party_id] || [];
-      wantRoomByParty[g.party_id].push(g);
-    });
-    Object.entries(wantRoomByParty).forEach(([partyId, members]) => {
-      const want = members.reduce((n, g) => n + seatsOf(g), 0);
-      const placed = Math.min(partyPlaced(partyId), want);
-      seatsPlaced += placed;
-      roomsNeeded += roomsFor(want);
-      // The rooms this party actually holds are countable rather than
-      // estimated: each slot assignment is one room.
-      roomsPlaced += assignments.filter((a) => a.party_id === partyId && a.slot_number !== null && a.slot_number !== undefined).length;
-      roomsPending += roomsFor(want - placed);
-    });
-
-    // Confirmed, travelling in, and still hasn't said whether they want a
-    // room — the question the RSVP page puts only to out-of-station guests.
-    // Neither demand nor not: an answer we're still waiting on.
-    const stayUnknown = confirmed.filter(
-      (g) => g.out_of_station && (g.accommodation_needed === null || g.accommodation_needed === undefined)
-    );
-    // Rooms asked for by people who haven't replied yet — the demand that
-    // lands on us if every outstanding invitation comes back a yes.
-    const forecast = scopedGuests.filter(
-      (g) => g.accommodation_needed === true && (rsvpStatus(g) === "pending" || rsvpStatus(g) === "draft")
-    );
-
-    // ---- plates, out of the confirmed people ----
-    // The caterer counts heads, so this counts seats too. "other" keeps its
-    // raw answers so the tile can show what they actually were.
-    const meals: Record<string, { guests: number; seats: number }> = Object.fromEntries(
-      PLATE_BUCKETS.map((b) => [b, { guests: 0, seats: 0 }])
-    );
-    const otherAnswers = new Set<string>();
-    confirmed.forEach((g) => {
-      const bucket = plateBucket(g.plate_preference);
-      meals[bucket] = meals[bucket] || { guests: 0, seats: 0 };
-      meals[bucket].guests += 1;
-      meals[bucket].seats += seatsOf(g);
-      if (bucket === "other") otherAnswers.add((g.plate_preference || "").trim());
-    });
-
-    return {
-      count: scopedGuests.length,
-      totalInvited,
-      byStatus,
-      confirmedAttending,
-      room: {
-        capacity: planningRoomCapacity,
-        guestsNeeded: wantRoom.length,
-        seatsNeeded,
-        roomsNeeded,
-        guestsPlaced,
-        seatsPlaced,
-        roomsPlaced,
-        guestsPending: wantRoom.length - guestsPlaced,
-        seatsPending: Math.max(seatsNeeded - seatsPlaced, 0),
-        roomsPending,
-        guestsUnknown: stayUnknown.length,
-        seatsUnknown: stayUnknown.reduce((n, g) => n + seatsOf(g), 0),
-        roomsUnknown: roomsFor(stayUnknown.reduce((n, g) => n + seatsOf(g), 0)),
-        guestsForecast: forecast.length,
-        seatsForecast: forecast.reduce((n, g) => n + seatsOf(g), 0),
-        roomsForecast: roomsFor(forecast.reduce((n, g) => n + seatsOf(g), 0)),
-      },
-      meals,
-      mealOtherAnswers: Array.from(otherAnswers).filter(Boolean).sort(),
-      confirmedSeats: byStatus.confirmed.seats,
-    };
-    // roomPlacementOf and partyPlaced read assignments and the party index,
-    // both of which are listed here.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scopedGuests, assignments, assignmentsByGuest, membersByParty, planningRoomCapacity]);
-
-  function matchesGuestFocus(g: Guest, focus: GuestFocus): boolean {
-    const st = rsvpStatus(g);
-    switch (focus) {
-      case "draft":
-      case "pending":
-      case "confirmed":
-      case "declined":
-        return st === focus;
-      case "room-needed":
-        return st === "confirmed" && g.accommodation_needed === true;
-      case "room-placed":
-        return st === "confirmed" && g.accommodation_needed === true && roomPlacementOf(g) === "placed";
-      case "room-pending":
-        return st === "confirmed" && g.accommodation_needed === true && roomPlacementOf(g) !== "placed";
-      case "room-unknown":
-        return st === "confirmed" && !!g.out_of_station && (g.accommodation_needed === null || g.accommodation_needed === undefined);
-      case "room-forecast":
-        return g.accommodation_needed === true && (st === "pending" || st === "draft");
-      default:
-        // meal-<bucket>, counted out of the confirmed guests like the tile is.
-        return st === "confirmed" && `meal-${plateBucket(g.plate_preference)}` === focus;
-    }
-  }
+  // The same counts over the whole guest list, whatever those chips are set to.
+  // The Overview is the whole-wedding view: a ceremony picked on another tab
+  // must not silently shrink its numbers, and the per-ceremony breakdown there
+  // is a table of its own. Identical to the above when nothing is scoped, so
+  // the common case does one pass rather than two.
+  const guestTotalsAll = useMemo(
+    () => (guestEventScope.length === 0 ? guestTotals : computeGuestTotals(guests, totalsContext)),
+    [guests, guestEventScope, guestTotals, totalsContext]
+  );
 
   // The accommodation tiles show one unit as their headline and the other
   // underneath, so switching the toggle never hides a reading — it only
@@ -2118,9 +1765,8 @@ export default function Home() {
   // the seven rows. Search first, then the tile — both narrow, so a search
   // inside a focused list keeps working the way it reads.
   const focusedGuests = useMemo(
-    () => (guestFocus ? filteredGuests.filter((g) => matchesGuestFocus(g, guestFocus)) : filteredGuests),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [filteredGuests, guestFocus, assignments, assignmentsByGuest, membersByParty]
+    () => (guestFocus ? filteredGuests.filter((g) => matchesGuestFocus(g, guestFocus, placement)) : filteredGuests),
+    [filteredGuests, guestFocus, placement]
   );
   const pagedGuests = usePagedList(focusedGuests, PAGE_SIZE);
 
@@ -7103,115 +6749,5 @@ function Centered({ children }: { children: React.ReactNode }) {
     <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--color-bg)" }}>
       {children}
     </div>
-  );
-}
-
-// Sits in a collapsible's summary: folding a section away shouldn't also hide
-// how much is inside it.
-function SectionCount({ n }: { n: number }) {
-  return (
-    <span
-      style={{
-        fontSize: 11.5,
-        fontWeight: 600,
-        color: "var(--color-text-muted)",
-        background: "var(--color-surface-alt)",
-        border: "1px solid var(--color-border)",
-        borderRadius: 999,
-        padding: "1px 9px",
-        flexShrink: 0,
-      }}
-    >
-      {n}
-    </span>
-  );
-}
-
-// The heading over a row of tiles: what this row counts, the one caveat that
-// stops the numbers being read wrong, and whatever switches how they're
-// counted.
-function StatBand({ title, note, action }: { title: string; note: string; action?: React.ReactNode }) {
-  return (
-    <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
-      <span
-        style={{
-          fontSize: 12,
-          fontWeight: 600,
-          letterSpacing: 0.4,
-          textTransform: "uppercase",
-          color: "var(--color-text-muted)",
-        }}
-      >
-        {title}
-      </span>
-      <span style={{ fontSize: 12, color: "var(--color-text-faint)", flex: 1, minWidth: 220 }}>{note}</span>
-      {action}
-    </div>
-  );
-}
-
-const TILE_TONES: Record<string, string> = {
-  brand: "var(--color-primary)",
-  muted: "var(--color-text-muted)",
-  success: "var(--color-success-fg)",
-  warning: "var(--color-warning-fg)",
-  danger: "var(--color-danger-fg)",
-};
-
-// A number with its label. `sub` is the second reading of the same figure —
-// people against rows, say — and a tile with an `onClick` becomes the way
-// into the list it is counting, so the number is never a dead end.
-function Tile({
-  label,
-  value,
-  sub,
-  tone = "brand",
-  title,
-  onClick,
-  active,
-}: {
-  label: string;
-  value: number | string;
-  sub?: string;
-  tone?: keyof typeof TILE_TONES;
-  title?: string;
-  onClick?: () => void;
-  active?: boolean;
-}) {
-  const body = (
-    <>
-      <div style={{ fontSize: 26, fontWeight: 700, color: TILE_TONES[tone] || TILE_TONES.brand, fontFamily: "var(--font-heading)" }}>
-        {value}
-      </div>
-      <div style={{ fontSize: 12, color: "var(--color-text-muted)" }}>{label}</div>
-      {sub && <div style={{ fontSize: 11.5, color: "var(--color-text-faint)", marginTop: 2 }}>{sub}</div>}
-    </>
-  );
-  if (!onClick) {
-    return (
-      <div className="fade-in" style={card} title={title}>
-        {body}
-      </div>
-    );
-  }
-  return (
-    <button
-      type="button"
-      className="fade-in btn-anim"
-      title={title}
-      aria-pressed={!!active}
-      onClick={onClick}
-      style={{
-        ...card,
-        cursor: "pointer",
-        textAlign: "left",
-        font: "inherit",
-        color: "inherit",
-        borderColor: active ? "var(--color-primary)" : "var(--color-border)",
-        background: active ? "var(--color-accent-light)" : "var(--color-surface)",
-      }}
-    >
-      {body}
-    </button>
   );
 }
