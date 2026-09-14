@@ -1980,3 +1980,506 @@ video {
   border-radius: var(--radius-sm);
   padding: 4px 8px 8px;
 }
+
+/* ---------------------------------------------------------------------------
+   The sign-in screen
+   ---------------------------------------------------------------------------
+   The one page in this app that nobody has to be persuaded to look at, and the
+   first thing anyone sees — so it is the one place that spends on atmosphere.
+
+   The stage is the deep end of the brand gradient with four blurred orbs
+   drifting across it on long, prime-ish durations so they never fall into
+   step. It is all `filter: blur()` on a transform animation, which the
+   compositor handles without touching layout; nothing here reflows.
+
+   The card over it is two panels: the form, and a gradient panel carrying the
+   mark and what the deck is for. Below 860px the shell is one column and that
+   panel becomes a slim band above the form — decoration a phone scrolls past
+   to reach the password field is decoration that has stopped helping.
+   --------------------------------------------------------------------------- */
+.auth-stage {
+  position: relative;
+  min-height: 100vh;
+  /* svh rather than vh on a phone: with the browser's chrome showing, 100vh is
+     taller than the window and the card starts out clipped. */
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  overflow: hidden;
+  background:
+    /* Layers paint first-listed on top. The scrim is first because the card is
+       the same gradient family as the page behind it: without it the panel's
+       bottom corner dissolves into the background and the card stops reading
+       as an object sitting on something. */
+    linear-gradient(150deg, rgba(38, 8, 16, 0.5), rgba(18, 5, 11, 0.74)),
+    radial-gradient(1100px 620px at 12% 8%, rgba(232, 183, 58, 0.3), transparent 62%),
+    radial-gradient(900px 560px at 88% 92%, rgba(217, 119, 6, 0.34), transparent 58%),
+    var(--gradient-hero);
+}
+
+.auth-sky {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.auth-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(52px);
+  /* Promoted once, up front: an orb that only gets its layer when the
+     animation starts makes the first frame judder. */
+  will-change: transform;
+  animation: authDrift 26s ease-in-out infinite;
+}
+.auth-orb-1 {
+  width: 420px;
+  height: 420px;
+  top: -120px;
+  left: -90px;
+  background: rgba(232, 183, 58, 0.5);
+}
+.auth-orb-2 {
+  width: 360px;
+  height: 360px;
+  bottom: -110px;
+  right: -70px;
+  background: rgba(217, 74, 95, 0.55);
+  animation-duration: 31s;
+  animation-delay: -7s;
+}
+.auth-orb-3 {
+  width: 280px;
+  height: 280px;
+  top: 38%;
+  right: 16%;
+  background: rgba(255, 250, 247, 0.28);
+  animation-duration: 37s;
+  animation-delay: -15s;
+}
+.auth-orb-4 {
+  width: 320px;
+  height: 320px;
+  bottom: 6%;
+  left: 14%;
+  background: rgba(194, 65, 12, 0.45);
+  animation-duration: 23s;
+  animation-delay: -11s;
+}
+
+@keyframes authDrift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  33% {
+    transform: translate3d(34px, -38px, 0) scale(1.1);
+  }
+  66% {
+    transform: translate3d(-26px, 24px, 0) scale(0.93);
+  }
+}
+
+.auth-shell {
+  position: relative;
+  width: min(940px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  background: var(--color-surface);
+  border-radius: 24px;
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.auth-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  /* Centred, because the card's height comes from whichever panel is taller.
+     Signing in fills it; asking for a reset link is three rows, and left at
+     the top those three rows sit above a half-card of nothing. */
+  justify-content: center;
+  padding: clamp(24px, 3.4vw, 40px);
+}
+.auth-theme {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-family: var(--font-heading);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.2px;
+}
+.auth-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--color-accent-light);
+  color: var(--color-primary);
+  flex-shrink: 0;
+}
+.auth-title {
+  font-size: clamp(24px, 3.4vw, 30px);
+  margin: 18px 0 6px;
+  line-height: 1.15;
+}
+.auth-sub {
+  margin: 0 0 18px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--color-text-muted);
+}
+
+/* ---- the form ---- */
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.auth-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+.auth-input-wrap {
+  position: relative;
+  display: flex;
+}
+.auth-input {
+  width: 100%;
+  padding: 11px 13px;
+  border: 1.5px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface-alt);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: 14px;
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+.auth-input::placeholder {
+  color: var(--color-text-faint);
+}
+.auth-input:focus {
+  border-color: var(--color-primary);
+  background: var(--color-surface);
+}
+/* The four field states the design calls for. `ok` and `error` are set from
+   the form's own state, so a field turns green as soon as what is in it could
+   be an address, and red only once the server has actually refused it. */
+.auth-field[data-state="ok"] .auth-input {
+  border-color: var(--color-success-fg);
+}
+.auth-field[data-state="error"] .auth-input {
+  border-color: var(--color-danger-fg);
+}
+/* The page's focus ring is brand red, which over a green or red border reads
+   as two rings arguing. Tint it to match, so a focused field is one colour
+   saying one thing — and keep it an `outline`, which is the only ring that
+   survives a forced-colours mode. */
+.auth-field[data-state="ok"] .auth-input:focus-visible {
+  outline-color: var(--color-success-fg);
+}
+.auth-field[data-state="error"] .auth-input:focus-visible {
+  outline-color: var(--color-danger-fg);
+}
+.auth-field-mark {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.auth-field[data-state="ok"] .auth-field-mark {
+  color: var(--color-success-fg);
+}
+.auth-field[data-state="error"] .auth-field-mark {
+  color: var(--color-danger-fg);
+}
+/* Leaves room for the tick so a long address never runs under it. */
+.auth-field[data-state="ok"] .auth-input,
+.auth-field[data-state="error"] .auth-input {
+  padding-right: 36px;
+}
+
+.auth-btn,
+.auth-btn-alt {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: 10px;
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  overflow: hidden;
+}
+.auth-btn {
+  border: none;
+  background: var(--gradient-primary);
+  color: var(--color-on-primary);
+  box-shadow: var(--shadow-sm);
+}
+/* A light sweeping across the button on hover. Pure decoration, and the one
+   flourish on the primary action — it is the thing the whole screen is for. */
+.auth-btn::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 42%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+  transform: translateX(-160%);
+}
+.auth-btn:hover:not(:disabled)::after {
+  animation: authShine 720ms ease-out;
+}
+.auth-btn-alt {
+  border: 1.5px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+.auth-btn-alt:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: var(--color-surface-alt);
+}
+
+@keyframes authShine {
+  to {
+    transform: translateX(240%);
+  }
+}
+
+.auth-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0 14px;
+  font-size: 11.5px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--color-text-faint);
+}
+.auth-or::before,
+.auth-or::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--color-border);
+}
+
+.auth-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  color: var(--color-primary);
+  cursor: pointer;
+}
+.auth-link-muted {
+  color: var(--color-text-muted);
+}
+.auth-foot {
+  margin: 14px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--color-text-faint);
+}
+
+/* Each row arrives a beat after the one above it, top to bottom, so the form
+   assembles rather than appearing. `backwards` keeps row four invisible during
+   its delay instead of flashing in and back out. */
+.auth-rise {
+  animation: fadeSlideUp 460ms cubic-bezier(0.22, 0.8, 0.3, 1) backwards;
+  animation-delay: var(--rise-delay, 0ms);
+}
+
+/* ---- the gradient panel ---- */
+.auth-art {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+  padding: clamp(24px, 3vw, 34px);
+  background: var(--gradient-hero);
+  color: var(--color-on-primary);
+  overflow: hidden;
+}
+.auth-art::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  background: var(--sheen-gold);
+}
+.auth-art-copy h2 {
+  margin: 0 0 8px;
+  font-size: clamp(19px, 2.4vw, 23px);
+  line-height: 1.2;
+}
+.auth-art-copy p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: rgba(255, 250, 247, 0.82);
+}
+.auth-art-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.auth-art-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: rgba(255, 250, 247, 0.92);
+}
+.auth-art-list svg {
+  flex-shrink: 0;
+  padding: 6px;
+  border-radius: 9px;
+  background: rgba(255, 250, 247, 0.16);
+  box-sizing: content-box;
+}
+.auth-art-scene {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: authFloat 7s ease-in-out infinite;
+  will-change: transform;
+}
+.auth-art-scene svg {
+  width: min(262px, 100%);
+  height: auto;
+}
+@keyframes authFloat {
+  0%,
+  100% {
+    transform: translateY(-6px);
+  }
+  50% {
+    transform: translateY(6px);
+  }
+}
+/* The confetti around the invitation. Each dot keeps its own rhythm so they
+   twinkle rather than blink together. */
+.auth-spark {
+  animation: authTwinkle 3.4s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.auth-spark-2 {
+  animation-duration: 4.6s;
+  animation-delay: -1.2s;
+}
+.auth-spark-3 {
+  animation-duration: 5.3s;
+  animation-delay: -2.6s;
+}
+.auth-spark-4 {
+  animation-duration: 4.1s;
+  animation-delay: -3.4s;
+}
+@keyframes authTwinkle {
+  0%,
+  100% {
+    opacity: 0.3;
+    transform: scale(0.75);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* The notice a session-expiry redirect leaves behind. */
+.auth-notice {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--color-warning-bg);
+  color: var(--color-warning-fg);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.auth-message {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin-top: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+@media (max-width: 860px) {
+  .auth-shell {
+    grid-template-columns: 1fr;
+    border-radius: 20px;
+  }
+  /* Above the form, and only the mark and the line that says what this is:
+     the scene and the feature list are worth their room on a laptop and worth
+     none of it above a password field on a phone. */
+  .auth-art {
+    order: -1;
+    padding: 18px 20px;
+  }
+  .auth-art-scene,
+  .auth-art-list {
+    display: none;
+  }
+  .auth-art-copy h2 {
+    font-size: 18px;
+  }
+}
+@media (max-width: 420px) {
+  .auth-stage {
+    padding: 14px 12px;
+  }
+  .auth-panel {
+    padding: 20px 18px 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-orb,
+  .auth-art-scene,
+  .auth-spark,
+  .auth-rise,
+  .auth-btn::after,
+  .auth-btn:hover:not(:disabled)::after {
+    animation: none;
+  }
+}

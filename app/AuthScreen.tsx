@@ -3,39 +3,40 @@
 import React, { useState } from "react";
 import {
   AlertCircle,
+  BedDouble,
+  Car,
   CheckCircle2,
   Clock3,
   HeartHandshake,
   KeyRound,
   Loader2,
   Mail,
-  Sparkles,
+  Users,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
-import { btn, btnGhost, card, input } from "../lib/ui";
 import ThemeToggle from "./ThemeToggle";
 import PasswordField from "./PasswordField";
-import {
-  MIN_PASSWORD_LENGTH,
-  describeWeakPassword,
-  rememberWeakPassword,
-  weakPasswordReasons,
-} from "../lib/passwordPolicy";
+import { describeWeakPassword, rememberWeakPassword, weakPasswordReasons } from "../lib/passwordPolicy";
 
-// Three ways in, all landing on the same Supabase session:
+// Two ways in, both landing on the same Supabase session:
 //
-//   Google        one tap, no password to remember. Needs the Google provider
-//                 switched on in the Supabase dashboard (Authentication →
-//                 Providers) with this app's origin in the redirect allowlist.
-//   Email +       the ordinary account. Sign up sends a confirmation mail if
-//   password      the project has email confirmation on; sign-in is immediate.
-//   Magic link    kept because it is how everyone got in before passwords
-//                 existed — nobody is locked out by this change.
+//   Google        one tap, no password to remember, and it creates the account
+//                 on first use. Needs the Google provider switched on in the
+//                 Supabase dashboard (Authentication → Providers) with this
+//                 app's origin in the redirect allowlist.
+//   Email +       the ordinary account, for anyone who already has one.
+//   password      "Forgot your password?" is how they set a new one.
 //
-// Which one someone used doesn't matter afterwards: an event is shared to an
-// email address, and Supabase keys the account on that same address.
+// There is deliberately no sign-up form and no emailed sign-in link here.
+// An account arrives through Google, and an event arrives by being shared to
+// the address behind it — Supabase keys the account on that same address, so
+// which route someone took stops mattering the moment they are in.
 
-type Mode = "signin" | "signup" | "reset";
+type Mode = "signin" | "reset";
+
+// Enough to tell "could be an address" from "is still being typed". The
+// server is the real judge; this only decides when the field turns green.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function redirectOrigin() {
   return typeof window !== "undefined" ? window.location.origin : undefined;
@@ -45,16 +46,28 @@ export default function AuthScreen({ signedOutReason }: { signedOutReason?: stri
   const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [passwordOk, setPasswordOk] = useState(false);
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState<null | "google" | "password" | "magic" | "reset">(null);
+  const [busy, setBusy] = useState<null | "google" | "password" | "reset">(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Set only once the server has actually refused the pair, so a field turns
+  // red for a wrong password rather than for a half-typed one.
+  const [refused, setRefused] = useState(false);
 
   function reset(next: Mode) {
     setMode(next);
     setError(null);
     setNotice(null);
+    setRefused(false);
+  }
+
+  function editEmail(v: string) {
+    setEmail(v);
+    setRefused(false);
+  }
+
+  function editPassword(v: string) {
+    setPassword(v);
+    setRefused(false);
   }
 
   async function signInWithGoogle() {
@@ -83,32 +96,15 @@ export default function AuthScreen({ signedOutReason }: { signedOutReason?: stri
     e.preventDefault();
     setError(null);
     setNotice(null);
+    setRefused(false);
     setBusy("password");
     try {
-      if (mode === "signup") {
-        const { data, error } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: {
-            emailRedirectTo: redirectOrigin(),
-            data: { display_name: name.trim() || null },
-          },
-        });
-        if (error) throw error;
-        // With email confirmation on, Supabase returns a user but no session.
-        if (!data.session) {
-          setNotice(`Account created. Check ${email.trim()} for the confirmation link, then sign in.`);
-          setMode("signin");
-          setPassword("");
-        }
-      } else {
-        const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-        if (error) throw error;
-        // A password that no longer meets the project's rules still signs in —
-        // Supabase reports it alongside the session rather than refusing. This
-        // screen is about to unmount, so the nudge is left for the app to raise.
-        if (data.weakPassword?.reasons?.length) rememberWeakPassword(data.weakPassword.reasons);
-      }
+      const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+      if (error) throw error;
+      // A password that no longer meets the project's rules still signs in —
+      // Supabase reports it alongside the session rather than refusing. This
+      // screen is about to unmount, so the nudge is left for the app to raise.
+      if (data.weakPassword?.reasons?.length) rememberWeakPassword(data.weakPassword.reasons);
     } catch (err: any) {
       // The server has the last word on password strength, and it explains
       // itself better than "weak password" does.
@@ -118,31 +114,17 @@ export default function AuthScreen({ signedOutReason }: { signedOutReason?: stri
         return;
       }
       const raw = err?.message || String(err);
-      setError(
-        raw.toLowerCase().includes("invalid login credentials")
-          ? "That email and password don't match. If you've only ever used a sign-in link, set a password with “Forgot your password?”."
-          : raw
-      );
+      if (raw.toLowerCase().includes("invalid login credentials")) {
+        setRefused(true);
+        setError(
+          "That email and password don't match. If you've only ever signed in with Google, use the button above — or set a password with “Forgot your password?”."
+        );
+        return;
+      }
+      setError(raw);
     } finally {
       setBusy(null);
     }
-  }
-
-  async function sendMagicLink() {
-    setError(null);
-    setNotice(null);
-    if (!email.trim()) {
-      setError("Enter your email address first");
-      return;
-    }
-    setBusy("magic");
-    const { error } = await supabase.auth.signInWithOtp({
-      email: email.trim(),
-      options: { emailRedirectTo: redirectOrigin() },
-    });
-    setBusy(null);
-    if (error) setError(error.message);
-    else setNotice(`Check ${email.trim()} for a sign-in link.`);
   }
 
   async function sendPasswordReset(e: React.FormEvent) {
@@ -158,220 +140,222 @@ export default function AuthScreen({ signedOutReason }: { signedOutReason?: stri
     else setNotice(`Check ${email.trim()} for a link to set a new password.`);
   }
 
-  const tab: React.CSSProperties = {
-    flex: 1,
-    padding: "7px 10px",
-    borderRadius: "var(--radius-sm)",
-    border: "none",
-    background: "transparent",
-    color: "var(--color-text-muted)",
-    fontSize: 13,
-    fontWeight: 600,
-    cursor: "pointer",
-  };
-  const tabActive: React.CSSProperties = {
-    ...tab,
-    background: "var(--color-surface)",
-    color: "var(--color-text)",
-    boxShadow: "var(--shadow-sm)",
-  };
+  const resetting = mode === "reset";
+  const emailState = refused ? "error" : EMAIL_RE.test(email.trim()) ? "ok" : undefined;
 
   return (
-    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--color-bg)", padding: 20 }}>
-      <div className="scale-in" style={{ ...card, width: 380, maxWidth: "100%", position: "relative" }}>
-        <div style={{ position: "absolute", top: 12, right: 12 }}>
-          <ThemeToggle compact />
-        </div>
-        <div style={{ textAlign: "center" }}>
-          <div
-            style={{
-              width: 52,
-              height: 52,
-              borderRadius: "50%",
-              background: "var(--color-accent-light)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              margin: "0 auto 14px",
-            }}
-          >
-            <HeartHandshake size={26} color="var(--color-primary)" />
+    <div className="auth-stage">
+      <div className="auth-sky" aria-hidden="true">
+        <span className="auth-orb auth-orb-1" />
+        <span className="auth-orb auth-orb-2" />
+        <span className="auth-orb auth-orb-3" />
+        <span className="auth-orb auth-orb-4" />
+      </div>
+
+      <div className="auth-shell scale-in">
+        <div className="auth-panel">
+          <div className="auth-theme">
+            <ThemeToggle compact />
           </div>
-          <h1 style={{ fontSize: 21, marginTop: 0, marginBottom: 6 }}>Wedding Command Deck</h1>
-          <p style={{ color: "var(--color-text-muted)", fontSize: 13.5, marginTop: 0 }}>
-            {mode === "reset"
-              ? "We'll email you a link to set a new password."
-              : mode === "signup"
-                ? "Create an account, then start your event or open one you've been invited to."
-                : "Sign in to your wedding, or to one that's been shared with you."}
-          </p>
-        </div>
 
-        {signedOutReason && (
-          <div
-            role="status"
-            className="fade-slide-down"
-            style={{
-              display: "flex",
-              gap: 8,
-              alignItems: "flex-start",
-              background: "var(--color-warning-bg)",
-              color: "var(--color-warning-fg)",
-              padding: "10px 12px",
-              borderRadius: "var(--radius-sm)",
-              fontSize: 13,
-              lineHeight: 1.5,
-              margin: "16px 0 0",
-              // The sign-in options follow immediately; without this the notice
-              // butts straight into the Google button.
-              marginBottom: 16,
-            }}
-          >
-            <Clock3 size={15} style={{ marginTop: 1, flexShrink: 0 }} />
-            <span>{signedOutReason}</span>
-          </div>
-        )}
-
-        {mode !== "reset" && (
-          <>
-            <button
-              type="button"
-              className="btn-anim"
-              onClick={signInWithGoogle}
-              disabled={busy !== null}
-              style={{
-                ...btnGhost,
-                width: "100%",
-                justifyContent: "center",
-                color: "var(--color-text)",
-                borderColor: "var(--color-border)",
-                padding: "10px 14px",
-              }}
-            >
-              {busy === "google" ? <Loader2 size={16} className="spin" /> : <GoogleMark />}
-              Continue with Google
-            </button>
-
-            <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "16px 0 14px" }}>
-              <span style={{ height: 1, background: "var(--color-border)", flex: 1 }} />
-              <span style={{ fontSize: 11.5, color: "var(--color-text-faint)", textTransform: "uppercase", letterSpacing: 0.5 }}>or</span>
-              <span style={{ height: 1, background: "var(--color-border)", flex: 1 }} />
-            </div>
-
-            <div style={{ display: "flex", gap: 4, background: "var(--color-surface-alt)", border: "1px solid var(--color-border)", padding: 4, borderRadius: "var(--radius-sm)", marginBottom: 14 }}>
-              <button type="button" style={mode === "signin" ? tabActive : tab} onClick={() => reset("signin")}>
-                Sign in
-              </button>
-              <button type="button" style={mode === "signup" ? tabActive : tab} onClick={() => reset("signup")}>
-                Create account
-              </button>
-            </div>
-          </>
-        )}
-
-        <form
-          onSubmit={mode === "reset" ? sendPasswordReset : submitPassword}
-          style={{ display: "flex", flexDirection: "column", gap: 10 }}
-        >
-          {mode === "signup" && (
-            <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-              <span style={{ fontSize: 12, color: "var(--color-text-muted)" }}>Your name</span>
-              <input
-                style={input}
-                autoComplete="name"
-                placeholder="e.g. Subhadip Dutta"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
-          )}
-
-          <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-            <span style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 5 }}>
-              <Mail size={13} /> Email
+          <div className="auth-brand auth-rise">
+            <span className="auth-brand-mark">
+              <HeartHandshake size={18} />
             </span>
-            <input
-              style={input}
-              type="email"
-              required
-              autoComplete="email"
-              // An address is not prose: the red squiggle under every one of them
-              // is noise, and on a phone autocapitalise turns "s" into "S".
-              spellCheck={false}
-              autoCapitalize="none"
-              placeholder="you@email.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </label>
+            Wedding Command Deck
+          </div>
 
-          {mode !== "reset" && (
-            // Signing in is not the moment to grade someone's existing
-            // password, so the checklist is only shown while creating one.
-            <PasswordField
-              label="Password"
-              value={password}
-              onChange={setPassword}
-              onValidityChange={setPasswordOk}
-              showRules={mode === "signup"}
-              autoComplete={mode === "signup" ? "new-password" : "current-password"}
-              placeholder={mode === "signup" ? `At least ${MIN_PASSWORD_LENGTH} characters` : "••••••••"}
-            />
+          <h1 className="auth-title auth-rise" style={{ "--rise-delay": "60ms" } as React.CSSProperties}>
+            {resetting ? "Reset password" : "Sign in"}
+          </h1>
+          <p className="auth-sub auth-rise" style={{ "--rise-delay": "100ms" } as React.CSSProperties}>
+            {resetting
+              ? "We'll email you a link to set a new one."
+              : "Welcome back. Open your wedding, or one that's been shared with you."}
+          </p>
+
+          {signedOutReason && (
+            <div role="status" className="auth-notice fade-slide-down">
+              <Clock3 size={15} style={{ marginTop: 1, flexShrink: 0 }} />
+              <span>{signedOutReason}</span>
+            </div>
           )}
 
-          <button
-            className="btn-anim"
-            style={{ ...btn, justifyContent: "center", marginTop: 2 }}
-            type="submit"
-            disabled={busy !== null || (mode === "signup" && !passwordOk)}
-          >
-            {busy === "password" || busy === "reset" ? <Loader2 size={14} className="spin" /> : <KeyRound size={14} />}
-            {mode === "reset" ? "Email me a reset link" : mode === "signup" ? "Create account" : "Sign in"}
-          </button>
-        </form>
+          {!resetting && (
+            <>
+              <button
+                type="button"
+                className="auth-btn-alt btn-anim auth-rise"
+                style={{ "--rise-delay": "140ms" } as React.CSSProperties}
+                onClick={signInWithGoogle}
+                disabled={busy !== null}
+              >
+                {busy === "google" ? <Loader2 size={16} className="spin" /> : <GoogleMark />}
+                Continue with Google
+              </button>
+              <div className="auth-or auth-rise" style={{ "--rise-delay": "180ms" } as React.CSSProperties}>
+                or
+              </div>
+            </>
+          )}
 
-        {mode !== "reset" && (
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+          <form className="auth-form" onSubmit={resetting ? sendPasswordReset : submitPassword}>
+            <label
+              className="auth-field auth-rise"
+              data-state={emailState}
+              style={{ "--rise-delay": "220ms" } as React.CSSProperties}
+            >
+              <span className="auth-label">
+                <Mail size={13} /> Email
+              </span>
+              <span className="auth-input-wrap">
+                <input
+                  className="auth-input"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  // An address is not prose: the red squiggle under every one of
+                  // them is noise, and on a phone autocapitalise turns "s" into "S".
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  placeholder="you@email.com"
+                  value={email}
+                  onChange={(e) => editEmail(e.target.value)}
+                />
+                {emailState === "ok" && <CheckCircle2 className="auth-field-mark" size={15} aria-hidden="true" />}
+                {emailState === "error" && <AlertCircle className="auth-field-mark" size={15} aria-hidden="true" />}
+              </span>
+            </label>
+
+            {!resetting && (
+              <div
+                className="auth-field auth-rise"
+                data-state={refused ? "error" : undefined}
+                style={{ "--rise-delay": "260ms" } as React.CSSProperties}
+              >
+                {/* Signing in is not the moment to grade someone's existing
+                    password, so the checklist stays off here. */}
+                <PasswordField
+                  label="Password"
+                  className="auth-input"
+                  value={password}
+                  onChange={editPassword}
+                  showRules={false}
+                  autoComplete="current-password"
+                  placeholder="••••••••"
+                />
+              </div>
+            )}
+
             <button
-              type="button"
-              onClick={sendMagicLink}
+              className="auth-btn btn-anim auth-rise"
+              style={{ "--rise-delay": "300ms" } as React.CSSProperties}
+              type="submit"
               disabled={busy !== null}
-              style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: "var(--color-primary)", fontSize: 12.5, display: "inline-flex", alignItems: "center", gap: 5 }}
             >
-              {busy === "magic" ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />} Email me a sign-in link
+              {busy === "password" || busy === "reset" ? <Loader2 size={15} className="spin" /> : <KeyRound size={15} />}
+              {resetting ? "Email me a reset link" : "Sign in"}
             </button>
-            <button
-              type="button"
-              onClick={() => reset("reset")}
-              style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: "var(--color-text-muted)", fontSize: 12.5 }}
-            >
-              Forgot your password?
-            </button>
-          </div>
-        )}
+          </form>
 
-        {mode === "reset" && (
-          <button
-            type="button"
-            onClick={() => reset("signin")}
-            style={{ background: "none", border: "none", padding: 0, marginTop: 12, cursor: "pointer", color: "var(--color-primary)", fontSize: 12.5 }}
+          <div
+            className="auth-rise"
+            style={{ "--rise-delay": "340ms", marginTop: 12 } as React.CSSProperties}
           >
-            ← Back to sign in
-          </button>
-        )}
+            {resetting ? (
+              <button type="button" className="auth-link" onClick={() => reset("signin")}>
+                ← Back to sign in
+              </button>
+            ) : (
+              <button type="button" className="auth-link auth-link-muted" onClick={() => reset("reset")}>
+                Forgot your password?
+              </button>
+            )}
+          </div>
 
-        {notice && (
-          <div style={{ marginTop: 14, fontSize: 13, color: "var(--color-success-fg)", display: "flex", gap: 6, alignItems: "flex-start" }}>
-            <CheckCircle2 size={14} style={{ marginTop: 1, flexShrink: 0 }} /> {notice}
+          {notice && (
+            <div className="auth-message" style={{ color: "var(--color-success-fg)" }}>
+              <CheckCircle2 size={14} style={{ marginTop: 1, flexShrink: 0 }} /> {notice}
+            </div>
+          )}
+          {error && (
+            <div role="alert" className="auth-message" style={{ color: "var(--color-danger-fg)" }}>
+              <AlertCircle size={14} style={{ marginTop: 1, flexShrink: 0 }} /> {error}
+            </div>
+          )}
+
+          {!resetting && (
+            <p className="auth-foot auth-rise" style={{ "--rise-delay": "380ms" } as React.CSSProperties}>
+              First time here? Continue with Google — it makes your account as you go. An event someone has shared with
+              you is waiting the moment you sign in with that address.
+            </p>
+          )}
+        </div>
+
+        <aside className="auth-art">
+          <div className="auth-art-copy">
+            <h2>Everything the wedding needs, on one deck.</h2>
+            <p>Rooms, guests, vendors and cabs — kept in one place and shared with whoever is helping.</p>
           </div>
-        )}
-        {error && (
-          <div style={{ marginTop: 14, fontSize: 13, color: "var(--color-danger-fg)", display: "flex", gap: 6, alignItems: "flex-start" }}>
-            <AlertCircle size={14} style={{ marginTop: 1, flexShrink: 0 }} /> {error}
+
+          <div className="auth-art-scene" aria-hidden="true">
+            <InvitationScene />
           </div>
-        )}
+
+          <ul className="auth-art-list">
+            <li>
+              <BedDouble size={15} /> Every room, and who is in it
+            </li>
+            <li>
+              <Users size={15} /> Who has replied, and who hasn&apos;t
+            </li>
+            <li>
+              <Car size={15} /> Cabs from the airport, dispatched for you
+            </li>
+          </ul>
+        </aside>
       </div>
     </div>
+  );
+}
+
+// The card on the gradient panel: an invitation, two rings and some confetti.
+// Drawn here rather than fetched — it is the only image on the first screen
+// anyone sees, and an inline SVG costs no request and scales to any panel.
+function InvitationScene() {
+  return (
+    <svg viewBox="0 0 240 200" fill="none" aria-hidden="true">
+      <circle cx="120" cy="96" r="76" fill="rgba(255,250,247,0.10)" />
+      <circle cx="120" cy="96" r="54" fill="rgba(255,250,247,0.08)" />
+
+      <g transform="rotate(-6 120 100)">
+        <rect x="74" y="40" width="92" height="120" rx="13" fill="rgba(255,250,247,0.96)" />
+        <rect x="80" y="46" width="80" height="108" rx="9" fill="none" stroke="rgba(168,29,46,0.22)" />
+        {/* the seal */}
+        <path
+          d="M120 88c-8.4-5.6-15-10.6-15-17a7.6 7.6 0 0 1 15-3.4A7.6 7.6 0 0 1 135 71c0 6.4-6.6 11.4-15 17z"
+          fill="#c2410c"
+        />
+        {/* what's written on it */}
+        <rect x="94" y="100" width="52" height="5" rx="2.5" fill="rgba(168,29,46,0.30)" />
+        <rect x="102" y="112" width="36" height="4" rx="2" fill="rgba(168,29,46,0.18)" />
+        <rect x="98" y="122" width="44" height="4" rx="2" fill="rgba(168,29,46,0.18)" />
+        <rect x="104" y="136" width="32" height="12" rx="6" fill="rgba(232,183,58,0.55)" />
+      </g>
+
+      {/* the rings */}
+      <circle cx="158" cy="150" r="15" stroke="#e8b73a" strokeWidth="4" />
+      <circle cx="176" cy="156" r="13" stroke="rgba(232,183,58,0.75)" strokeWidth="3.5" />
+
+      {/* confetti */}
+      <g fill="rgba(255,250,247,0.9)">
+        <path className="auth-spark" d="M46 52 48 58 54 60 48 62 46 68 44 62 38 60 44 58Z" />
+        <path className="auth-spark auth-spark-2" d="M196 44 198 50 204 52 198 54 196 60 194 54 188 52 194 50Z" />
+        <circle className="auth-spark auth-spark-3" cx="54" cy="128" r="4" />
+        <circle className="auth-spark auth-spark-4" cx="186" cy="102" r="3" />
+        <circle className="auth-spark auth-spark-2" cx="70" cy="22" r="2.5" />
+      </g>
+    </svg>
   );
 }
 

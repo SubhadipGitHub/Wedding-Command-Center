@@ -21,6 +21,7 @@ export default function PasswordField({
   placeholder,
   showRules = true,
   required = true,
+  className,
 }: {
   label: string;
   value: string;
@@ -30,6 +31,12 @@ export default function PasswordField({
   placeholder?: string;
   showRules?: boolean;
   required?: boolean;
+  // Swaps the shared `input` look for a caller's own class. The sign-in screen
+  // styles its fields in a stylesheet so they can carry focus and error
+  // states; an inline style would win over any rule it wrote, so the two have
+  // to be alternatives rather than layers. Everywhere else leaves this unset
+  // and gets the deck's ordinary input.
+  className?: string;
 }) {
   const [visible, setVisible] = useState(false);
   const listId = useId();
@@ -54,7 +61,8 @@ export default function PasswordField({
       </span>
       <div style={{ position: "relative", display: "flex" }}>
         <input
-          style={{ ...input, width: "100%", paddingRight: 38 }}
+          className={className}
+          style={className ? { width: "100%", paddingRight: 38 } : { ...input, width: "100%", paddingRight: 38 }}
           type={visible ? "text" : "password"}
           required={required}
           autoComplete={autoComplete}
