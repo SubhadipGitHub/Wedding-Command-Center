@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertCircle,
   BedDouble,
@@ -17,6 +17,7 @@ import { supabase } from "../lib/supabaseClient";
 import ThemeToggle from "./ThemeToggle";
 import PasswordField from "./PasswordField";
 import { describeWeakPassword, rememberWeakPassword, weakPasswordReasons } from "../lib/passwordPolicy";
+import { MIN_AGE, readAgeAck, writeAgeAck } from "../lib/ageGate";
 
 // Two ways in, both landing on the same Supabase session:
 //
@@ -31,6 +32,12 @@ import { describeWeakPassword, rememberWeakPassword, weakPasswordReasons } from 
 // An account arrives through Google, and an event arrives by being shared to
 // the address behind it — Supabase keys the account on that same address, so
 // which route someone took stops mattering the moment they are in.
+//
+// Which makes "Continue with Google" the one place an account is *created*,
+// and therefore the one place the age declaration sits (lib/ageGate.ts). It is
+// asked once per browser and remembered, so it is a first-visit checkbox
+// rather than a toll on every sign-in. Password sign-in is not gated: it
+// cannot create an account, so there is nobody new behind it to ask.
 
 type Mode = "signin" | "reset";
 
@@ -52,6 +59,21 @@ export default function AuthScreen({ signedOutReason }: { signedOutReason?: stri
   // Set only once the server has actually refused the pair, so a field turns
   // red for a wrong password rather than for a half-typed one.
   const [refused, setRefused] = useState(false);
+  // Whether this browser has declared its age before. Starts false on both the
+  // server and the first client render — reading storage during render is the
+  // hydration mismatch lib/sticky.ts documents — and the effect below corrects
+  // it a frame later, before anyone has had time to click anything.
+  const [ageAcked, setAgeAcked] = useState(false);
+  // The checkbox itself, for a browser that has not declared yet.
+  const [ageChecked, setAgeChecked] = useState(false);
+
+  useEffect(() => {
+    if (readAgeAck()) setAgeAcked(true);
+  }, []);
+
+  // Anyone who already declared on this browser is through; everyone else has
+  // to tick the box first.
+  const mayCreateAccount = ageAcked || ageChecked;
 
   function reset(next: Mode) {
     setMode(next);
@@ -73,6 +95,18 @@ export default function AuthScreen({ signedOutReason }: { signedOutReason?: stri
   async function signInWithGoogle() {
     setError(null);
     setNotice(null);
+    // The button is disabled without this, so reaching here means something
+    // drove the handler directly. Refuse rather than trust the disabled attr.
+    if (!mayCreateAccount) {
+      setError(`Please confirm you are ${MIN_AGE} or older before continuing.`);
+      return;
+    }
+    // Recorded before the redirect, not after: on success the browser leaves
+    // this page and never comes back to run the line that would have saved it.
+    if (!ageAcked) {
+      writeAgeAck();
+      setAgeAcked(true);
+    }
     setBusy("google");
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
@@ -181,6 +215,34 @@ export default function AuthScreen({ signedOutReason }: { signedOutReason?: stri
             </div>
           )}
 
+          {!resetting && !ageAcked && (
+            <label
+              className="auth-rise"
+              style={{
+                "--rise-delay": "120ms",
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 9,
+                margin: "0 0 12px",
+                fontSize: 13,
+                lineHeight: 1.5,
+                color: "var(--color-text-muted)",
+                cursor: "pointer",
+              } as React.CSSProperties}
+            >
+              <input
+                type="checkbox"
+                checked={ageChecked}
+                onChange={(e) => setAgeChecked(e.target.checked)}
+                style={{ marginTop: 2, flexShrink: 0 }}
+              />
+              <span>
+                I confirm I am {MIN_AGE} or older. This deck is for the people organising a wedding —
+                guests and drivers do not need an account.
+              </span>
+            </label>
+          )}
+
           {!resetting && (
             <>
               <button
@@ -188,11 +250,20 @@ export default function AuthScreen({ signedOutReason }: { signedOutReason?: stri
                 className="auth-btn-alt btn-anim auth-rise"
                 style={{ "--rise-delay": "140ms" } as React.CSSProperties}
                 onClick={signInWithGoogle}
-                disabled={busy !== null}
+                disabled={busy !== null || !mayCreateAccount}
+                aria-describedby={mayCreateAccount ? undefined : "age-gate-hint"}
               >
                 {busy === "google" ? <Loader2 size={16} className="spin" /> : <GoogleMark />}
                 Continue with Google
               </button>
+              {!mayCreateAccount && (
+                <p
+                  id="age-gate-hint"
+                  style={{ fontSize: 12.5, color: "var(--color-text-faint)", margin: "8px 0 0", lineHeight: 1.5 }}
+                >
+                  Tick the box above to continue with Google — it is what creates the account.
+                </p>
+              )}
               <div className="auth-or auth-rise" style={{ "--rise-delay": "180ms" } as React.CSSProperties}>
                 or
               </div>
