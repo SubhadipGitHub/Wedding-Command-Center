@@ -11,10 +11,9 @@ evidence rather than an absence of work, and so nobody re-opens them next quarte
 Nothing here is legal advice, and none of it has been through a lawyer. The
 same banner already sits at the top of `/privacy` and `/terms`.
 
-The changes below typecheck (`npx tsc --noEmit`, clean) and build
-(`npm run build`, all 12 routes). The app was not run against a live Supabase
-project, so the age gate's rendering was checked by build output rather than by
-clicking it.
+The changes below typecheck (`npx tsc --noEmit`, clean), build (`npm run build`,
+all 12 routes), and were then driven in a real browser against a local
+production server — see *Verification* at the bottom for what that showed.
 
 ---
 
@@ -220,3 +219,38 @@ nothing would be the worse document:
 | `app/terms/page.tsx` | new §5 copyright complaints; §5–7 renumbered to §6–8; `UPDATED` moved |
 | `app/layout.tsx` | comment recording that the fonts are already self-hosted |
 | `COMPLIANCE.md` | new — this file |
+
+---
+
+## Verification
+
+`npx tsc --noEmit` clean. `npm run build` succeeds across all 12 routes.
+
+The age gate was then exercised in headless Chromium against `next start`, not
+just read in the source:
+
+| | checkbox shown | Google button | hint shown |
+|---|---|---|---|
+| first visit | yes | **disabled** | yes |
+| after ticking | yes | enabled | no |
+| return visit, declaration stored | **no** | enabled | — |
+
+So the gate blocks the account-creating path on a first visit, releases it on
+the declaration, and does not re-ask a browser that has already answered.
+
+**The same run re-checked the font finding the hard way.** Every outbound
+request the browser made while loading the sign-in screen was recorded. The
+complete list of hosts contacted:
+
+```
+127.0.0.1:3210
+```
+
+One host — the app's own. No `fonts.googleapis.com`, no `fonts.gstatic.com`.
+This is the claim in §2 confirmed at runtime rather than inferred from build
+artifacts. (Gravatar and OSM are absent here only because they load inside the
+signed-in deck and the map, not on the sign-in screen; §2 still stands.)
+
+Not covered: the app was never pointed at a live Supabase project, so nothing
+past the sign-in screen was exercised — which is fine, because nothing past it
+was changed.
