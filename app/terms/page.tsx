@@ -12,8 +12,23 @@ import { PageShell, ReviewNotice, Section } from "../components/PageShell";
 // The clauses that do matter are the ones about who owns the guest data (the
 // family, not this software), what a personal link is and is not, and that
 // there is no warranty behind any of it.
+//
+// Section 5 is the exception to "leave out what does not attach". People do
+// put other people's material into this app — a ceremony's hero image, a
+// driver's photograph — so there is a real, if small, chance of a copyright
+// complaint, and somewhere to send one costs nothing. What it is NOT is DMCA
+// safe harbour: that needs a designated agent registered with the U.S.
+// Copyright Office, which is a filing and a fee, not a code change. The
+// section says so rather than implying a protection nobody has applied for.
+// See COMPLIANCE.md for what registering would involve.
 
-const UPDATED = "2026-09-14";
+const UPDATED = "2026-09-19";
+
+// Where a copyright complaint goes. Set COPYRIGHT_CONTACT to the address the
+// family actually reads; the fallback is the same placeholder the push route
+// uses, and it is a placeholder on purpose — a made-up address here would be
+// worse than none, because it would look like somewhere a notice had been sent.
+const COPYRIGHT_CONTACT = process.env.COPYRIGHT_CONTACT || process.env.PUSH_CONTACT?.replace(/^mailto:/, "") || null;
 
 export const metadata: Metadata = {
   title: "Terms of Service — Wedding Command Deck",
@@ -105,7 +120,50 @@ export default function TermsPage() {
         </p>
       </Section>
 
-      <Section title="5. What it doesn't promise">
+      <Section title="5. Copyright complaints">
+        <p>
+          Most of what is in here is the family&apos;s own — their guest list, their bookings, their
+          notes. Two things are not necessarily: the banner image on a ceremony, and a driver&apos;s
+          profile photograph. Both are put there by a person, and a person can put up something that
+          is not theirs to put up.
+        </p>
+        <p>
+          If something here is your copyrighted work and it is here without your permission, write to{" "}
+          {COPYRIGHT_CONTACT ? (
+            <a href={`mailto:${COPYRIGHT_CONTACT}`}>{COPYRIGHT_CONTACT}</a>
+          ) : (
+            <em>the family running the event</em>
+          )}{" "}
+          and tell us:
+        </p>
+        <ul>
+          <li>what the work is, and where it is in this app — the page, and which image;</li>
+          <li>that you own it, or are authorised to act for whoever does;</li>
+          <li>how to reach you;</li>
+          <li>
+            that you believe in good faith the use was not authorised by the owner, their agent or the
+            law.
+          </li>
+        </ul>
+        <p>
+          There is no ticketing system and no review board behind this: it is a family with a database.
+          A complaint that looks genuine gets the image taken down, and the person who uploaded it told
+          why. If they believe it was theirs to upload, they can say so and we will put you two in touch
+          rather than adjudicate it.
+        </p>
+        <p>
+          <strong>
+            This is not a DMCA safe-harbour procedure, and no designated agent has been registered for
+            it.
+          </strong>{" "}
+          Registering one is a filing with the U.S. Copyright Office, which this software cannot do on
+          anyone&apos;s behalf. If this app is ever run as a public service rather than for one private
+          wedding, register an agent first and replace this section — until then it is a takedown
+          address, offered because it is the right thing to have, not a statutory shield.
+        </p>
+      </Section>
+
+      <Section title="6. What it doesn't promise">
         <p>
           This app is provided as it is, with no warranty of any kind. It is not promised to be
           available, correct, or free of faults. In particular it is <strong>not</strong> a safety
@@ -120,14 +178,14 @@ export default function TermsPage() {
         </p>
       </Section>
 
-      <Section title="6. Things outside it">
+      <Section title="7. Things outside it">
         <p>
           Maps, notifications and sign-in involve other services, each with their own terms — they are
           named in the <Link href="/privacy">Privacy Policy</Link>. What they do is theirs, not ours.
         </p>
       </Section>
 
-      <Section title="7. Changes">
+      <Section title="8. Changes">
         <p>
           These terms can change; the date at the top moves when they do. Carrying on using the app
           after that means the new version applies.

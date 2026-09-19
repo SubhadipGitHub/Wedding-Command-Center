@@ -3,6 +3,22 @@ import { Fraunces, Inter } from "next/font/google";
 import "./globals.css";
 import { THEME_INIT_SCRIPT } from "../lib/theme";
 
+// These two are self-hosted, despite the import path saying "google".
+//
+// Worth being explicit about, because "fonts.googleapis.com in the <head>" is
+// the first thing a privacy review looks for and this line reads like it. What
+// `next/font/google` actually does is fetch the font files once at *build*
+// time, emit them into the app's own static output, and write a local
+// @font-face block. No visitor's browser ever contacts Google, no visitor's IP
+// or Referer reaches Google, and there is no stylesheet request to block or
+// consent to — which is the substance of the German Google-Fonts rulings.
+//
+// The build machine contacts Google, once, for files under an open licence.
+// Nobody's personal data is in that request.
+//
+// So: do not "fix" this by switching to a <link> to fonts.googleapis.com, and
+// if you ever move to next/font/local, the only thing it buys is a build that
+// works offline — not a privacy improvement, because there is none left to make.
 const fraunces = Fraunces({
   subsets: ["latin"],
   variable: "--font-fraunces",
