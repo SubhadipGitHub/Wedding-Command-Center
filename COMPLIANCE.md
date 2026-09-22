@@ -167,6 +167,13 @@ and the disclosure belongs adjacent to the charge button, before the charge.
 content, albeit a small amount: a ceremony's `hero_image_url`
 (`supabase/migrations/20260908_event_media.sql`) and a driver's profile
 photograph (`driver_set_photo`, `app/drive/[token]/DriverConsole.tsx`).
+Since `20260927_invitation_experience.sql` the family can also publish a hero
+photo (and one per guest category), gallery photos and a music track to every
+guest — all pasted links, none hosted by the app, all covered by the same §5
+route. The Invitation tab tells them the track must be one they may share.
+Guests' quiz answers are guest data like any other reply: stored against the
+guest row, deleted with it (`on delete cascade`), shown to other guests only as
+per-option totals, and to the deck by name.
 
 **Changed:** `app/terms/page.tsx` — a new §5, *Copyright complaints*: what to
 include in a notice, where to send it, and what happens next. Sections 5–7

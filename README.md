@@ -652,6 +652,22 @@ https://wedding-command-center-orcin.vercel.app/rsvp/<rsvp_token>
 
 From the Guests tab, the row menu offers **Copy RSVP link**, **Send RSVP link on WhatsApp** (pre-written invite message), and **Preview their RSVP page**. Once a guest replies, the RSVP cell shows `self-replied <date>` with their headcount and stay dates.
 
+### The invitation around the form
+
+The page is an invitation first and a form second. Top to bottom:
+
+1. **The parchment scroll** — a rolled scroll, tied with a thread, that the guest taps to unroll. The couple's names, the date and the guest's own name are inked in line by line, then *Open invitation* lifts it away. Shown once per link per browser session (`sessionStorage`), always skippable, and already open (no roller travel) for anyone with reduced motion turned on. It is pure CSS — paper colour, foxing, grain and rollers all come from the `--parchment-*` tokens in `globals.css`, so it follows light and dark.
+2. **The hero** — the couple's photo with a slow drift, their names in the script face (`Pinyon Script`, self-hosted via `app/rsvp/[token]/fonts.ts`, loaded only on this page), the date line, a tagline and a live countdown to the first ceremony, over drifting marigold and rose petals. With no photo it falls back to the old gradient.
+3. **The guest's card**, then **the ceremonies in one swipeable frame** rather than a vertical list. Native CSS scroll-snap, with arrows, dots and ←/→; the dots carry a tick on every ceremony the guest has said yes to and a line counts them, so a ceremony off screen is never silently missed. *I'll be at all of them* ticks the rest.
+4. **The reply** (unchanged), then **Our moments** — a swipeable photo gallery that opens full screen — and **How well do you know us?**, the couple's quiz.
+5. A floating **music** button, when the wedding has a track. Nothing plays until the guest taps the scroll (the gesture browsers require); a guest who turns it off stays off on that browser. It pauses when the tab is hidden.
+
+All of it is set per wedding under **Invitation** in the deck: names, date line, tagline, hero photo (plus an optional different photo per guest category), the scroll on/off, the music, the gallery and the quiz. Every piece is optional and each section simply isn't shown until it has something in it. Media is **pasted links only** — no uploads. Drive and Dropbox share links are converted to direct ones as you paste; Google Photos album links can't be (they're a page of photos, not a picture) and the field says so.
+
+**The quiz.** Trivia has a right answer; a poll doesn't. A guest picks once and then sees how everyone answered as percentages — never names — and, for trivia, whether they were right. The server holds the right answer and the counts back until that guest has answered, and an answer can't be changed, so the reveal can't be read off the network tab first. The deck sees the spread per question and a *who knows you best* table that only the deck can see. Switching a question off hides it and keeps its answers; deleting it deletes them.
+
+**Link previews.** `generateMetadata` reads the same `rsvp_invitation` function with the anon key (capped at 1.5 s), so a link pasted into WhatsApp previews as *"Subhadip & Sneha — you're invited"* with the hero photo, instead of a hardcoded title. It still carries `noindex`.
+
 ### The four RSVP statuses
 
 | Status | Means |
@@ -738,6 +754,7 @@ A whole-stay assignment (`assignment_date` null) covers every night of its booki
   - `rsvp_lookup(uuid)` — name, invited count, invited events, and their own previous answers. No id, no contact, no room/vendor/cost data.
   - `rsvp_submit(uuid, ...)` — writes only status, headcount, events, accommodation, arrival/departure, plate, message. Headcount is clamped to `invited_count`, events are intersected with what they were invited to (a guest can narrow, never widen), free text is length-capped, and status must be `confirmed` or `declined`.
 - `anon` is granted execute on those two functions and nothing else.
+- The invitation adds four more, same shape (token in, one wedding's rows out, derived from the guest row — never from anything the caller passes): `rsvp_invitation` (wording, the hero for this guest's category, music), `rsvp_gallery`, `rsvp_quiz` (answers and counts only once this guest has answered) and `rsvp_quiz_answer` (checks the question belongs to their wedding and the choice is in range; first answer wins). The quiz tables have no write policy at all for guests' answers — the function is the only writer.
 
 ### Migrations
 
@@ -770,6 +787,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260924_transport_booking_switch.sql` | 2026-09-13 |
 | `20260925_instant_booking_and_ride_queue.sql` | 2026-09-13 |
 | `20260926_rsvp_draft_status.sql` | 2026-09-13 |
+| `20260927_invitation_experience.sql` | not yet — safe either side of the deploy |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -947,6 +965,19 @@ were really sent a link and which are just guests somebody typed in, and guessin
 directions — re-opening a settled invitation, or hiding one that was never sent. Sort the existing list
 out by hand once: Guests → *Actions* → *Select rows*, tick everyone nobody has messaged, and bulk-edit
 RSVP status to **Draft**.
+
+`20260927_invitation_experience.sql` is behind *The invitation around the form*. It adds the wording,
+hero, per-category hero (`jsonb`), music and scroll switch to `events` (https-only checks on every URL,
+covered by the existing admin/owner update policy); creates `event_gallery`, `event_quiz_questions`
+(a CHECK ties `correct_index` to trivia and keeps it inside the options) and `guest_quiz_answers`
+(primary key guest + question, so one answer each; cascades with the guest); gives the first two the
+usual four per-role policies and the answers a read-only one; and adds the four `rsvp_*` functions
+above with `revoke ... from public, anon` before the anon grant. It can go in before or after the code:
+without it the guest page is the plain RSVP it was (each extra fails quietly and is left out) and the
+Invitation tab says which file to run. Verified twice over against a scratch Postgres 16: re-running is
+a no-op, a guest link can't reach another wedding's gallery or questions, the answer and counts stay
+hidden until the guest answers, a second answer doesn't replace the first, and `anon` is refused on all
+three tables.
 
 Order doesn't matter much here — the old bundle never writes `draft`, and the new one shows a `NULL`
 status as draft whether or not the backfill has run. The one thing to avoid is the new bundle against
