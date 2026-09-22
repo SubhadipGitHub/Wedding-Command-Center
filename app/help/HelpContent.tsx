@@ -47,7 +47,7 @@ const GUIDES = [
     icon: LayoutDashboard,
     title: "Running the deck",
     body:
-      "Everything belongs to an event. Start at Overview, which answers one question — who still needs a bed and whether you have one for them. Guests is the list itself, Rooms is the map of what you've booked, Vendors holds the money and the contacts, Calendar lays the bookings out night by night, and Events is the ceremonies. Anything you change under Events reaches every guest's invitation immediately, without re-sending a link.",
+      "Everything belongs to an event. Start at Overview, which answers one question — who still needs a bed and whether you have one for them. Guests is the list itself, Rooms is the map of what you've booked, Vendors holds the money and the contacts, Calendar lays the bookings out night by night, and Events is the ceremonies. Invitation is everything around the reply — the scroll guests open, your names and photo, the music, a gallery and a quiz. Anything you change under Events or Invitation reaches every guest's invitation immediately, without re-sending a link.",
   },
   {
     icon: Users,
@@ -65,7 +65,7 @@ const GUIDES = [
     icon: Mail,
     title: "What a guest sees",
     body:
-      "Their invitation: the ceremonies they're invited to with venues, times and dress code, a form to reply on, their room once you've given them one, and — if cab booking is on — a way to ask for an airport or station pickup and then watch the car come. They can change their reply at any time using the same link. Nothing about anyone else's guests is on that page; the link only ever reaches their own row.",
+      "Their invitation: a parchment scroll they tap to unroll (which also starts your music, if you've set one), your photo and names with a countdown, the ceremonies they're invited to in one frame they swipe through, a form to reply on, your gallery and quiz, their room once you've given them one, and — if cab booking is on — a way to ask for an airport or station pickup and then watch the car come. They can change their reply at any time using the same link. Nothing about anyone else's guests is on that page; the link only ever reaches their own row.",
   },
   {
     icon: Car,

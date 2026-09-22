@@ -2,12 +2,20 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
-import { CheckCircle2, Loader2, AlertCircle, HeartHandshake, Pencil, RefreshCw, Users, Utensils, Car } from "lucide-react";
+import { CheckCircle2, Loader2, AlertCircle, Pencil, RefreshCw, Users, Utensils, Car } from "lucide-react";
 import ThemeToggle from "../../ThemeToggle";
 import CategoryArt from "./CategoryArt";
 import TravelTab from "./TravelTab";
 import EventCards, { type EventRow } from "./EventCards";
 import StayCard, { type RoomRow } from "./StayCard";
+import InviteHero from "./InviteHero";
+import ScrollGate from "./ScrollGate";
+import Gallery from "./Gallery";
+import Quiz from "./Quiz";
+import { MusicToggle, useInviteMusic } from "./Music";
+import { useReveal } from "./useReveal";
+import { scriptFont } from "./fonts";
+import type { GalleryRow, InvitationRow, QuizRow } from "./invitation";
 import { oneOf, useStickyState } from "../../../lib/sticky";
 import { InstallPrompt } from "../../components/InstallPrompt";
 import { RIDE_STATUS_LABELS, type BookingWindow, type GuestRide } from "../../../lib/transport";
@@ -84,7 +92,8 @@ const WINDOW_END = "2026-12-16";
 const shell: React.CSSProperties = {
   minHeight: "100vh",
   background: "var(--color-bg)",
-  padding: "clamp(16px, 4vw, 32px) clamp(12px, 4vw, 24px) 64px",
+  // Room at the bottom for the floating music button to sit below the footer.
+  padding: "clamp(16px, 4vw, 32px) clamp(12px, 4vw, 24px) 96px",
   display: "flex",
   justifyContent: "center",
   position: "relative",
@@ -140,6 +149,38 @@ const btnPrimary: React.CSSProperties = {
   gap: 8,
 };
 
+// "Saturday 12 December 2026 · Kolkata", from the wedding's own date and place,
+// for a wedding whose family hasn't written a date line of their own.
+function defaultDateLine(inv: InvitationRow | null): string | null {
+  if (!inv) return null;
+  const d = inv.wedding_date ? new Date(inv.wedding_date + "T00:00:00") : null;
+  const date =
+    d && !Number.isNaN(d.getTime())
+      ? d.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })
+      : null;
+  return [date, inv.location].filter(Boolean).join(" · ") || null;
+}
+
+// The scroll opens once per link per browser session: a guest coming back to
+// check their cab shouldn't have to unroll it every time.
+function gateSeenKey(token: string) {
+  return `wcd.invite.opened.${token}`;
+}
+function gateSeen(token: string) {
+  try {
+    return window.sessionStorage.getItem(gateSeenKey(token)) === "1";
+  } catch {
+    return false;
+  }
+}
+function markGateSeen(token: string) {
+  try {
+    window.sessionStorage.setItem(gateSeenKey(token), "1");
+  } catch {
+    /* private window: it just opens again next time */
+  }
+}
+
 // Reachable from both of a guest's views. They are the people this app holds
 // the most about and the only ones with no account through which to ask, so the
 // links go on the page itself rather than behind a sign-in they don't have.
@@ -185,6 +226,14 @@ export default function RsvpForm({ token }: { token: string }) {
   const [row, setRow] = useState<RsvpRow | null>(null);
   const [eventRows, setEventRows] = useState<EventRow[]>([]);
   const [roomRows, setRoomRows] = useState<RoomRow[]>([]);
+  // The invitation around the form — wording, hero, music, gallery, quiz.
+  // Each is optional: a database without migration 20260927 simply leaves
+  // these empty and the page is the plain RSVP it was before.
+  const [invitation, setInvitation] = useState<InvitationRow | null>(null);
+  const [gallery, setGallery] = useState<GalleryRow[]>([]);
+  const [quiz, setQuiz] = useState<QuizRow[]>([]);
+  const [gateOpen, setGateOpen] = useState(false);
+  const pageRef = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState(false);
@@ -265,6 +314,9 @@ export default function RsvpForm({ token }: { token: string }) {
           supabase.rpc("rsvp_lookup", { p_token: token }),
           supabase.rpc("rsvp_events", { p_token: token }),
           supabase.rpc("rsvp_room", { p_token: token }),
+          supabase.rpc("rsvp_invitation", { p_token: token }),
+          supabase.rpc("rsvp_gallery", { p_token: token }),
+          supabase.rpc("rsvp_quiz", { p_token: token }),
         ])
       );
     } catch (err) {
@@ -283,7 +335,14 @@ export default function RsvpForm({ token }: { token: string }) {
       stopSlowTimer();
       setSlow(false);
     }
-    const [{ data, error: rpcError }, { data: evData, error: evError }, { data: roomData, error: roomError }] = result;
+    const [
+      { data, error: rpcError },
+      { data: evData, error: evError },
+      { data: roomData, error: roomError },
+      { data: invData, error: invError },
+      { data: galleryData, error: galleryError },
+      { data: quizData, error: quizError },
+    ] = result;
     if (rpcError) {
       setError("We couldn't load your invitation right now. Please try again in a moment.");
       setLoadFailed(true);
@@ -307,6 +366,18 @@ export default function RsvpForm({ token }: { token: string }) {
     // haven't put them anywhere yet.
     if (roomError) console.warn("rsvp_room unavailable:", roomError.message);
     setRoomRows((roomData as RoomRow[]) || []);
+    // The invitation's extras never block the reply. Missing functions (the
+    // migration not applied yet) just leave each section out.
+    if (invError) console.warn("rsvp_invitation unavailable:", invError.message);
+    if (galleryError) console.warn("rsvp_gallery unavailable:", galleryError.message);
+    if (quizError) console.warn("rsvp_quiz unavailable:", quizError.message);
+    const inv: InvitationRow | null = (Array.isArray(invData) ? invData[0] : invData) || null;
+    setInvitation(inv);
+    setGallery((galleryData as GalleryRow[]) || []);
+    setQuiz((quizData as QuizRow[]) || []);
+    // Only on the first load — a reload after submitting must not roll the
+    // scroll back up over the confirmation.
+    setGateOpen((open) => open || (!!inv && inv.gate_enabled !== false && !gateSeen(token)));
     setStatus(r.rsvp_status === "declined" ? "declined" : "confirmed");
     setAttending(r.rsvp_attending_count ? String(r.rsvp_attending_count) : "");
     setEvents(r.events_invited || []);
@@ -511,18 +582,25 @@ export default function RsvpForm({ token }: { token: string }) {
   const celebrationName = eventRows.find((e) => e.parent_name)?.parent_name || null;
   const outOfStation = !!row?.out_of_station;
 
-  // Days until the first ceremony, from the events themselves so it stays right
-  // if a date moves. Falls back to nothing rather than showing a wrong number.
-  const daysToGo = useMemo(() => {
-    const first = eventRows.map((e) => e.event_date).filter(Boolean).sort()[0];
-    if (!first) return null;
-    const then = new Date(first + "T00:00:00").getTime();
-    if (Number.isNaN(then)) return null;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const days = Math.round((then - today.getTime()) / 86400000);
-    return days > 0 ? days : null;
-  }, [eventRows]);
+  // When the first ceremony begins, from the events themselves so it stays
+  // right if a date moves; the wedding's own date otherwise. Nothing rather
+  // than a wrong number.
+  const countdownTo = useMemo(() => {
+    const first = eventRows
+      .filter((e) => e.event_date)
+      .sort((a, b) => `${a.event_date}${a.start_time || ""}`.localeCompare(`${b.event_date}${b.start_time || ""}`))[0];
+    const iso = first
+      ? `${first.event_date}T${(first.start_time || "00:00").slice(0, 5)}:00`
+      : invitation?.wedding_date
+        ? `${invitation.wedding_date}T00:00:00`
+        : null;
+    if (!iso) return null;
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }, [eventRows, invitation]);
+
+  const music = useInviteMusic(invitation?.music_url?.trim() || null);
+  useReveal(pageRef, `${loading}|${row?.rsvp_submitted_at}|${editing}|${pane}|${gallery.length}|${quiz.length}`);
 
   // What's wrong with the stay dates, if anything.
   //
@@ -650,62 +728,51 @@ export default function RsvpForm({ token }: { token: string }) {
 
   // Header and the "invitation for" card are the same in both views, so the
   // page never appears to jump when a guest switches between them.
+  const coupleNames =
+    invitation?.couple_names?.trim() || invitation?.event_name?.trim() || celebrationName || "You're invited";
+  const dateLine = invitation?.date_line?.trim() || defaultDateLine(invitation);
+
+  // Header and the "invitation for" card are the same in both views, so the
+  // page never appears to jump when a guest switches between them.
   const header = (
-    <div
-      className="surface-hero rsvp-hero"
-      style={{
-        textAlign: "center",
-        margin: "calc(-1 * var(--rsvp-card-pad)) calc(-1 * var(--rsvp-card-pad)) 22px",
-        padding: "26px 20px 22px",
-        borderRadius: "var(--radius-lg) var(--radius-lg) 0 0",
-        position: "relative",
-      }}
-    >
-      <div style={{ position: "absolute", top: 12, right: 12 }}>
-        <ThemeToggle compact />
-      </div>
-      {/* Only for a guest who is coming: they are the only ones with a cab to
-          be told about, and a bell that can never ring is furniture. */}
-      {row?.rsvp_status === "confirmed" && (
-        <div style={{ position: "absolute", top: 12, left: 12 }}>
+    <InviteHero
+      coupleNames={coupleNames}
+      dateLine={dateLine}
+      tagline={invitation?.tagline?.trim() || null}
+      imageUrl={invitation?.hero_image_url || null}
+      countdownTo={countdownTo}
+      topRight={<ThemeToggle compact />}
+      topLeft={
+        // Only for a guest who is coming: they are the only ones with a cab to
+        // be told about, and a bell that can never ring is furniture.
+        row?.rsvp_status === "confirmed" ? (
           <NotificationBell feed={feed} align="left" label="Travel updates" />
-        </div>
-      )}
-      <HeartHandshake size={26} style={{ color: "var(--color-gold-leaf)" }} />
-      <h1
-        style={{
-          fontFamily: "var(--font-heading)",
-          fontSize: "clamp(22px, 6vw, 28px)",
-          margin: "10px 0 4px",
-          color: "var(--color-on-primary)",
-        }}
-      >
-        Subhadip &amp; Sneha
-      </h1>
-      <div style={{ color: "rgba(255, 250, 247, 0.82)", fontSize: "clamp(13px, 3.5vw, 15px)" }}>
-        10–13 December 2026 · Kolkata
-      </div>
-      {daysToGo !== null && (
-        <div
-          className="fade-in"
-          style={{
-            display: "inline-block",
-            marginTop: 12,
-            background: "rgba(255, 250, 247, 0.16)",
-            border: "1px solid rgba(232, 183, 58, 0.5)",
-            color: "var(--color-on-primary)",
-            borderRadius: 999,
-            padding: "4px 13px",
-            fontSize: 12.5,
-            fontWeight: 600,
-            letterSpacing: 0.3,
-          }}
-        >
-          {daysToGo} {daysToGo === 1 ? "day" : "days"} to go
-        </div>
-      )}
-    </div>
+        ) : null
+      }
+    />
   );
+
+  // Everything around the reply itself: the scroll that opens it, the music
+  // button, and the gallery and quiz beneath. The same in both views.
+  const gate = gateOpen ? (
+    <ScrollGate
+      coupleNames={coupleNames}
+      dateLine={dateLine}
+      guestName={row?.name || null}
+      onUnroll={music.start}
+      onDone={() => {
+        markGateSeen(token);
+        setGateOpen(false);
+      }}
+    />
+  ) : null;
+  const extras = (
+    <>
+      <Gallery items={gallery} />
+      <Quiz token={token} initial={quiz} />
+    </>
+  );
+  const musicButton = <MusicToggle music={music} title={invitation?.music_title?.trim() || null} />;
 
   const guestCard = (
     <div
@@ -731,7 +798,9 @@ export default function RsvpForm({ token }: { token: string }) {
   // given them one. Anything that does not apply to them is simply not here.
   if (replied && !editing) {
     return (
-      <div style={shell}>
+      <div style={shell} className={scriptFont.variable} ref={pageRef}>
+        {gate}
+        {musicButton}
         <div style={card}>
           <OfflineBanner
             online={online}
@@ -903,6 +972,7 @@ export default function RsvpForm({ token }: { token: string }) {
           )}
           </>
           )}
+          {extras}
           <LegalFooter />
         </div>
       </div>
@@ -910,8 +980,10 @@ export default function RsvpForm({ token }: { token: string }) {
   }
 
   return (
-    <div style={shell}>
-      <form style={card} onSubmit={submit}>
+    <div style={shell} className={scriptFont.variable} ref={pageRef}>
+      {gate}
+      {musicButton}
+      <div style={card}>
         <OfflineBanner
           online={online}
           detail="You're offline. You can keep filling this in — you just can't send it until you're back on the network."
@@ -932,6 +1004,8 @@ export default function RsvpForm({ token }: { token: string }) {
             Updating the reply you sent on {formatLongDate(row.rsvp_submitted_at)}.
           </div>
         )}
+
+        <form onSubmit={submit}>
 
         <EventCards
           events={eventRows}
@@ -1150,8 +1224,10 @@ export default function RsvpForm({ token }: { token: string }) {
         >
           This link is personal to you. Please don&apos;t forward it — anyone with it can change your reply.
         </p>
+        </form>
+        {extras}
         <LegalFooter />
-      </form>
+      </div>
     </div>
   );
 }

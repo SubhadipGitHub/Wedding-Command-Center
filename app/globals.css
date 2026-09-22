@@ -68,6 +68,23 @@
   --shadow-md: 0 4px 16px rgba(33, 26, 23, 0.09);
   --shadow-lg: 0 14px 38px rgba(33, 26, 23, 0.16);
 
+  /* The invitation's parchment: the opening scroll and the inked details that
+     carry through the guest page. Paper, the ink written on it, the wooden
+     rollers, and the lamplit room the scroll is opened in. */
+  --parchment: #f4e6c6;
+  --parchment-deep: #e3c998;
+  --parchment-foxing: rgba(150, 96, 38, 0.22);
+  --parchment-edge: rgba(110, 70, 28, 0.38);
+  --parchment-ink: #3f2416;
+  --parchment-ink-soft: #7a5638;
+  --parchment-ink-red: #8f1d2c;
+  --roller-wood: #7a4526;
+  --roller-wood-dark: #3e2112;
+  --thread-red: #b3202f;
+  --gate-bg: #24130e;
+  --gate-glow: #7a4520;
+  --gate-text: #f4e6c6;
+
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 16px;
@@ -123,6 +140,21 @@
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
     --shadow-md: 0 4px 18px rgba(0, 0, 0, 0.5);
     --shadow-lg: 0 16px 44px rgba(0, 0, 0, 0.62);
+
+    /* Lamplight: dimmer, warmer paper so it doesn't glare off a dark room. */
+    --parchment: #d6c197;
+    --parchment-deep: #b99d6a;
+    --parchment-foxing: rgba(90, 52, 18, 0.3);
+    --parchment-edge: rgba(60, 34, 12, 0.5);
+    --parchment-ink: #2b170c;
+    --parchment-ink-soft: #5a3c24;
+    --parchment-ink-red: #7a1422;
+    --roller-wood: #5c321a;
+    --roller-wood-dark: #2a150a;
+    --thread-red: #9c1a28;
+    --gate-bg: #0e0806;
+    --gate-glow: #54301a;
+    --gate-text: #e9d9b6;
   }
 }
 
@@ -166,6 +198,21 @@
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 4px 18px rgba(0, 0, 0, 0.5);
   --shadow-lg: 0 16px 44px rgba(0, 0, 0, 0.62);
+
+  /* Lamplight: dimmer, warmer paper so it doesn't glare off a dark room. */
+  --parchment: #d6c197;
+  --parchment-deep: #b99d6a;
+  --parchment-foxing: rgba(90, 52, 18, 0.3);
+  --parchment-edge: rgba(60, 34, 12, 0.5);
+  --parchment-ink: #2b170c;
+  --parchment-ink-soft: #5a3c24;
+  --parchment-ink-red: #7a1422;
+  --roller-wood: #5c321a;
+  --roller-wood-dark: #2a150a;
+  --thread-red: #9c1a28;
+  --gate-bg: #0e0806;
+  --gate-glow: #54301a;
+  --gate-text: #e9d9b6;
 }
 
 * {
@@ -2481,5 +2528,1226 @@ video {
   .auth-btn::after,
   .auth-btn:hover:not(:disabled)::after {
     animation: none;
+  }
+}
+
+/* ===========================================================================
+   The guest invitation (app/rsvp/[token])
+   ---------------------------------------------------------------------------
+   The opening parchment scroll, the hero, the swipeable frames for ceremonies
+   and photos, the quiz and the music button. Everything takes its colour from
+   the tokens above, including the parchment's own; the few rgba() values are
+   scrims and glass over photos, which have to be dark whatever the theme.
+   =========================================================================== */
+
+/* ---- the opening scroll ---- */
+.scroll-gate {
+  outline: none;
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 26px;
+  padding: 24px 16px;
+  background: radial-gradient(ellipse 70% 55% at 50% 45%, var(--gate-glow) 0%, var(--gate-bg) 72%);
+  animation: fadeIn 0.45s ease backwards;
+  transition: opacity 0.52s ease;
+}
+.scroll-gate.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+.scroll-gate-skip {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  right: 14px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: var(--gate-text);
+  opacity: 0.7;
+  font-family: var(--font-body);
+  font-size: 13px;
+  cursor: pointer;
+}
+.scroll-gate-skip:hover,
+.scroll-gate-skip:focus-visible {
+  opacity: 1;
+}
+.scroll-gate-hint {
+  margin: 0;
+  color: var(--gate-text);
+  font-family: var(--font-heading);
+  font-style: italic;
+  font-size: 15px;
+  letter-spacing: 0.3px;
+  opacity: 0.85;
+  transition: opacity 0.3s ease;
+  animation: pulseSoft 2.6s ease-in-out infinite;
+}
+.scroll-gate.is-untied .scroll-gate-hint {
+  opacity: 0;
+  animation: none;
+}
+
+/* The scroll reserves its full open height from the start; closed, the two
+   rollers sit together in the middle as one thick roll. */
+.scroll {
+  --scroll-w: min(84vw, 400px);
+  --scroll-h: min(74vh, 580px);
+  --roll: 30px;
+  position: relative;
+  width: var(--scroll-w);
+  height: var(--scroll-h);
+  transition: transform 0.52s ease;
+}
+.scroll-gate:not(.is-untied) .scroll {
+  animation: scrollBreathe 3.4s ease-in-out infinite;
+}
+.scroll-gate.is-leaving .scroll {
+  transform: translateY(-16px) scale(1.04);
+}
+@keyframes scrollBreathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.018);
+  }
+}
+
+.scroll-paper-clip {
+  position: absolute;
+  inset: 0 8px;
+  clip-path: inset(50% 0 50% 0);
+  transition: clip-path 1.15s cubic-bezier(0.6, 0.05, 0.25, 1);
+}
+.scroll-gate.is-unrolled .scroll-paper-clip {
+  clip-path: inset(0 0 0 0);
+}
+.scroll-paper {
+  position: absolute;
+  inset: 0;
+  padding: calc(var(--roll) + 16px) 20px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 16% 20%, var(--parchment-foxing) 0, transparent 36%),
+    radial-gradient(ellipse at 84% 72%, var(--parchment-foxing) 0, transparent 32%),
+    radial-gradient(ellipse at 62% 10%, var(--parchment-foxing) 0, transparent 20%),
+    radial-gradient(ellipse at 30% 88%, var(--parchment-foxing) 0, transparent 24%),
+    linear-gradient(90deg, var(--parchment-deep) 0%, var(--parchment) 11%, var(--parchment) 89%, var(--parchment-deep) 100%);
+  box-shadow: inset 0 0 38px var(--parchment-edge);
+}
+/* Grain: a tile of fractal noise, multiplied over the paper. Colourless — it
+   only darkens — so it follows the paper's colour in both themes. */
+.scroll-paper::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.4;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.45 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+}
+
+.scroll-roller {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  z-index: 2;
+  height: var(--roll);
+  border-radius: calc(var(--roll) / 2);
+  /* Paper wound round a dowel: horizontal lines for the layers, shaded top
+     and bottom for the curve. The lines slide as it turns. */
+  background-image:
+    repeating-linear-gradient(0deg, transparent 0 4px, var(--parchment-foxing) 4px 5px),
+    linear-gradient(
+      180deg,
+      var(--parchment-deep) 0%,
+      var(--parchment) 32%,
+      var(--parchment) 56%,
+      var(--parchment-deep) 84%,
+      var(--parchment-edge) 100%
+    );
+  background-size: 100% 10px, 100% 100%;
+  box-shadow: 0 7px 16px rgba(0, 0, 0, 0.38);
+  transition:
+    transform 1.15s cubic-bezier(0.6, 0.05, 0.25, 1),
+    background-position 1.15s cubic-bezier(0.6, 0.05, 0.25, 1);
+}
+.scroll-roller--top {
+  transform: translateY(-100%);
+}
+.scroll-roller--bottom {
+  transform: translateY(0);
+}
+.scroll-gate.is-unrolled .scroll-roller--top {
+  transform: translateY(calc(var(--scroll-h) / -2));
+  background-position: 0 -70px, 0 0;
+}
+.scroll-gate.is-unrolled .scroll-roller--bottom {
+  transform: translateY(calc(var(--scroll-h) / 2 - 100%));
+  background-position: 0 70px, 0 0;
+}
+.scroll-knob {
+  position: absolute;
+  top: 50%;
+  width: 16px;
+  height: calc(var(--roll) + 8px);
+  transform: translateY(-50%);
+  border-radius: 6px;
+  background: linear-gradient(180deg, var(--roller-wood) 0%, var(--roller-wood-dark) 100%);
+  box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.18), 0 3px 6px rgba(0, 0, 0, 0.35);
+}
+.scroll-knob--l {
+  left: -13px;
+}
+.scroll-knob--r {
+  right: -13px;
+}
+/* The gilded cap on the end of each roller. */
+.scroll-knob::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 16px;
+  transform: translateY(-50%);
+  border-radius: 4px;
+  background: var(--gradient-gold);
+}
+.scroll-knob--l::after {
+  left: -6px;
+}
+.scroll-knob--r::after {
+  right: -6px;
+}
+
+.scroll-monogram {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 3;
+  transform: translate(-50%, -50%);
+  font-family: var(--font-script), var(--font-heading);
+  font-size: 30px;
+  line-height: 1;
+  color: var(--parchment-ink-red);
+  white-space: nowrap;
+  transition: opacity 0.3s ease;
+}
+.scroll-gate.is-untied .scroll-monogram {
+  opacity: 0;
+}
+
+/* The thread, its knot, and the tassel hanging off it. */
+.scroll-tie {
+  position: absolute;
+  top: 50%;
+  left: 24%;
+  z-index: 4;
+  width: 9px;
+  height: calc(var(--roll) * 2 + 8px);
+  transform: translateY(-50%);
+}
+.scroll-thread {
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+  background: repeating-linear-gradient(0deg, var(--thread-red) 0 5px, var(--color-gold-leaf) 5px 6px);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transform-origin: 50% 100%;
+  transition: transform 0.42s ease-in, opacity 0.42s ease-in;
+}
+.scroll-knot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 17px;
+  height: 12px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--thread-red);
+  box-shadow: inset 0 -2px 3px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: transform 0.35s ease-in, opacity 0.35s ease-in;
+}
+.scroll-tassel {
+  position: absolute;
+  top: calc(50% + 4px);
+  left: 50%;
+  width: 13px;
+  height: 48px;
+  transform: translateX(-50%);
+  transform-origin: 50% 0;
+  background: linear-gradient(180deg, var(--color-gold-leaf) 0 9px, var(--thread-red) 9px 100%);
+  clip-path: polygon(38% 0, 62% 0, 62% 18%, 100% 100%, 0 100%, 38% 18%);
+  animation: tasselSway 3.2s ease-in-out infinite;
+}
+.scroll-gate.is-untied .scroll-thread {
+  transform: scaleY(0);
+  opacity: 0;
+}
+.scroll-gate.is-untied .scroll-knot {
+  transform: translate(-50%, -50%) scale(0.3);
+  opacity: 0;
+}
+.scroll-gate.is-untied .scroll-tassel {
+  animation: tasselDrop 0.5s ease-in forwards;
+}
+@keyframes tasselSway {
+  0%,
+  100% {
+    transform: translateX(-50%) rotate(-5deg);
+  }
+  50% {
+    transform: translateX(-50%) rotate(5deg);
+  }
+}
+@keyframes tasselDrop {
+  to {
+    transform: translate(-50%, 110px) rotate(28deg);
+    opacity: 0;
+  }
+}
+
+/* The whole closed roll is the button. */
+.scroll-tap {
+  position: absolute;
+  left: -22px;
+  right: -22px;
+  top: calc(50% - var(--roll) - 22px);
+  height: calc(var(--roll) * 2 + 80px);
+  z-index: 5;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  cursor: pointer;
+}
+.scroll-tap:focus-visible {
+  outline: 2px solid var(--color-gold-leaf);
+  outline-offset: 2px;
+}
+
+/* What is written on it, inked in line by line once it is open. */
+.scroll-ink {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-align: center;
+  color: var(--parchment-ink);
+}
+.ink-line {
+  opacity: 0;
+  transform: translateY(6px);
+  filter: blur(3px);
+  transition:
+    opacity 0.6s ease,
+    transform 0.6s ease,
+    filter 0.6s ease;
+  transition-delay: calc(var(--i, 0) * 170ms + 60ms);
+}
+.scroll-gate.is-inked .ink-line {
+  opacity: 1;
+  transform: none;
+  filter: none;
+}
+.ink-eyebrow {
+  margin: 0;
+  font-size: 10.5px;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: var(--parchment-ink-soft);
+}
+.ink-names {
+  margin: 2px 0 0;
+  font-family: var(--font-script), var(--font-heading);
+  font-size: clamp(34px, 9.6vw, 46px);
+  line-height: 1.12;
+  color: var(--parchment-ink-red);
+}
+.ink-name {
+  display: block;
+}
+.ink-amp {
+  display: block;
+  margin: -0.05em 0;
+  font-family: var(--font-heading);
+  font-style: italic;
+  font-size: 0.5em;
+  color: var(--parchment-ink-soft);
+}
+.ink-rule-wrap {
+  display: block;
+}
+.scroll-ink .ink-rule {
+  display: block;
+  width: 150px;
+  height: 14px;
+  color: var(--parchment-ink-soft);
+}
+.ink-request {
+  margin: 4px 0 0;
+  max-width: 260px;
+  font-family: var(--font-heading);
+  font-style: italic;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--parchment-ink-soft);
+}
+.ink-date {
+  margin: 6px 0 0;
+  font-family: var(--font-heading);
+  font-size: 16.5px;
+  font-weight: 600;
+}
+.ink-guest {
+  margin: 14px 0 0;
+  font-family: var(--font-script), var(--font-heading);
+  font-size: 28px;
+  line-height: 1.15;
+}
+.ink-guest-label {
+  display: block;
+  font-family: var(--font-body);
+  font-size: 10px;
+  letter-spacing: 2.6px;
+  text-transform: uppercase;
+  color: var(--parchment-ink-soft);
+}
+.scroll-enter {
+  margin-top: 18px;
+  padding: 10px 24px;
+  border-radius: 999px;
+  border: 1px solid var(--parchment-ink-red);
+  background: var(--parchment-ink-red);
+  color: var(--parchment);
+  font-family: var(--font-heading);
+  font-size: 15px;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+  box-shadow: 0 2px 0 var(--parchment-edge);
+  transition: transform var(--transition-fast), box-shadow var(--transition-fast);
+}
+.scroll-enter:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px var(--parchment-edge);
+}
+.scroll-enter:focus-visible {
+  outline: 2px solid var(--parchment-ink);
+  outline-offset: 3px;
+}
+/* A short phone: tighten the writing so it all fits between the rollers. */
+@media (max-height: 700px) {
+  .scroll {
+    --scroll-h: min(82vh, 580px);
+  }
+  .scroll-ink {
+    gap: 2px;
+  }
+  .ink-names {
+    font-size: 32px;
+  }
+  .ink-request {
+    font-size: 14px;
+  }
+  .ink-guest {
+    margin-top: 8px;
+    font-size: 24px;
+  }
+  .scroll-enter {
+    margin-top: 10px;
+  }
+}
+
+/* ---- the hero ---- */
+.invite-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: clamp(360px, 84vw, 470px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  text-align: center;
+  color: var(--color-on-primary);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+.invite-hero-img {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform-origin: 50% 35%;
+  animation: heroDrift 24s ease-in-out infinite alternate;
+}
+@keyframes heroDrift {
+  from {
+    transform: scale(1.02);
+  }
+  to {
+    transform: scale(1.12) translateY(-1.5%);
+  }
+}
+.invite-hero-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(ellipse at 50% 20%, rgba(255, 250, 247, 0.12), transparent 60%);
+}
+.invite-hero.has-photo .invite-hero-scrim {
+  background: linear-gradient(
+    to top,
+    rgba(24, 12, 8, 0.84) 0%,
+    rgba(24, 12, 8, 0.5) 40%,
+    rgba(24, 12, 8, 0.08) 70%,
+    rgba(24, 12, 8, 0.3) 100%
+  );
+}
+.invite-hero-content {
+  position: relative;
+  z-index: 2;
+  max-width: 540px;
+  padding: 72px 20px 42px;
+  animation: fadeSlideUp 0.9s ease 0.15s backwards;
+}
+.invite-hero-eyebrow {
+  margin-bottom: 4px;
+  font-size: 10.5px;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+.invite-hero-names {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0 0.25em;
+  margin: 0;
+  font-family: var(--font-script), var(--font-heading);
+  font-weight: 400;
+  font-size: clamp(46px, 13vw, 70px);
+  line-height: 1.08;
+  color: var(--color-on-primary);
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35);
+}
+.invite-hero-second {
+  white-space: nowrap;
+}
+/* The serif's italic ampersand: the script face's own is too ornate to read
+   at a glance. */
+.invite-hero-amp {
+  font-family: var(--font-heading);
+  font-style: italic;
+  font-size: 0.6em;
+  color: var(--color-gold-leaf);
+}
+.invite-hero-date {
+  margin-top: 6px;
+  font-family: var(--font-heading);
+  font-size: clamp(14px, 3.8vw, 17px);
+  letter-spacing: 0.4px;
+}
+.invite-hero-tagline {
+  max-width: 380px;
+  margin: 8px auto 0;
+  font-family: var(--font-heading);
+  font-style: italic;
+  font-size: 14.5px;
+  line-height: 1.45;
+  opacity: 0.88;
+}
+.invite-countdown {
+  display: inline-flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+.invite-countdown-cell {
+  min-width: 62px;
+  padding: 7px 8px 6px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 250, 247, 0.14);
+  border: 1px solid rgba(232, 183, 58, 0.45);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.invite-countdown-num {
+  display: block;
+  font-family: var(--font-heading);
+  font-size: 22px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.invite-countdown-unit {
+  font-size: 10px;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+/* The torn parchment edge the hero sits on, in the card's own colour. */
+.invite-hero-edge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  z-index: 2;
+  width: 100%;
+  height: 16px;
+  color: var(--color-surface);
+}
+.invite-hero.surface-hero::after {
+  display: none;
+}
+
+/* ---- petals ---- */
+.petals {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.petal {
+  position: absolute;
+  top: -24px;
+  opacity: 0;
+  will-change: transform, opacity;
+  animation-name: petalFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+.petals.is-paused .petal {
+  animation-play-state: paused;
+}
+@keyframes petalFall {
+  0% {
+    transform: translate3d(0, -10px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.95;
+  }
+  85% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(var(--petal-drift, 0), 500px, 0) rotate(var(--petal-spin, 360deg));
+    opacity: 0;
+  }
+}
+
+/* ---- sections ---- */
+.invite-section {
+  margin: 30px 0 8px;
+}
+.invite-eyebrow {
+  margin-bottom: 4px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 2.4px;
+  text-transform: uppercase;
+  color: var(--color-accent);
+}
+.invite-section-title {
+  margin: 0 0 14px;
+  text-align: center;
+  font-family: var(--font-heading);
+  font-size: clamp(21px, 5.5vw, 25px);
+  font-weight: 600;
+  color: var(--color-text);
+}
+.ink-rule {
+  display: block;
+  width: 160px;
+  height: 16px;
+  margin: 0 auto 14px;
+  color: var(--color-accent);
+}
+
+/* Fading up as they scroll in. Hidden only once the page's script has
+   marked the root ready (see useReveal), never by the stylesheet alone. */
+.reveal-ready .reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 0.7s ease,
+    transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.reveal-ready .reveal.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---- one frame you swipe through ---- */
+.swipe {
+  position: relative;
+  outline: none;
+}
+.swipe:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 4px;
+  border-radius: var(--radius-lg);
+}
+.swipe-track {
+  display: flex;
+  gap: 12px;
+  padding: 2px 0 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.swipe-track::-webkit-scrollbar {
+  display: none;
+}
+.swipe-slide {
+  flex: 0 0 100%;
+  min-width: 0;
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+}
+.swipe-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+.swipe-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+}
+.swipe-dots {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  max-width: 72%;
+}
+.swipe-dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--color-border);
+  cursor: pointer;
+  transition:
+    width var(--transition-base),
+    background var(--transition-base);
+}
+/* A bigger target than the dot itself. */
+.swipe-dot::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+.swipe-dot.is-active {
+  width: 22px;
+  background: var(--color-primary);
+}
+.swipe-dot--custom,
+.swipe-dot--custom.is-active {
+  width: auto;
+  height: auto;
+  background: none;
+}
+.event-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-on-primary);
+  transition:
+    background var(--transition-base),
+    box-shadow var(--transition-base);
+}
+.event-dot.is-chosen {
+  border-color: transparent;
+  background: var(--gradient-primary);
+}
+.event-dot.is-active {
+  box-shadow:
+    0 0 0 2px var(--color-surface),
+    0 0 0 4px var(--color-accent);
+}
+.event-tally {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+.event-tally-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--color-primary);
+  background: transparent;
+  color: var(--color-primary);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.event-hero--lg {
+  height: 200px;
+}
+@media (max-width: 480px) {
+  .event-hero--lg {
+    height: 168px;
+  }
+}
+
+/* ---- gallery ---- */
+.gallery-frame {
+  margin: 0;
+}
+.gallery-open {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-alt);
+  box-shadow: var(--shadow-md);
+  cursor: zoom-in;
+}
+/* An inner hairline, like a mount around a print. */
+.gallery-open::after {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border: 1px solid rgba(255, 250, 247, 0.55);
+  border-radius: calc(var(--radius-lg) - 6px);
+  pointer-events: none;
+}
+.gallery-open img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.6s ease;
+}
+.gallery-open:hover img {
+  transform: scale(1.03);
+}
+.gallery-frame figcaption {
+  margin-top: 8px;
+  text-align: center;
+  font-family: var(--font-heading);
+  font-style: italic;
+  font-size: 14px;
+  color: var(--color-text-muted);
+}
+.gallery-lightbox {
+  width: 100vw;
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.gallery-lightbox::backdrop {
+  background: rgba(10, 6, 4, 0.92);
+}
+.gallery-lightbox-inner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  padding: 60px 16px 24px;
+}
+.gallery-lightbox-inner img {
+  max-width: 100%;
+  max-height: calc(100dvh - 150px);
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  animation: scaleIn 0.25s ease backwards;
+}
+.gallery-lightbox-inner p {
+  margin: 0;
+  color: var(--gate-text);
+  font-family: var(--font-heading);
+  font-style: italic;
+  text-align: center;
+}
+.gallery-lightbox-close,
+.gallery-lightbox-nav {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 250, 247, 0.14);
+  color: var(--gate-text);
+  cursor: pointer;
+}
+.gallery-lightbox-close {
+  top: 14px;
+  right: 14px;
+}
+.gallery-lightbox-nav {
+  top: 50%;
+  transform: translateY(-50%);
+}
+.gallery-lightbox-nav.is-prev {
+  left: 10px;
+}
+.gallery-lightbox-nav.is-next {
+  right: 10px;
+}
+
+/* ---- quiz ---- */
+.quiz-card {
+  position: relative;
+  overflow: hidden;
+  padding: 18px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(160deg, var(--color-accent-light) 0%, var(--color-surface-alt) 55%);
+}
+.confetti-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.quiz-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.quiz-kind {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  background: var(--color-surface);
+  color: var(--color-primary);
+  border: 1px solid var(--color-border);
+}
+.quiz-kind.is-poll {
+  color: var(--color-text-muted);
+}
+.quiz-progress {
+  font-size: 12.5px;
+  color: var(--color-text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.quiz-prompt {
+  margin: 4px 0 14px;
+  font-family: var(--font-heading);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--color-text);
+}
+.quiz-options {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+@media (min-width: 520px) {
+  .quiz-options {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.quiz-option {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: 14.5px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--transition-fast),
+    transform var(--transition-fast);
+}
+.quiz-option:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: var(--color-primary);
+}
+.quiz-option:disabled {
+  cursor: default;
+}
+.quiz-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 0;
+  background: var(--color-accent-light);
+  transform-origin: left;
+  animation: quizBar 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+@keyframes quizBar {
+  from {
+    transform: scaleX(0);
+  }
+}
+.quiz-option-text,
+.quiz-option-stat {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.quiz-option-stat {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.quiz-option.is-mine {
+  border-color: var(--color-primary);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+.quiz-option.is-correct {
+  border-color: var(--color-success-fg);
+  box-shadow: inset 0 0 0 1px var(--color-success-fg);
+}
+.quiz-option.is-correct .quiz-bar {
+  background: var(--color-success-bg);
+}
+.quiz-option.is-correct .quiz-option-stat {
+  color: var(--color-success-fg);
+}
+.quiz-option.is-wrong {
+  border-color: var(--color-danger-fg);
+  box-shadow: none;
+}
+.quiz-option.is-wrong .quiz-bar {
+  background: var(--color-danger-bg);
+}
+.quiz-option.is-wrong .quiz-option-stat {
+  color: var(--color-danger-fg);
+}
+.quiz-after {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+  font-size: 14px;
+  color: var(--color-text-muted);
+}
+.quiz-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--gradient-primary);
+  color: var(--color-on-primary);
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.quiz-error {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+  color: var(--color-danger-fg);
+}
+.quiz-summary {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0 4px;
+  text-align: center;
+}
+.quiz-summary p {
+  max-width: 360px;
+  margin: 0 0 8px;
+  font-size: 14.5px;
+  color: var(--color-text-muted);
+}
+.quiz-summary-icon {
+  color: var(--color-accent);
+}
+.quiz-score {
+  font-family: var(--font-heading);
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--color-primary);
+}
+.quiz-score span {
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+
+/* ---- the music button ---- */
+.music-toggle {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid rgba(232, 183, 58, 0.6);
+  border-radius: 50%;
+  background: var(--gradient-primary);
+  color: var(--color-on-primary);
+  box-shadow: var(--shadow-lg);
+  cursor: pointer;
+}
+.music-toggle:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+.music-toggle.is-playing::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border: 1px solid var(--color-gold-leaf);
+  border-radius: 50%;
+  animation: musicRing 2.4s ease-out infinite;
+}
+@keyframes musicRing {
+  from {
+    transform: scale(0.9);
+    opacity: 0.8;
+  }
+  to {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+.music-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 16px;
+}
+.music-bars span {
+  width: 3px;
+  height: 40%;
+  border-radius: 2px;
+  background: currentColor;
+  animation: musicBar 1s ease-in-out infinite;
+}
+.music-bars span:nth-child(2) {
+  animation-delay: -0.4s;
+  animation-duration: 0.8s;
+}
+.music-bars span:nth-child(3) {
+  animation-delay: -0.2s;
+  animation-duration: 1.2s;
+}
+.music-bars span:nth-child(4) {
+  animation-delay: -0.6s;
+  animation-duration: 0.9s;
+}
+@keyframes musicBar {
+  0%,
+  100% {
+    height: 25%;
+  }
+  50% {
+    height: 100%;
+  }
+}
+.music-note {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  opacity: 0.75;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .invite-hero-img,
+  .invite-hero-content,
+  .petal,
+  .music-bars span,
+  .music-toggle.is-playing::before,
+  .quiz-bar,
+  .scroll,
+  .scroll-tassel,
+  .scroll-gate-hint,
+  .gallery-lightbox-inner img {
+    animation: none !important;
+  }
+  .petals {
+    display: none;
+  }
+  .reveal-ready .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .scroll-gate,
+  .scroll-gate *,
+  .gallery-open img {
+    transition: none !important;
   }
 }

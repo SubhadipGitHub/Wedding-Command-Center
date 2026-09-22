@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { CalendarDays, Check, ChevronDown, Clock3, MapPin, Navigation, Shirt } from "lucide-react";
+import { CalendarDays, Check, CheckCheck, Clock3, MapPin, Navigation, Shirt } from "lucide-react";
 import EventArt, { taglineFor } from "./EventArt";
+import SwipeTrack from "./SwipeTrack";
 
 // Everything a guest is shown about one ceremony. Read live from
 // rsvp_events(token) on every load, so an edit in the Command Deck reaches
@@ -41,16 +42,6 @@ export function formatTimeRange(start: string | null, end: string | null) {
   return end ? `${start.slice(0, 5)} – ${end.slice(0, 5)}` : `from ${start.slice(0, 5)}`;
 }
 
-const label: React.CSSProperties = {
-  display: "block",
-  fontSize: 12.5,
-  fontWeight: 600,
-  letterSpacing: 0.3,
-  textTransform: "uppercase",
-  color: "var(--color-text-muted)",
-  marginBottom: 10,
-};
-
 const detailRow: React.CSSProperties = {
   display: "flex",
   gap: 9,
@@ -85,7 +76,7 @@ function Hero({ event, priority }: { event: EventRow; priority: boolean }) {
 
   return (
     <div
-      className="event-hero"
+      className="event-hero event-hero--lg"
       style={{
         position: "relative",
         // Height (and its smaller phone value) lives in globals.css so the
@@ -161,35 +152,34 @@ function DateStamp({ iso }: { iso: string | null }) {
   );
 }
 
+// One ceremony, laid out as a single frame of the carousel. Always fully open:
+// there is only one on screen at a time, so there is nothing to collapse for.
 function EventCard({
   event,
   index,
-  open,
-  onOpen,
   selectable,
   selected,
   onToggle,
 }: {
   event: EventRow;
   index: number;
-  open: boolean;
-  onOpen: () => void;
   selectable: boolean;
   selected: boolean;
   onToggle: () => void;
 }) {
   const when = formatEventDate(event.event_date);
   const time = formatTimeRange(event.start_time, event.end_time);
-  const panelId = `event-panel-${event.event_id}`;
   // True only in the fallback case — the event exists on the invitation but we
   // have nothing filled in for it yet.
   const bare = !when && !time && !event.venue_name && !event.venue_address && !event.dress_code && !event.guest_note;
 
   return (
     <div
-      className="fade-slide-up event-card"
+      className="event-card"
       style={{
-        animationDelay: `${index * 70}ms`,
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
         border: `1px solid ${selected ? "var(--color-primary)" : "var(--color-border)"}`,
         borderRadius: "var(--radius-lg)",
         background: "var(--color-surface)",
@@ -224,50 +214,29 @@ function EventCard({
         )}
       </div>
 
-      <button
-        type="button"
-        onClick={onOpen}
-        aria-expanded={open}
-        aria-controls={panelId}
-        style={{
-          width: "100%",
-          display: "flex",
-          alignItems: "center",
-          gap: 12,
-          padding: "14px 16px",
-          background: "transparent",
-          border: "none",
-          borderBottom: open ? "1px solid var(--color-border)" : "none",
-          cursor: "pointer",
-          textAlign: "left",
-          fontFamily: "var(--font-body)",
-          color: "var(--color-text)",
-        }}
-      >
-        <span style={{ flex: 1, minWidth: 0 }}>
-          <span
-            style={{
-              display: "block",
-              fontFamily: "var(--font-heading)",
-              fontSize: 19,
-              lineHeight: 1.25,
-              color: "var(--color-text)",
-            }}
-          >
+      <div style={{ padding: "14px 16px 4px", display: "flex", alignItems: "flex-start", gap: 12 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          {event.parent_name && (
+            <div
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                letterSpacing: 1.2,
+                textTransform: "uppercase",
+                color: "var(--color-accent)",
+                marginBottom: 3,
+              }}
+            >
+              {event.parent_name}
+            </div>
+          )}
+          <div style={{ fontFamily: "var(--font-heading)", fontSize: 21, lineHeight: 1.2, color: "var(--color-text)" }}>
             {event.name}
-          </span>
-          <span
-            style={{
-              display: "block",
-              fontSize: 13,
-              color: "var(--color-text-muted)",
-              marginTop: 3,
-              fontStyle: "italic",
-            }}
-          >
+          </div>
+          <div style={{ fontSize: 13, color: "var(--color-text-muted)", marginTop: 3, fontStyle: "italic" }}>
             {taglineFor(event.event_id, event.name)}
-          </span>
-        </span>
+          </div>
+        </div>
         {time && (
           <span
             style={{
@@ -284,102 +253,87 @@ function EventCard({
             {time}
           </span>
         )}
-        <ChevronDown
-          size={18}
-          style={{
-            flexShrink: 0,
-            color: "var(--color-text-faint)",
-            transform: open ? "rotate(180deg)" : "none",
-            transition: "transform var(--transition-base)",
-          }}
-        />
-      </button>
+      </div>
 
-      {open && (
-        <div
-          id={panelId}
-          className="fade-slide-down"
-          style={{ padding: "14px 16px 16px", display: "flex", flexDirection: "column", gap: 10 }}
-        >
-          {when && (
-            <div style={detailRow}>
-              <DetailIcon>
-                <CalendarDays size={15} />
-              </DetailIcon>
-              <span style={{ color: "var(--color-text)" }}>
-                {when}
-                {time ? ` · ${time}` : ""}
-              </span>
-            </div>
-          )}
+      <div style={{ padding: "10px 16px 16px", display: "flex", flexDirection: "column", gap: 10, flex: 1 }}>
+        {when && (
+          <div style={detailRow}>
+            <DetailIcon>
+              <CalendarDays size={15} />
+            </DetailIcon>
+            <span style={{ color: "var(--color-text)" }}>
+              {when}
+              {time ? ` · ${time}` : ""}
+            </span>
+          </div>
+        )}
 
-          {(event.venue_name || event.venue_address) && (
-            <div style={detailRow}>
-              <DetailIcon>
-                <MapPin size={15} />
-              </DetailIcon>
-              <span>
-                {event.venue_name && (
-                  <strong style={{ color: "var(--color-text)", fontWeight: 600 }}>{event.venue_name}</strong>
-                )}
-                {event.venue_name && event.venue_address ? <br /> : null}
-                {event.venue_address}
-              </span>
-            </div>
-          )}
+        {(event.venue_name || event.venue_address) && (
+          <div style={detailRow}>
+            <DetailIcon>
+              <MapPin size={15} />
+            </DetailIcon>
+            <span>
+              {event.venue_name && (
+                <strong style={{ color: "var(--color-text)", fontWeight: 600 }}>{event.venue_name}</strong>
+              )}
+              {event.venue_name && event.venue_address ? <br /> : null}
+              {event.venue_address}
+            </span>
+          </div>
+        )}
 
-          {event.dress_code && (
-            <div style={detailRow}>
-              <DetailIcon>
-                <Shirt size={15} />
-              </DetailIcon>
-              <span>
-                <strong style={{ color: "var(--color-text)", fontWeight: 600 }}>Dress code</strong> — {event.dress_code}
-              </span>
-            </div>
-          )}
+        {event.dress_code && (
+          <div style={detailRow}>
+            <DetailIcon>
+              <Shirt size={15} />
+            </DetailIcon>
+            <span>
+              <strong style={{ color: "var(--color-text)", fontWeight: 600 }}>Dress code</strong> — {event.dress_code}
+            </span>
+          </div>
+        )}
 
-          {event.guest_note && (
-            <div style={detailRow}>
-              <DetailIcon>
-                <Clock3 size={15} />
-              </DetailIcon>
-              <span>{event.guest_note}</span>
-            </div>
-          )}
+        {event.guest_note && (
+          <div style={detailRow}>
+            <DetailIcon>
+              <Clock3 size={15} />
+            </DetailIcon>
+            <span>{event.guest_note}</span>
+          </div>
+        )}
 
-          {bare && (
-            <div style={{ ...detailRow, fontStyle: "italic" }}>
-              <span>Venue, timings and dress code are still being finalised — this page will show them as soon as they are.</span>
-            </div>
-          )}
+        {bare && (
+          <div style={{ ...detailRow, fontStyle: "italic" }}>
+            <span>Venue, timings and dress code are still being finalised — this page will show them as soon as they are.</span>
+          </div>
+        )}
 
-          {event.venue_map_url && (
-            <a
-              href={event.venue_map_url}
-              target="_blank"
-              rel="noreferrer"
-              className="btn-anim"
-              style={{
-                alignSelf: "flex-start",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 7,
-                marginTop: 2,
-                padding: "8px 14px",
-                borderRadius: 999,
-                border: "1px solid var(--color-primary)",
-                color: "var(--color-primary)",
-                fontSize: 13.5,
-                fontWeight: 600,
-                textDecoration: "none",
-              }}
-            >
-              <Navigation size={14} /> Open in Maps
-            </a>
-          )}
-        </div>
-      )}
+        {event.venue_map_url && (
+          <a
+            href={event.venue_map_url}
+            target="_blank"
+            rel="noreferrer"
+            className="btn-anim"
+            style={{
+              alignSelf: "flex-start",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 7,
+              marginTop: 2,
+              padding: "8px 14px",
+              borderRadius: 999,
+              border: "1px solid var(--color-primary)",
+              color: "var(--color-primary)",
+              fontSize: 13.5,
+              fontWeight: 600,
+              textDecoration: "none",
+            }}
+          >
+            <Navigation size={14} /> Open in Maps
+          </a>
+        )}
+      </div>
 
       {selectable && (
         <div
@@ -432,6 +386,10 @@ function EventCard({
   );
 }
 
+// Every ceremony a guest is invited to, in one frame they swipe through rather
+// than a column they scroll past. A carousel hides whatever is off screen, so
+// the dots carry the one thing a guest must not miss — which ceremonies they
+// have said yes to — and a line under them counts it.
 export default function EventCards({
   events,
   celebrationName,
@@ -445,40 +403,73 @@ export default function EventCards({
   selected: string[];
   onToggle: (eventId: string) => void;
 }) {
-  // The next ceremony that hasn't happened yet opens by default; everything
-  // else stays collapsed so the page is short enough to read on a phone.
-  const defaultOpen = useMemo(() => {
-    if (events.length === 0) return null;
+  // Opens on the next ceremony that hasn't happened yet.
+  const startIndex = useMemo(() => {
+    if (events.length === 0) return 0;
     const today = new Date().toISOString().slice(0, 10);
-    const next = events.find((e) => e.event_date && e.event_date >= today);
-    return (next || events[0]).event_id;
+    const next = events.findIndex((e) => e.event_date && e.event_date >= today);
+    return next >= 0 ? next : 0;
   }, [events]);
-
-  const [openId, setOpenId] = useState<string | null>(defaultOpen);
-  useEffect(() => setOpenId(defaultOpen), [defaultOpen]);
 
   if (events.length === 0) return null;
 
+  const chosen = events.filter((e) => selected.includes(e.event_id)).length;
+  const allChosen = chosen === events.length;
+
   return (
-    <div style={{ marginBottom: 24 }}>
-      <span style={label}>{celebrationName ? `${celebrationName} — your invitation` : "Your invitation"}</span>
-      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-        {events.map((e, i) => (
+    <div className="reveal" style={{ marginBottom: 24 }}>
+      <div className="invite-eyebrow">The celebrations</div>
+      <h2 className="invite-section-title">
+        {celebrationName ? `${celebrationName} — your invitation` : "Your invitation"}
+      </h2>
+      <SwipeTrack
+        count={events.length}
+        label="Ceremonies you're invited to"
+        initialIndex={startIndex}
+        slideLabel={(i) => events[i].name}
+        renderSlide={(i) => (
           <EventCard
-            key={e.event_id}
-            event={e}
+            event={events[i]}
             index={i}
-            open={openId === e.event_id}
-            onOpen={() => setOpenId((cur) => (cur === e.event_id ? null : e.event_id))}
             selectable={selectable}
-            selected={selected.includes(e.event_id)}
-            onToggle={() => onToggle(e.event_id)}
+            selected={selected.includes(events[i].event_id)}
+            onToggle={() => onToggle(events[i].event_id)}
           />
-        ))}
-      </div>
+        )}
+        renderDot={(i, active) => {
+          const on = selected.includes(events[i].event_id);
+          return (
+            <span className={`event-dot${on ? " is-chosen" : ""}${active ? " is-active" : ""}`}>
+              {on && <Check size={10} strokeWidth={3} />}
+            </span>
+          );
+        }}
+        footer={
+          selectable ? (
+            <div className="event-tally">
+              <span>
+                {chosen} of {events.length} {events.length === 1 ? "ceremony" : "ceremonies"} selected
+              </span>
+              {!allChosen && events.length > 1 && (
+                <button
+                  type="button"
+                  className="event-tally-all btn-anim"
+                  onClick={() =>
+                    events.forEach((e) => {
+                      if (!selected.includes(e.event_id)) onToggle(e.event_id);
+                    })
+                  }
+                >
+                  <CheckCheck size={14} /> I&apos;ll be at all of them
+                </button>
+              )}
+            </div>
+          ) : null
+        }
+      />
       {selectable && (
-        <div style={{ fontSize: 12.5, color: "var(--color-text-faint)", marginTop: 10 }}>
-          Tap “Count me in” on each ceremony you can make — you can change any of them later.
+        <div style={{ fontSize: 12.5, color: "var(--color-text-faint)", marginTop: 8, textAlign: "center" }}>
+          Swipe through each ceremony and tap “Count me in” on the ones you can make.
         </div>
       )}
     </div>

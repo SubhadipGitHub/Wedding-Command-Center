@@ -111,6 +111,7 @@ import ThemeToggle from "./ThemeToggle";
 import CollapsibleSection from "./CollapsibleSection";
 import EventPicker from "./EventPicker";
 import MembersPanel from "./MembersPanel";
+import InvitationPanel from "./InvitationPanel";
 import HelpContent from "./help/HelpContent";
 import {
   EventRole,
@@ -148,6 +149,7 @@ import {
   HeartHandshake,
   Mail,
   Sparkles,
+  ScrollText,
   ListChecks,
   MessageCircle,
   Video,
@@ -416,6 +418,12 @@ const NAV_ITEMS = [
     label: "Events",
     icon: CalendarRange,
     help: "The ceremonies, their venues, dates and times. Everything here is what guests see on their invitation link, so an edit reaches them immediately.",
+  },
+  {
+    key: "invitation" as const,
+    label: "Invitation",
+    icon: ScrollText,
+    help: "What guests see before they reply: the scroll that opens their invitation, the couple's names and photo, the music, a gallery and a quiz. Every change reaches every guest's link on its next load.",
   },
   {
     key: "guests" as const,
@@ -1044,6 +1052,7 @@ export default function Home() {
     | "calendar"
     | "rooms"
     | "events"
+    | "invitation"
     | "guests"
     | "vendors"
     | "transport"
@@ -1054,7 +1063,7 @@ export default function Home() {
     "tab",
     session?.user?.id ? `wcd.tab.${session.user.id}` : null,
     "rooms",
-    oneOf("overview", "calendar", "rooms", "events", "guests", "vendors", "transport", "sharing", "profile", "help")
+    oneOf("overview", "calendar", "rooms", "events", "invitation", "guests", "vendors", "transport", "sharing", "profile", "help")
   );
 
   // The hero's orientation line, which only a phone folds away (the (i) beside
@@ -6397,6 +6406,17 @@ export default function Home() {
             bookingEnabled={cabBookingOn}
             vendors={vendors}
             guests={guests}
+          />
+        )}
+
+        {dataLoaded && tab === "invitation" && activeEvent && role && (
+          <InvitationPanel
+            event={activeEvent}
+            role={role}
+            guestLink={(() => {
+              const g = guests.find((x) => x.rsvp_token);
+              return g ? rsvpLink(g) : null;
+            })()}
           />
         )}
 

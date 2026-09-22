@@ -145,3 +145,50 @@ export const VENDOR_CATEGORIES = ["accommodation", "food", "venue", "photography
 // The four guest categories. The RSVP page draws a matching illustration for
 // each, so this list and CategoryArt in app/rsvp/[token] move together.
 export const GUEST_CATEGORIES = ["family", "friends", "colleagues", "others"] as const;
+
+// ---- the invitation (migration 20260927) ---------------------------------
+// What a guest reads before they reply. The wedding-level fields live on
+// `events`; the gallery and quiz are their own event-scoped tables.
+
+export type GuestCategory = (typeof GUEST_CATEGORIES)[number];
+
+export type InvitationSettings = {
+  couple_names: string | null;
+  invite_date_line: string | null;
+  invite_tagline: string | null;
+  hero_image_url: string | null;
+  // A different hero per guest category; any key left out uses the one above.
+  hero_image_by_category: Partial<Record<GuestCategory, string>>;
+  music_url: string | null;
+  music_title: string | null;
+  invite_gate_enabled: boolean;
+};
+
+export type GalleryItem = {
+  id: string;
+  event_id: string;
+  image_url: string;
+  caption: string | null;
+  sort_order: number;
+};
+
+export type QuizKind = "trivia" | "poll";
+
+export type QuizQuestion = {
+  id: string;
+  event_id: string;
+  kind: QuizKind;
+  prompt: string;
+  options: string[];
+  // The right option for trivia; always null for a poll.
+  correct_index: number | null;
+  sort_order: number;
+  active: boolean;
+};
+
+export type QuizAnswerRow = {
+  guest_id: string;
+  question_id: string;
+  choice: number;
+  answered_at: string;
+};
