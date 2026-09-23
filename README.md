@@ -787,7 +787,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260924_transport_booking_switch.sql` | 2026-09-13 |
 | `20260925_instant_booking_and_ride_queue.sql` | 2026-09-13 |
 | `20260926_rsvp_draft_status.sql` | 2026-09-13 |
-| `20260927_invitation_experience.sql` | not yet — safe either side of the deploy |
+| `20260927_invitation_experience.sql` | 2026-09-22 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
