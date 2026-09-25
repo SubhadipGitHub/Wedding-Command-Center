@@ -488,8 +488,9 @@ There is **no repeating nag over push**. The driver console still chimes every t
 is open and a trip is unaccepted, but that is the open tab doing it. One push per event, by choice.
 
 For the same reason the family's "hasn't accepted after five minutes" escalation stays in-app only: it
-is a time-based condition with no row change to fire a trigger on, and `pg_cron` is not enabled. If it
-turns out to matter, a cron job and a sweep are a small follow-up.
+is a time-based condition with no row change to fire a trigger on. `pg_cron` has since become available
+on this project (20260925 schedules `wcd-expire-stale-rides` every 15 minutes, and it runs), so if the
+escalation turns out to matter, a sweep on that same schedule is a small follow-up.
 
 ### Setting it up
 
@@ -1366,9 +1367,9 @@ a minute, so a trigger that let a writer move the stamp *forward* would push the
 once a minute and make the request immortal. A queued ride that is then cancelled keeps `queued_at`, so
 the record still shows how long it waited.
 
-**There is still no cron on this project**, and that has not changed as a matter of principle — it is
-scheduled where it can be. The migration creates `pg_cron` and schedules the sweep every 15 minutes
-*if the extension can be had*, inside its own exception block so a project whose role cannot create
+**Cron is a bonus, never the only heartbeat.** The migration creates `pg_cron` and schedules the sweep
+every 15 minutes *if the extension can be had* — on the live project it could, and
+`wcd-expire-stale-rides` runs — inside its own exception block so a project whose role cannot create
 extensions still applies the file (it says so with a `NOTICE`). Either way the sweep also runs from
 three paths that are already polled:
 
@@ -1523,6 +1524,50 @@ Not wired up. Markers animate by interpolating between raw GPS fixes, which at a
 looks smooth enough. OSRM's public demo server is explicitly not for production use and is rate-limited,
 so it isn't used; `lib/geo.ts` marks the seam where OSRM or OpenRouteService drops in if the trail ever
 looks jagged.
+
+## Backups and CI
+
+Two GitHub Actions in `.github/workflows/`:
+
+- **`ci.yml`** runs `npm run typecheck` and `npm run build` on every pull request and every push to
+  `main`. It needs no secrets — `lib/supabaseClient.ts` falls back to the publishable URL and key.
+  (`npm run lint` is gone: Next 16 removed `next lint`, and the repo has no ESLint config.)
+- **`db-backup.yml`** dumps the `public` schema every night at 03:00 IST and keeps it as a workflow
+  artifact for 30 days (Actions → *Nightly database backup* → a run → *Artifacts*). The free plan has
+  no point-in-time recovery and no downloadable backups, so this is the only copy of the guest list
+  outside Supabase. It can also be run by hand from the Actions tab.
+
+### Setting up the backup (once)
+
+The job connects as `backup_reader`, a role that can read everything and change nothing — never as
+`postgres`, so a leaked secret can't drop a table. In the Supabase SQL Editor, with a long random
+password of your own:
+
+```sql
+create role backup_reader login bypassrls password '<a long random password>';
+grant usage on schema public to backup_reader;
+grant select on all tables in schema public to backup_reader;
+grant select on all sequences in schema public to backup_reader;
+alter default privileges for role postgres in schema public grant select on tables to backup_reader;
+alter default privileges for role postgres in schema public grant select on sequences to backup_reader;
+```
+
+`bypassrls` is required, not a convenience: every table here has RLS on, and `pg_dump` refuses to dump
+a table whose rows a policy would filter rather than hand back a partial copy.
+
+Then take the **Session pooler** connection string from Dashboard → Connect (GitHub's runners have no
+IPv6, which the direct connection needs), change the user to `backup_reader.chyuonjrkiozevgweizd` and
+the password to yours, and add it as the repository secret `SUPABASE_BACKUP_DB_URL` (Settings →
+Secrets and variables → Actions). Run the workflow once by hand to check it.
+
+**Restoring** — download the artifact and, against a scratch project first:
+
+```
+pg_restore --clean --if-exists --no-owner --no-privileges -d "<db url>" wedding.dump
+```
+
+It holds the `public` schema only. Accounts live in `auth.users` and are not in it; restored into the
+same project they line up again, since `event_members` keys on the same user ids.
 
 ## Deploying
 
