@@ -1,0 +1,29 @@
+# Typecheck and production build on every pull request and every push to main.
+#
+# The build needs no secrets: lib/supabaseClient.ts falls back to the project's
+# publishable URL and key, and the push route only reads its keys at request
+# time. So a fork or a fresh clone checks exactly what Vercel will build.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build

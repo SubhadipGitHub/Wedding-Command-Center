@@ -1,0 +1,66 @@
+# Nightly backup of the wedding's data.
+#
+# The Supabase project is on the free plan, which has no point-in-time
+# recovery and no downloadable backups. This dumps the `public` schema — every
+# guest, party, room, vendor, ceremony, ride and setting — at 03:00 IST and
+# keeps it as a workflow artifact for 30 days. The repository is private, so
+# only its collaborators can download one.
+#
+# It connects as `backup_reader`, a login role that can only SELECT (see the
+# README, "Backups"), never as `postgres`: a leaked secret here should be able
+# to read, not to change or drop anything.
+#
+# Restore: download the artifact, then
+#   pg_restore --clean --if-exists --no-owner --no-privileges -d "<db url>" wedding.dump
+# (against a scratch project first — `--clean` drops what it replaces).
+name: Nightly database backup
+
+on:
+  schedule:
+    - cron: "30 21 * * *" # 21:30 UTC = 03:00 IST
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check the secret is set
+        env:
+          SUPABASE_BACKUP_DB_URL: ${{ secrets.SUPABASE_BACKUP_DB_URL }}
+        run: |
+          if [ -z "$SUPABASE_BACKUP_DB_URL" ]; then
+            echo "::error::SUPABASE_BACKUP_DB_URL is not set — see README, Backups."
+            exit 1
+          fi
+
+      # The server is Postgres 17, and pg_dump refuses a newer server than
+      # itself, so the runner's default client is not enough.
+      - name: Install the Postgres 17 client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+
+      - name: Dump
+        env:
+          SUPABASE_BACKUP_DB_URL: ${{ secrets.SUPABASE_BACKUP_DB_URL }}
+        run: |
+          stamp=$(TZ=Asia/Kolkata date +%Y-%m-%d)
+          echo "STAMP=$stamp" >> "$GITHUB_ENV"
+          mkdir -p backup
+          /usr/lib/postgresql/17/bin/pg_dump "$SUPABASE_BACKUP_DB_URL" \
+            --schema=public --format=custom --no-owner --no-privileges \
+            --file="backup/wedding.dump"
+          # A quick sanity line in the run log: how many tables carried data.
+          /usr/lib/postgresql/17/bin/pg_restore --list backup/wedding.dump | grep -c "TABLE DATA" \
+            | xargs -I{} echo "Tables with data: {}"
+          ls -la backup
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wedding-db-${{ env.STAMP }}
+          path: backup/wedding.dump
+          retention-days: 30
+          if-no-files-found: error
