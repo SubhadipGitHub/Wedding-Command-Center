@@ -120,8 +120,9 @@ export default function PrivacyPage() {
           <li>
             <strong>Gravatar (Automattic)</strong> — the deck draws profile pictures from Gravatar. To
             do that a browser sends Gravatar a one-way hash of the account&apos;s email address, along
-            with that browser&apos;s IP address. It applies to signed-in organisers only. Guest avatars
-            are generated from a name, not an email.
+            with that browser&apos;s IP address. It applies to signed-in organisers only. Guests,
+            vendors and hotels are shown as initials drawn in the browser, and nothing about them is
+            sent to Gravatar.
           </li>
           <li>
             <strong>OpenStreetMap</strong> — the live map draws its tiles from OpenStreetMap&apos;s

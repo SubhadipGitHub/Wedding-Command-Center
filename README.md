@@ -810,6 +810,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260925_instant_booking_and_ride_queue.sql` | 2026-09-13 |
 | `20260926_rsvp_draft_status.sql` | 2026-09-13 |
 | `20260927_invitation_experience.sql` | 2026-09-22 |
+| `20260928_private_driver_positions.sql` | 2026-09-26 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -1008,7 +1009,21 @@ the old schema for long: a bulk upload with a typo'd status would still be accep
 **Applied 2026-09-13.** The live data had 34 `pending`, 5 `confirmed`, no `NULL`s and nothing outside
 the vocabulary, so the CHECK went on cleanly with no rejected rows. The manual sort described above is
 still outstanding — the 34 `pending` guests are exactly as they were, since the migration doesn't (and
-can't) know which of them were actually sent a link.
+can't) know which of them were actually sent a link. *Resolved 2026-09-26:* the family confirmed every
+one of them (33 after later edits) had been sent their link, so all stay `pending` — no sort needed.
+
+`20260928_private_driver_positions.sql` closes a hole in live tracking. The family's map used to hear
+drivers on a **public** Broadcast channel, `drivers-live:<event_id>`, that each console sent to from
+the phone — and a public channel is open to anyone holding the anon key (in every page) and the event
+id (which every driver is given by `driver_me`). That was enough to watch every car in the wedding, or
+to put fake ones on the family's map. Now `driver_ping`, which already checks the driver's session,
+relays each fix with `realtime.send(..., private => true)`; one SELECT policy on `realtime.messages`
+(through `driver_positions_topic_readable`) lets only an account that can read the event listen, and
+there is no INSERT policy, so no browser can send on it at all. The console no longer broadcasts and
+pings every 5 seconds instead of 15. Apply the SQL before deploying the code: old bundles keep working
+in between, the map falling back to its 20-second poll. Verified after applying: a member reads their
+own wedding's topic, not another's; a junk topic and a signed-out caller are refused; `anon` cannot
+execute the helper.
 
 **On the time zone.** 20260913 wrote `Asia/Calcutta`. That is a deprecated backward-compatibility link,
 and a trimmed `tzdata` build can omit it entirely — at which point Postgres raises *time zone not
@@ -1090,9 +1105,10 @@ been replaced or that they have been taken off duty. It returns the driver's own
 nothing else.
 
 The console shows their runsheet, hands off to Google Maps for turn-by-turn, holds a Screen Wake Lock
-while a trip is running, and streams position two ways: a Supabase Broadcast every 3 seconds so the
-admin map moves in near real time, and a durable upsert into `driver_locations` every 15 seconds. The
-map also polls every 20 seconds, so it still works if Broadcast is off. Route points queue in
+while a trip is running, and reports its position every 5 seconds through `driver_ping`: a durable
+upsert into `driver_locations`, which the database also relays on a **private** Realtime channel so the
+admin map moves in near real time (see `20260928`). The phone never broadcasts itself. The map also
+polls every 20 seconds, so it still works if Realtime is off. Route points queue in
 `localStorage` when the phone loses signal and flush when it comes back, which is why the trip distance
 is computed from the trail on the server rather than trusted from the device.
 

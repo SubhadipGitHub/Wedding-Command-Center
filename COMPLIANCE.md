@@ -93,7 +93,10 @@ flagged on sight by the next reviewer, and the plausible "fix" (a `<link>` to
 receive visitor IP addresses at runtime:
 
 - **Gravatar (Automattic)** — the deck fetches organiser avatars, sending
-  Gravatar a hash of the account email plus the browser's IP.
+  Gravatar a hash of the account email plus the browser's IP. Until
+  2026-09-26 it also fetched an identicon for every guest, party, vendor and
+  hotel row, seeded with an MD5 of name + phone — which contradicted `/privacy`
+  and is reversible for a ten-digit number. Those rows now draw initials only.
 - **OpenStreetMap** — the live map's tiles, sending OSM the viewer's IP and
   roughly which area is on screen.
 
@@ -103,8 +106,8 @@ matter. Both are disclosed in `/privacy` and neither was changed here — removi
 alters how the app looks and works, which is past what an audit should do on
 its own. If the font item was motivated by third-party IP leakage, **this is
 where that concern actually lands**, and it is a product decision worth taking:
-Gravatar can be dropped for generated initials (guest avatars already work that
-way), and OSM tiles can be self-proxied.
+Gravatar can be dropped for organisers too (everyone else already gets
+initials), and OSM tiles can be self-proxied.
 
 ## 3. Session replay off by default, inputs masked — NOT APPLICABLE
 

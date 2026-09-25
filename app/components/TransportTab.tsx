@@ -291,11 +291,17 @@ export default function TransportTab({
     setWinBuffer(String(coverage.buffer_days ?? 2));
   }, [coverage]);
 
-  // Broadcast gives sub-second marker movement; the 20s poll above is the
+  // Broadcast gives near-real-time marker movement; the 20s poll above is the
   // fallback if a project has Realtime broadcast turned off.
+  //
+  // Private, so it is RLS-checked: only an account that can read this event may
+  // join, and only the database (via `driver_ping`) can send on it. The public
+  // channel of the same name that drivers once sent to was readable and
+  // writable by anyone holding the anon key and the event id (20260928).
   useEffect(() => {
+    let cancelled = false;
     const channel = supabase.channel(`drivers-live:${eventId}`, {
-      config: { broadcast: { self: false } },
+      config: { private: true },
     });
     channel.on("broadcast", { event: "pos" }, ({ payload }) => {
       if (!payload?.driver_id) return;
@@ -317,12 +323,21 @@ export default function TransportTab({
     // channel's state is surfaced rather than swallowed. The 20s poll above
     // keeps the map roughly right meanwhile, which is why this is a quiet chip
     // and not an alarm.
-    channel.subscribe((status) => {
-      if (status === "SUBSCRIBED") setLiveState("live");
-      else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setLiveState("reconnecting");
-      else if (status === "CLOSED") setLiveState("off");
-    });
+    // A private join is authorised by the socket's JWT, so hand it the signed-in
+    // session's token before joining rather than racing the client's own sync.
+    supabase.realtime
+      .setAuth()
+      .catch(() => {})
+      .then(() => {
+        if (cancelled) return;
+        channel.subscribe((status) => {
+          if (status === "SUBSCRIBED") setLiveState("live");
+          else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setLiveState("reconnecting");
+          else if (status === "CLOSED") setLiveState("off");
+        });
+      });
     return () => {
+      cancelled = true;
       supabase.removeChannel(channel);
     };
   }, [eventId]);
