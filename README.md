@@ -91,6 +91,28 @@ Two things the server tells us that the app surfaces:
 - `lib/transport.ts` — the transport types, status labels, the Google Maps deep link and the Kolkata time helpers (`istLocalToIso` converts a `datetime-local` value without going through the browser's own zone)
 - `lib/geo.ts` — Haversine distance, geofence check and marker interpolation
 
+## Working on this with Claude Code
+
+`.claude/agents/` holds four project subagents, and `.claude/skills/` holds the skills they lean on. The subagents and six of the skills are written for this codebase. The `vercel-*`, `web-design-guidelines` and `writing-guidelines` skills are vendored from vercel-labs/agent-skills.
+
+| Agent | Owns | Preloaded skills |
+| --- | --- | --- |
+| `solution-architect` | Designing a change before it is built: schema, RLS, which surface, build order. Read-only; never edits files | `feature-blueprint`, `public-link-audit` |
+| `backend-developer` | Migrations, policies, token-gated functions, `lib/` logic, `/api/push` | `supabase-migration`, `public-link-audit`, `ship-check` |
+| `frontend-developer` | The deck, the invitation and the driver console: components, layout, dark mode, accessibility, performance | `deck-ui-conventions`, `vercel-react-best-practices`, `vercel-composition-patterns`, `web-design-guidelines`, `ship-check` |
+| `marketing` | Guest-facing wording, invite templates, link previews, showcase material. Drafts only; never sends | `invitation-voice`, `writing-guidelines` |
+
+The project skills:
+
+- `feature-blueprint`: the design template, from problem to build order to docs.
+- `supabase-migration`: naming, idempotency, event-scoped RLS, function grants, and the Migrations ledger below.
+- `public-link-audit`: what the anon key can reach, and what each guest or driver function may return.
+- `deck-ui-conventions`: tokens, shared components, the 860px layout, and states.
+- `invitation-voice`: tone and channel limits for anything a guest reads.
+- `ship-check`: the pre-PR gate (freshness, `tsc`, build, diff sweeps, a look in the browser, docs).
+
+Three rules are built into all of them. Check the branch isn't behind `origin/main` before touching the schema. Never apply a migration to the live project without an explicit go-ahead. Never send a message on the family's behalf.
+
 ## Data model (Supabase)
 
 - `hotels`, `room_bookings` (one row per accommodation booking, date-range based), `room_assignments` (guest ↔ booking, whole-stay or per-night), `guests`, `vendors`, `timeline_events`

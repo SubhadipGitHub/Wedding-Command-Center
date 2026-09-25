@@ -10,3 +10,4 @@ node_modules_trash_*/
 # rather than tracked, so it never lands in an unrelated diff.
 /AGENTS.md
 /CLAUDE.md
+push-secrets.env
