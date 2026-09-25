@@ -492,8 +492,8 @@ function renderTemplate(body: string, vars: { name: string; rsvp_link: string; v
     .replace(/\{\{video\}\}/g, vars.video);
 }
 
-// ---- tiny dependency-free MD5, used only to seed Gravatar's identicon
-// service (avatars derived from name/phone, no email or npm package needed).
+// ---- tiny dependency-free MD5, used only to hash a signed-in organiser's
+// email for Gravatar (no npm package needed).
 function md5(input: string): string {
   function rotl(x: number, c: number) {
     return (x << c) | (x >>> (32 - c));
@@ -566,16 +566,11 @@ function md5(input: string): string {
     .join("");
 }
 
-// Gravatar identicon seeded by name+phone (no email needed) — d=identicon
-// picks the abstract-geometric style, f=y forces it even if the hash happens
-// to collide with a real Gravatar account.
-function gravatarIdenticonUrl(seed: string, size = 40) {
-  const hash = md5(seed.trim().toLowerCase() || "wedding-command-deck");
-  return `https://www.gravatar.com/avatar/${hash}?d=identicon&f=y&s=${size * 2}`;
-}
-
 // Real Gravatar for a signed-in account's email address (d=retro gives a
-// generated avatar when the address has no Gravatar of its own).
+// generated avatar when the address has no Gravatar of its own). Organisers
+// only: guests, parties, vendors and hotels never reach Gravatar — an MD5 of
+// a name plus a ten-digit phone number is trivially reversible, so they get
+// the initials drawn underneath instead.
 function gravatarEmailUrl(email: string, size = 96) {
   const hash = md5((email || "").trim().toLowerCase());
   return `https://www.gravatar.com/avatar/${hash}?d=retro&s=${size * 2}`;
@@ -952,10 +947,10 @@ function Avatar({ name, seed, size = 32, email, ring }: { name: string; seed: st
       title={name}
     >
       {initials(name)}
-      {!imgFailed && (
+      {email && !imgFailed && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={email ? gravatarEmailUrl(email, size) : gravatarIdenticonUrl(seed || name, size)}
+          src={gravatarEmailUrl(email, size)}
           alt=""
           width={size}
           height={size}

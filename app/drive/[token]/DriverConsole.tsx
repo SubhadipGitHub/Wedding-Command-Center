@@ -82,8 +82,9 @@ type DriverMe = {
 
 type QueuedPoint = { lat: number; lng: number; t: string };
 
-const PING_INTERVAL_MS = 15000; // durable upsert into driver_locations
-const BROADCAST_INTERVAL_MS = 3000; // low-latency nudge to the admin map
+// Durable upsert into driver_locations, which the database also relays to the
+// family's map over a private Realtime channel (migration 20260928).
+const PING_INTERVAL_MS = 5000;
 const FLUSH_INTERVAL_MS = 20000; // breadcrumb queue flush
 const SESSION_KEY = "wcd_driver_session";
 
@@ -308,7 +309,6 @@ export default function DriverConsole({ token }: { token: string }) {
   const headingRef = useRef<number | null>(null);
   const speedRef = useRef<number | null>(null);
   const wakeLockRef = useRef<any>(null);
-  const channelRef = useRef<any>(null);
 
   const activeRide = useMemo(() => rides.find((r) => r.status === "IN_PROGRESS") || null, [rides]);
 
@@ -745,7 +745,9 @@ export default function DriverConsole({ token }: { token: string }) {
     enqueuePoint(activeRide.ride_id, fix);
   }, [fix, activeRide, enqueuePoint]);
 
-  // Durable position, every 15s.
+  // Durable position, every 5s. This is also what moves the family's map:
+  // `driver_ping` relays each fix on a private Realtime channel, so the console
+  // never broadcasts from the browser (see 20260928 for why).
   //
   // The result used to be dropped on the floor, so a ping that failed — an
   // expired session, a network refusal, a function that isn't there — looked
@@ -788,49 +790,6 @@ export default function DriverConsole({ token }: { token: string }) {
   useEffect(() => {
     if (hasFix) sendPing();
   }, [hasFix, sendPing]);
-
-  // Low-latency broadcast, every 3s, so the admin map moves in near real time
-  // without a database write per tick.
-  //
-  // The channel is named per event, which is what the family's map listens on.
-  // This used to broadcast on a bare "drivers-live" that nothing subscribed to,
-  // so every one of these sends went nowhere — and it tore the channel down and
-  // resubscribed on each GPS fix besides. Without event_id (an older database)
-  // there is no channel to name, and the 15s ping above carries the position
-  // instead.
-  const driverId = me?.driver_id;
-  const eventId = me?.event_id;
-  useEffect(() => {
-    if (!session || !driverId || !eventId) return;
-    const channel = supabase.channel(`drivers-live:${eventId}`, {
-      config: { broadcast: { self: false } },
-    });
-    channel.subscribe();
-    channelRef.current = channel;
-
-    const t = setInterval(() => {
-      const p = fixRef.current;
-      if (!p || !navigator.onLine) return;
-      channel.send({
-        type: "broadcast",
-        event: "pos",
-        payload: {
-          driver_id: driverId,
-          lat: p.lat,
-          lng: p.lng,
-          heading: headingRef.current,
-          speed: speedRef.current,
-          at: new Date().toISOString(),
-        },
-      });
-    }, BROADCAST_INTERVAL_MS);
-
-    return () => {
-      clearInterval(t);
-      supabase.removeChannel(channel);
-      channelRef.current = null;
-    };
-  }, [session, driverId, eventId]);
 
   // ---- keep the screen awake while driving --------------------------------
   useEffect(() => {
