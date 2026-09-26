@@ -856,7 +856,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260928_private_driver_positions.sql` | 2026-09-26 |
 | `20260929_db_housekeeping.sql` | 2026-09-26 |
 | `20260930_rsvp_reminders.sql` | 2026-09-26 |
-| `20261001_unaccepted_trip_escalation.sql` | not yet applied |
+| `20261001_unaccepted_trip_escalation.sql` | 2026-09-26 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -1097,7 +1097,10 @@ not do** above for the rule). Two columns on `rides` — `accept_escalated_at` a
 at most twenty a pass, pushes the family and the driver through the existing `push_jobs_*` helpers, and
 stamps the ride *before* dispatching, so a failed post can't raise it again every minute. It is granted to
 nobody; the `wcd-escalate-unaccepted` cron job runs it every minute. No code change goes with it, so it can
-be applied at any time.
+be applied at any time. Verified after applying, against a rolled-back fixture: an assignment ten minutes old is
+raised once and a second pass does nothing; a pickup within the hour is raised at once; an accepted trip
+never is; and reassigning re-stamps `assigned_at`, so the new driver gets their own five minutes before
+being raised in turn.
 
 **On the time zone.** 20260913 wrote `Asia/Calcutta`. That is a deprecated backward-compatibility link,
 and a trimmed `tzdata` build can omit it entirely — at which point Postgres raises *time zone not
