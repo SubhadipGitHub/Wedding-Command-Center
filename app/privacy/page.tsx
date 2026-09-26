@@ -129,6 +129,13 @@ export default function PrivacyPage() {
             servers, which see the viewer&apos;s IP address and roughly which area the map is showing.
           </li>
           <li>
+            <strong>The hotel you are staying at</strong> — if the family gives you a room, that hotel&apos;s
+            front desk gets a private link to its own guest list: your name, how many are in your party,
+            your room, your nights, your meal preference, and any room note the family adds. Never your
+            phone number, your travel plans, or anything about guests staying elsewhere. The family can
+            replace a hotel&apos;s link at any time, and the old one stops working.
+          </li>
+          <li>
             <strong>Your browser&apos;s push service</strong> — Apple, Google or Mozilla, depending on
             the browser. If you turn on alerts, the text of a notification passes through them,
             encrypted, on the way to your device.

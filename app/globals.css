@@ -3751,3 +3751,18 @@ video {
     transition: none !important;
   }
 }
+
+/* ---- printing ----------------------------------------------------------------
+   The hotel arrivals page is the one screen people print — a front desk pins it
+   up. Controls go, cards stay whole across page breaks, and shadows (which
+   print as grey smears) are dropped. Colours stay tokens, so nothing here needs
+   a dark value. */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .print-keep {
+    break-inside: avoid;
+    box-shadow: none !important;
+  }
+}

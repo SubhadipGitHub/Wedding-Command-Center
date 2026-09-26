@@ -57,6 +57,7 @@ Two things the server tells us that the app surfaces:
 - `app/reset-password/page.tsx` — where the "set a new password" email lands
 - `app/EventPicker.tsx` — choose which event to open, or start a new one
 - `app/MembersPanel.tsx` — the Sharing tab: who can reach this event and what they may do
+- `app/arrivals/[token]/` — a hotel's own live arrivals list (no sign-in; see "Hotel arrivals")
 - `app/rsvp/[token]/` — the public, per-guest RSVP form (no sign-in; see "Guest RSVP portal" below)
 - `app/drive/[token]/` — the public driver console: trips, history and profile (no sign-in, PIN-gated; see "Transport" below)
 - `app/components/OverviewTab.tsx` — the Overview tab: the four stat bands, the suggestions card, demand vs supply, the ceremony breakdown and the reply-rate chart (see "The Overview")
@@ -67,6 +68,7 @@ Two things the server tells us that the app surfaces:
 - `app/components/DriverPhoto.tsx` — the driver's face, in the three places it appears; falls back to their initials on the brand gradient
 - `app/components/BulkUploadModal.tsx` — the two-step CSV dialog behind Guests → Actions → Bulk upload and the same on Vendors: download the template, drop the filled-in file back, review row by row, then write (see "Bulk upload")
 - `app/components/ContactImportModal.tsx` — Guests → Actions → Import from phone: reads a phone's `.vcf` export in the browser and links each contact to a guest or adds them as a new one (see "Importing contacts from a phone")
+- `app/components/ArrivalsPanel.tsx` — Rooms → Arrivals by hotel: each hotel's count, whether it has seen the latest list, and its link (see "Hotel arrivals")
 - `app/components/ReminderQueue.tsx` — Guests → Actions → Chase replies: everyone awaiting a reply, sorted into who can be reminded now and who can't, one WhatsApp Send each (see "Chasing replies")
 - `app/components/ui.tsx` — the modals, pagers, search boxes and dropdowns shared across tabs. `DropdownMenu` renders its panel through a portal on `<body>`, positioned `fixed` from the trigger's rect: every long table here sits in a `.scroll-x` wrapper, and `overflow-x: auto` makes the browser compute `overflow-y` to `auto` as well, so an absolutely-positioned menu on the last row was clipped at the container's edge — a `z-index` can't escape an overflow ancestor. It flips above the trigger when there's no room below and clamps to the viewport.
 - `app/layout.tsx` — root layout, font loading
@@ -79,6 +81,7 @@ Two things the server tells us that the app surfaces:
 - `lib/vendors.ts` — the vendor category labels and their icons, shared by the vendors table, the vendor form and the Overview's payments breakdown
 - `lib/vcard.ts` — the `.vcf` reader: unfolds lines, decodes quoted-printable, and throws photo data away as it reads rather than after
 - `lib/contactMatch.ts` — scores a contact's name against the guest list, and turns the reader's per-contact decisions into the same import plan a CSV produces
+- `lib/arrivals.ts` — the arrivals list's shapes, grouping by arrival day, the meal tally, and "has the hotel seen this version"
 - `lib/reminders.ts` — who is due a reminder (pending, under two, rested three days), the "reminded once, 4 days ago" line, and the reminder's wording
 - `lib/eventAccess.ts` — the role vocabulary and the capability checks the UI uses
 - `lib/passwordPolicy.ts` — the password rules, and the mapping from Supabase's weak-password reasons to something readable
@@ -528,6 +531,36 @@ Use the **public** production origin. The `*-subhadipgithubs-projects.vercel.app
 Vercel deployment protection and would swallow every push without saying so. After the first ride
 change, `select * from net._http_response order by created desc limit 5;` should show a 2xx.
 
+## Hotel arrivals
+
+Every hotel gets its own **live** list of who is arriving — built from the room allotments, so it changes
+the moment a room is assigned, moved or cleared, with nothing to resend. **Rooms → Arrivals by hotel** has a
+row per hotel with a booking: how many people and rooms it's expecting, and whether the hotel has seen the
+latest version.
+
+**What the hotel sees**, at `/arrivals/<token>` (no account; the token is the key): per party, the name,
+how many people, their rooms here and the nights in each, check-in and check-out, each member's name and
+meal preference and whether they've confirmed, and the room notes. Grouped by the day they arrive, with
+totals and a meal tally for the kitchen at the top, and a Print button — it prints as a clean sheet. It
+refreshes itself every minute while open. **What it never sees**, by the family's decision: phone numbers,
+travel details, costs, other hotels, or anyone not staying there. Declined guests drop off it.
+
+**Did they see the change?** Opening the link records when, and which version of the list (a fingerprint
+of exactly what they'd see). The deck compares that with the list as it stands: *hasn't opened their link
+yet*, *has seen the latest list*, or *rooms changed since the hotel last looked — worth a message*. That's
+the prompt to nudge the front desk after moving someone.
+
+**Sharing it.** *Send on WhatsApp* opens a message to the hotel's contact number (or the contact picker if
+there isn't one) saying the link keeps itself current. Copy, open (to see exactly what they see), and — for
+editors — *new link*, which kills the old one at once. The per-guest assignment form's notes field says
+the hotel sees it.
+
+**One definition.** The list is built once, in `hotel_arrivals_list()` (migration `20261002`), and both
+the hotel's page and the deck's preview read it — they can't drift apart. A party is placed through its
+numbered room slots, a guest assigned on their own through theirs; a whole-stay assignment covers every
+night of its booking, a per-night one its own date.
+
+
 ## Events, sharing and permissions
 
 Everything in the deck belongs to an **event** — one wedding. An event is created by a user, who becomes its owner, and it is the unit of sharing: invite someone to an event and they see every guest, vendor, hotel, booking, room assignment and ceremony in it, and nothing from any other event.
@@ -857,6 +890,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260929_db_housekeeping.sql` | 2026-09-26 |
 | `20260930_rsvp_reminders.sql` | 2026-09-26 |
 | `20261001_unaccepted_trip_escalation.sql` | 2026-09-26 |
+| `20261002_hotel_arrivals.sql` | 2026-09-26 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -1101,6 +1135,19 @@ be applied at any time. Verified after applying, against a rolled-back fixture: 
 raised once and a second pass does nothing; a pickup within the hour is raised at once; an accepted trip
 never is; and reassigning re-stamps `assigned_at`, so the new driver gets their own five minutes before
 being raised in turn.
+
+`20261002_hotel_arrivals.sql` is behind **Hotel arrivals**. Three columns on `hotels`: `arrivals_token`
+(unique, unguessable), `arrivals_seen_at` and `arrivals_seen_fingerprint`. Four functions:
+`hotel_arrivals_list(hotel)` builds the list and is granted to nobody; `hotel_arrivals(token)` is the
+hotel's page — **the one new function on the anon surface** — resolving exactly one hotel from the token,
+returning that list plus the hotel's and wedding's names, and stamping what was seen;
+`admin_hotel_arrivals(hotel)` is the deck's preview behind `can_read_event`; and
+`admin_rotate_hotel_arrivals_link(hotel)` issues a new token behind `can_write_event`. Apply it before
+deploying the code; without it the Rooms tab says which file to run and the hotel page says the link
+isn't in use. Audited after applying: `anon` can execute exactly one more function than before
+(`hotel_arrivals`); signed out, it returns only the hotel's list and no phone number, while the list
+builder and the deck's function refuse; a signed-in non-member is refused; opening the link reads as
+*seen* until a room changes; and a new link makes the old one return nothing.
 
 **On the time zone.** 20260913 wrote `Asia/Calcutta`. That is a deprecated backward-compatibility link,
 and a trimmed `tzdata` build can omit it entirely — at which point Postgres raises *time zone not
