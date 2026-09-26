@@ -569,7 +569,9 @@ menu on **Vendors**. It is two steps and a review, in one dialog.
 There is no id column to keep track of. A row whose **Name** already exists in this event is an *update*
 of that row; a name that doesn't is a *new* one. Matching ignores case and collapses runs of spaces, so
 `  rina  das ` finds `Rina Das`. That is what makes the same file safe to upload twice — the second pass
-is all updates — and what makes a correction just the same row typed again.
+is all updates — and what makes a correction just the same row typed again. Being the key, the name is
+never itself rewritten by an upload: `  rina  das ` updates Rina Das and leaves her name spelt as it was
+(renaming someone is the edit form's job), and a new row's name has its runs of spaces tidied.
 
 Two consequences worth knowing:
 
@@ -638,7 +640,9 @@ folded over hundreds of lines each, so `PHOTO` and its continuation lines are dr
 rather than joined into a string and discarded afterwards — the difference between 60 ms and a locked-up
 tab. Beyond that the reader has to survive what phones actually write: folded lines (a leading space
 continues the one before), quoted-printable values (`=C3=A9`, folded by ending a line with `=` and *not*
-indenting the next, which the ordinary unfolding rule misses), and vCard 2.1 cards with no `FN` at all,
+indenting the next, which the ordinary unfolding rule misses — and decoded as *bytes* in the card's
+`CHARSET`, since each `=XX` is one byte of UTF-8: reading them as characters turned "Renée" into
+"RenÃ©e" and every Bengali name an Android phone exported into noise), and vCard 2.1 cards with no `FN` at all,
 whose name has to be rebuilt from the structured `N:family;given;…`.
 
 Numbers are normalised through the same rules the WhatsApp links already use, so a bare ten-digit number
@@ -1529,9 +1533,15 @@ looks jagged.
 
 Two GitHub Actions in `.github/workflows/`:
 
-- **`ci.yml`** runs `npm run typecheck` and `npm run build` on every pull request and every push to
-  `main`. It needs no secrets — `lib/supabaseClient.ts` falls back to the publishable URL and key.
+- **`ci.yml`** runs `npm run typecheck`, `npm test` and `npm run build` on every pull request and every
+  push to `main`. It needs no secrets — `lib/supabaseClient.ts` falls back to the publishable URL and key.
   (`npm run lint` is gone: Next 16 removed `next lint`, and the repo has no ESLint config.)
+- **Unit tests** (`npm test`, Vitest) sit beside the pure modules they cover as `lib/*.test.ts`: the
+  guest/bed/room/plate counting in `lib/guests.ts`, the CSV reader, the bulk-import planner, the vCard
+  reader and contact matching, date arithmetic, and the roster and IST helpers in `lib/transport.ts`.
+  They pin the rules this README describes — a family of five is five people and two rooms, a declined
+  member doesn't leave their party short, 22:00 → 06:00 runs into the next morning — so a refactor of
+  `app/page.tsx` can lean on them.
 - **`db-backup.yml`** dumps the `public` schema every night at 03:00 IST and keeps it as a workflow
   artifact for 30 days (Actions → *Nightly database backup* → a run → *Artifacts*). The free plan has
   no point-in-time recovery and no downloadable backups, so this is the only copy of the guest list

@@ -288,6 +288,12 @@ export function buildImportPlan(
     }
 
     const match = byKey.get(key);
+    // The name is the key, not a field to edit: a matched row keeps the
+    // spelling it has, so "  rina   das " finds "Rina Das" without renaming
+    // her to that. A new row gets its spaces tidied. Renaming someone is the
+    // edit form's job.
+    if (match) delete payload.name;
+    else if (typeof payload.name === "string") payload.name = payload.name.replace(/\s+/g, " ");
     if (!match) {
       planned.push({
         line: row.line,

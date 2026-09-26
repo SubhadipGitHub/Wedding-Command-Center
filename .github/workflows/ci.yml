@@ -1,4 +1,5 @@
-# Typecheck and production build on every pull request and every push to main.
+# Typecheck, unit tests and production build on every pull request and every
+# push to main.
 #
 # The build needs no secrets: lib/supabaseClient.ts falls back to the project's
 # publishable URL and key, and the push route only reads its keys at request
@@ -26,4 +27,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: npm test
       - run: npm run build
