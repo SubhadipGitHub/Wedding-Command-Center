@@ -41,6 +41,9 @@ import TransportTab from "./components/TransportTab";
 import OverviewTab from "./components/OverviewTab";
 import CalendarTab from "./components/CalendarTab";
 import { DisplayNameCard, PasswordCard } from "./components/ProfileCards";
+import { Field, FormLegend, FormSection } from "./components/forms";
+import VendorEditor, { type VendorPayload } from "./components/VendorEditor";
+import TemplateEditor, { type TemplatePayload } from "./components/TemplateEditor";
 import {
   NotificationBell,
   useAudioUnlock,
@@ -749,177 +752,10 @@ function BulkEditBar({
 
 
 
-// ---- modal form building blocks ----
-// Every add/edit dialog is built from these three, so the same rules read the
-// same way everywhere: fields grouped into titled sections, each section
-// labelled Required or Optional, a red asterisk on any field the form won't
-// save without, and a ? icon carrying the explanation that used to be buried
-// in placeholder text.
-// Hover or focus to read it, tap to pin it open — a native `title` tooltip is
-// too slow to appear and never shows on touch.
-function FieldHelp({ text }: { text: string }) {
-  const [shown, setShown] = useState(false);
-  return (
-    <span style={{ position: "relative", display: "inline-flex", flexShrink: 0 }}>
-      <button
-        type="button"
-        aria-label={text}
-        onMouseEnter={() => setShown(true)}
-        onMouseLeave={() => setShown(false)}
-        onFocus={() => setShown(true)}
-        onBlur={() => setShown(false)}
-        onClick={(e) => {
-          e.preventDefault();
-          setShown((v) => !v);
-        }}
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          padding: 0,
-          border: "none",
-          background: "none",
-          color: shown ? "var(--color-primary)" : "var(--color-text-faint)",
-          cursor: "help",
-        }}
-      >
-        <HelpCircle size={13} />
-      </button>
-      {shown && (
-        <span
-          role="tooltip"
-          style={{
-            position: "absolute",
-            top: "calc(100% + 6px)",
-            left: -8,
-            zIndex: 10,
-            width: 230,
-            padding: "8px 10px",
-            borderRadius: "var(--radius-sm)",
-            background: "var(--color-text)",
-            color: "var(--color-bg)",
-            fontSize: 12,
-            lineHeight: 1.45,
-            fontWeight: 400,
-            textTransform: "none",
-            letterSpacing: 0,
-            boxShadow: "var(--shadow-md)",
-            pointerEvents: "none",
-          }}
-        >
-          {text}
-        </span>
-      )}
-    </span>
-  );
-}
-
-function FormSection({
-  title,
-  help,
-  required,
-  children,
-}: {
-  title: string;
-  help?: string;
-  required?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <section style={{ marginBottom: 18 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
-        <h3
-          style={{
-            margin: 0,
-            fontSize: 12,
-            fontWeight: 700,
-            letterSpacing: 0.5,
-            textTransform: "uppercase",
-            color: "var(--color-text-muted)",
-          }}
-        >
-          {title}
-        </h3>
-        <span
-          style={{
-            padding: "1px 7px",
-            borderRadius: 10,
-            fontSize: 10.5,
-            fontWeight: 600,
-            letterSpacing: 0.3,
-            textTransform: "uppercase",
-            background: required ? "var(--color-danger-bg)" : "var(--color-surface-alt)",
-            color: required ? "var(--color-danger-fg)" : "var(--color-text-faint)",
-            border: required ? "none" : "1px solid var(--color-border)",
-          }}
-        >
-          {required ? "Required" : "Optional"}
-        </span>
-        {help && <FieldHelp text={help} />}
-      </div>
-      <div style={{ height: 1, background: "var(--color-border)", margin: "7px 0 12px" }} />
-      <div className="form-grid" style={{ alignItems: "start" }}>
-        {children}
-      </div>
-    </section>
-  );
-}
-
-// `group` renders a <div> instead of a <label> — for composite controls (a row
-// of checkboxes, a picker) where wrapping everything in one label would make
-// clicking the caption focus an arbitrary child.
-function Field({
-  label,
-  help,
-  required,
-  full,
-  group,
-  children,
-}: {
-  label: string;
-  help?: string;
-  required?: boolean;
-  full?: boolean;
-  group?: boolean;
-  children: React.ReactNode;
-}) {
-  const Tag: any = group ? "div" : "label";
-  return (
-    <Tag
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 5,
-        minWidth: 0,
-        gridColumn: full ? "1 / -1" : undefined,
-      }}
-    >
-      <span style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, color: "var(--color-text-muted)" }}>
-        {label}
-        {required && (
-          <span title="Required" style={{ color: "var(--color-danger-fg)", fontWeight: 700 }}>
-            *
-          </span>
-        )}
-        {help && <FieldHelp text={help} />}
-      </span>
-      {children}
-    </Tag>
-  );
-}
-
-// Sits at the top of every add/edit dialog so the asterisk needs no guessing.
-function FormLegend({ text }: { text?: string }) {
-  return (
-    <p style={{ fontSize: 12, color: "var(--color-text-muted)", margin: "0 0 16px" }}>
-      <span style={{ color: "var(--color-danger-fg)", fontWeight: 700 }}>*</span> marks a required field
-      {text ? ` — ${text}` : ". Hover any ? for more on what a field does."}
-    </p>
-  );
-}
-
-// Circular avatar: Gravatar identicon (seeded by name+contact, no email
-// needed) layered over a deterministic-color initials fallback so a slow or
-// blocked network never leaves a blank space.
+// Circular avatar: initials on a deterministic colour, with a signed-in
+// organiser's Gravatar layered over them when there's an email to look up —
+// so a slow or blocked network never leaves a blank space. Nobody else's
+// details go to Gravatar.
 function Avatar({ name, seed, size = 32, email, ring }: { name: string; seed: string; size?: number; email?: string; ring?: boolean }) {
   const [imgFailed, setImgFailed] = useState(false);
   const color = avatarColor(email || seed || name);
@@ -1099,11 +935,9 @@ export default function Home() {
   const [hotelQuery, setHotelQuery] = useState("");
 
   // invite message templates
+  // Which template the editor dialog has open; its fields live in
+  // components/TemplateEditor.tsx.
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
-  const [tName, setTName] = useState("");
-  const [tBody, setTBody] = useState("");
-  const [tVideo, setTVideo] = useState("");
-  const [savingTemplate, setSavingTemplate] = useState(false);
 
   // The display-name and password forms keep their own state, in
   // components/ProfileCards.tsx.
@@ -1113,18 +947,9 @@ export default function Home() {
   // a nudge here rather than a failure on the sign-in screen.
   const [weakPassword, setWeakPassword] = useState<string[] | null>(null);
 
-  // vendor form
+  // Which vendor the editor dialog has open ("__new__" for a new one). The
+  // fields themselves live in components/VendorEditor.tsx.
   const [editingVendorId, setEditingVendorId] = useState<string | null>(null);
-  const [vName, setVName] = useState("");
-  const [vCategory, setVCategory] = useState<Vendor["category"]>("accommodation");
-  const [vPlatform, setVPlatform] = useState("");
-  const [vContactName, setVContactName] = useState("");
-  const [vContactPhone, setVContactPhone] = useState("");
-  const [vBookingLink, setVBookingLink] = useState("");
-  const [vNotes, setVNotes] = useState("");
-  const [vTotalCost, setVTotalCost] = useState("");
-  const [vAmountPaid, setVAmountPaid] = useState("");
-  const [savingVendor, setSavingVendor] = useState(false);
 
   // guest form
   const [editingGuestId, setEditingGuestId] = useState<string | null>(null);
@@ -2199,23 +2024,10 @@ export default function Home() {
     return { label: "Celebrated ✓", daysToGo: null as number | null, start };
   }, [weddingDateAxis]);
 
-  async function saveVendor(e: React.FormEvent) {
-    e.preventDefault();
+  async function saveVendor(payload: VendorPayload) {
     setFormError(null);
     if (blockedOffline()) return;
-    setSavingVendor(true);
     try {
-      const payload = {
-        name: vName.trim(),
-        category: vCategory,
-        platform: vPlatform || null,
-        contact_name: vContactName || null,
-        contact_phone: vContactPhone || null,
-        booking_link: vBookingLink || null,
-        notes: vNotes || null,
-        total_cost: vTotalCost === "" ? null : Number(vTotalCost),
-        amount_paid: vAmountPaid === "" ? 0 : Number(vAmountPaid),
-      };
       if (!payload.name) throw new Error("Vendor name is required");
       if (editingVendorId === "__new__") {
         const { error } = await supabase.from("vendors").insert({ ...payload, event_id: activeEventId });
@@ -2229,35 +2041,15 @@ export default function Home() {
       await loadAll();
     } catch (err: any) {
       setFormError(describeSaveError(err));
-    } finally {
-      setSavingVendor(false);
     }
   }
 
   function startEditVendor(v: Vendor) {
     setEditingVendorId(v.id);
-    setVName(v.name);
-    setVCategory(v.category);
-    setVPlatform(v.platform || "");
-    setVContactName(v.contact_name || "");
-    setVContactPhone(v.contact_phone || "");
-    setVBookingLink(v.booking_link || "");
-    setVNotes(v.notes || "");
-    setVTotalCost(v.total_cost === null || v.total_cost === undefined ? "" : String(v.total_cost));
-    setVAmountPaid(String(v.amount_paid ?? 0));
   }
 
   function startNewVendor() {
     setEditingVendorId("__new__");
-    setVName("");
-    setVCategory("accommodation");
-    setVPlatform("");
-    setVContactName("");
-    setVContactPhone("");
-    setVBookingLink("");
-    setVNotes("");
-    setVTotalCost("");
-    setVAmountPaid("");
   }
 
   function resetVendorForm() {
@@ -2267,33 +2059,34 @@ export default function Home() {
   // ---- invite message templates ----
   function startNewTemplate() {
     setEditingTemplateId("__new__");
-    setTName("");
-    setTBody("Hi {{name}}!\n\n{{rsvp_link}}\n\n— Subhadip & Sneha");
-    setTVideo("");
   }
 
   function startEditTemplate(t: MessageTemplate) {
     setEditingTemplateId(t.id);
-    setTName(t.name);
-    setTBody(t.body);
-    setTVideo(t.video_url || "");
+  }
+
+  function confirmDeleteTemplate(t: MessageTemplate) {
+    if (t.is_active) {
+      setLoadError("That's the active message. Make another one active first, then delete this.");
+      return;
+    }
+    if (window.confirm(`Delete "${t.name}"?`)) {
+      deleteTemplate(t.id);
+      resetTemplateForm();
+    }
   }
 
   function resetTemplateForm() {
     setEditingTemplateId(null);
   }
 
-  async function saveTemplate(e: React.FormEvent) {
-    e.preventDefault();
+  async function saveTemplate(fields: TemplatePayload) {
     setFormError(null);
     if (blockedOffline()) return;
-    setSavingTemplate(true);
     try {
-      const name = tName.trim();
-      const body = tBody.trim();
-      if (!name) throw new Error("Give the template a name");
-      if (!body) throw new Error("The message can't be empty");
-      const payload = { name, body, video_url: tVideo.trim() || null, updated_at: new Date().toISOString() };
+      if (!fields.name) throw new Error("Give the template a name");
+      if (!fields.body) throw new Error("The message can't be empty");
+      const payload = { ...fields, updated_at: new Date().toISOString() };
       if (editingTemplateId === "__new__") {
         // The very first template becomes the active one, so a fresh project
         // never ends up with templates that nothing uses.
@@ -2310,8 +2103,6 @@ export default function Home() {
       await loadAll();
     } catch (err: any) {
       setFormError(describeSaveError(err));
-    } finally {
-      setSavingTemplate(false);
     }
   }
 
@@ -5553,112 +5344,13 @@ export default function Home() {
 
         {dataLoaded && tab === "vendors" && (
           <div key="vendors" className="fade-slide-up">
-            <Modal
-              open={!!editingVendorId}
+            <VendorEditor
+              editingId={editingVendorId}
+              vendor={vendors.find((v) => v.id === editingVendorId)}
+              error={formError}
+              onSave={saveVendor}
               onClose={resetVendorForm}
-              title={editingVendorId === "__new__" ? "Add vendor" : "Edit vendor"}
-              icon={editingVendorId === "__new__" ? Plus : Pencil}
-            >
-              <FormError message={formError} />
-              <FormLegend />
-              <form id="vendor-form" onSubmit={saveVendor}>
-                <FormSection title="The vendor" required>
-                  <Field label="Name" required help="Name it the way you'd recognise it on a bank statement — e.g. “Airbnb — host Rina”.">
-                    <input
-                      style={{ ...input, width: "100%" }}
-                      required
-                      placeholder="e.g. Airbnb — host Rina"
-                      value={vName}
-                      onChange={(e) => setVName(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="Category" required help="Accommodation vendors are the ones a room booking can be linked to.">
-                    <select style={{ ...input, width: "100%" }} value={vCategory} onChange={(e) => setVCategory(e.target.value as any)}>
-                      {VENDOR_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {VENDOR_CATEGORY_LABELS[c]}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                  <Field label="Platform" help="Where the booking was made — Airbnb, Booking.com, or direct with the vendor.">
-                    <input
-                      style={{ ...input, width: "100%" }}
-                      placeholder="e.g. Airbnb"
-                      value={vPlatform}
-                      onChange={(e) => setVPlatform(e.target.value)}
-                    />
-                  </Field>
-                </FormSection>
-
-                <FormSection title="Who to reach">
-                  <Field label="Contact name">
-                    <input
-                      style={{ ...input, width: "100%" }}
-                      placeholder="person we deal with"
-                      value={vContactName}
-                      onChange={(e) => setVContactName(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="Contact phone">
-                    <input
-                      style={{ ...input, width: "100%" }}
-                      placeholder="+91…"
-                      value={vContactPhone}
-                      onChange={(e) => setVContactPhone(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="Booking link" full help="The URL that shows this booking's live status. It's carried across to any room booking linked to this vendor.">
-                    <input
-                      style={{ ...input, width: "100%" }}
-                      placeholder="https://…"
-                      value={vBookingLink}
-                      onChange={(e) => setVBookingLink(e.target.value)}
-                    />
-                  </Field>
-                </FormSection>
-
-                <FormSection title="Money" help="Payment status across the whole build is worked out from these two numbers.">
-                  <Field label="Total cost (₹)">
-                    <input
-                      style={{ ...input, width: "100%" }}
-                      type="number"
-                      min={0}
-                      placeholder="0"
-                      value={vTotalCost}
-                      onChange={(e) => setVTotalCost(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="Amount paid (₹)" help="Leave at 0 until something is actually paid — partial payments show as amber.">
-                    <input
-                      style={{ ...input, width: "100%" }}
-                      type="number"
-                      min={0}
-                      placeholder="0"
-                      value={vAmountPaid}
-                      onChange={(e) => setVAmountPaid(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="Notes" full>
-                    <input
-                      style={{ ...input, width: "100%" }}
-                      placeholder="deposit terms, cancellation window, anything to remember"
-                      value={vNotes}
-                      onChange={(e) => setVNotes(e.target.value)}
-                    />
-                  </Field>
-                </FormSection>
-              </form>
-              <div className="modal-actions-row">
-                <button className="btn-anim" style={btn} type="submit" form="vendor-form" disabled={savingVendor}>
-                  {savingVendor ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
-                  {savingVendor ? "Saving…" : editingVendorId === "__new__" ? "Add" : "Update"}
-                </button>
-                <button type="button" className="btn-anim" style={btnGhost} onClick={resetVendorForm}>
-                  Cancel
-                </button>
-              </div>
-            </Modal>
+            />
 
             <BulkUploadModal
               open={bulkUploadKind === "vendors"}
@@ -6393,108 +6085,16 @@ export default function Home() {
 
         {tab === "profile" && (
           <div key="profile" className="fade-slide-up">
-            <Modal
-              open={!!editingTemplateId}
+            <TemplateEditor
+              editingId={editingTemplateId}
+              template={messageTemplates.find((t) => t.id === editingTemplateId)}
+              previewName={guests[0]?.name || ""}
+              renderPreview={renderTemplate}
+              error={formError}
+              onSave={saveTemplate}
+              onDelete={confirmDeleteTemplate}
               onClose={resetTemplateForm}
-              title={editingTemplateId === "__new__" ? "New invite message" : "Edit invite message"}
-              icon={editingTemplateId === "__new__" ? Plus : Pencil}
-            >
-              <FormError message={formError} />
-              <form id="template-form" onSubmit={saveTemplate}>
-                <FormSection title="The message" required>
-                  <Field label="Name" required help="Just for you — how this version shows up in the list.">
-                    <input
-                      style={{ ...input, width: "100%" }}
-                      required
-                      placeholder="e.g. Invite — close family"
-                      value={tName}
-                      onChange={(e) => setTName(e.target.value)}
-                    />
-                  </Field>
-                  <Field
-                    label="Message"
-                    full
-                    required
-                    help="Use {{name}} for the guest's name, {{rsvp_link}} for their personal link, and {{video}} for the video below. A line holding only {{video}} disappears when there's no video."
-                  >
-                    <textarea
-                      style={{ ...input, width: "100%", minHeight: 170, resize: "vertical", lineHeight: 1.55 }}
-                      required
-                      value={tBody}
-                      onChange={(e) => setTBody(e.target.value)}
-                    />
-                  </Field>
-                  <Field
-                    label="Video link"
-                    full
-                    help="Optional. It travels as a link, so pick one that previews well in WhatsApp — a YouTube or Drive link shows a thumbnail the guest can tap."
-                  >
-                    <input
-                      style={{ ...input, width: "100%" }}
-                      placeholder="https://youtu.be/…"
-                      value={tVideo}
-                      onChange={(e) => setTVideo(e.target.value)}
-                    />
-                  </Field>
-                </FormSection>
-              </form>
-
-              <div style={{ marginTop: 4 }}>
-                <span style={{ fontSize: 12, fontWeight: 600, letterSpacing: 0.3, textTransform: "uppercase", color: "var(--color-text-muted)" }}>
-                  What {guests[0]?.name || "a guest"} will get
-                </span>
-                <pre
-                  style={{
-                    marginTop: 8,
-                    background: "var(--color-accent-light)",
-                    borderRadius: "var(--radius-md)",
-                    padding: "12px 14px",
-                    fontFamily: "var(--font-body)",
-                    fontSize: 13.5,
-                    lineHeight: 1.55,
-                    whiteSpace: "pre-wrap",
-                    wordBreak: "break-word",
-                    color: "var(--color-text)",
-                  }}
-                >
-                  {renderTemplate(tBody, {
-                    name: guests[0]?.name || "Arnab",
-                    rsvp_link: `${typeof window !== "undefined" ? window.location.origin : ""}/rsvp/…`,
-                    video: tVideo.trim(),
-                  })}
-                </pre>
-              </div>
-
-              <div className="modal-actions-row">
-                <button className="btn-anim" style={btn} type="submit" form="template-form" disabled={savingTemplate}>
-                  {savingTemplate ? <Loader2 size={14} className="spin" /> : <Save size={14} />}
-                  {savingTemplate ? "Saving…" : editingTemplateId === "__new__" ? "Add" : "Update"}
-                </button>
-                <button type="button" className="btn-anim" style={btnGhost} onClick={resetTemplateForm}>
-                  Cancel
-                </button>
-                {editingTemplateId && editingTemplateId !== "__new__" && (
-                  <button
-                    type="button"
-                    className="btn-anim"
-                    style={{ ...btnGhost, marginLeft: "auto", color: "var(--color-danger-fg)", borderColor: "var(--color-danger-fg)" }}
-                    onClick={() => {
-                      const t = messageTemplates.find((x) => x.id === editingTemplateId);
-                      if (t?.is_active) {
-                        setLoadError("That's the active message. Make another one active first, then delete this.");
-                        return;
-                      }
-                      if (window.confirm(`Delete "${t?.name}"?`)) {
-                        deleteTemplate(editingTemplateId);
-                        resetTemplateForm();
-                      }
-                    }}
-                  >
-                    <Trash2 size={14} /> Delete
-                  </button>
-                )}
-              </div>
-            </Modal>
+            />
 
             <div style={{ ...card, marginBottom: 20, display: "flex", gap: 18, alignItems: "center", flexWrap: "wrap" }}>
               <Avatar name={displayName} seed={accountEmail} email={accountEmail} size={84} ring />
