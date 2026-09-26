@@ -39,6 +39,8 @@ import { useOnline } from "../lib/useOnline";
 import { describeNetworkError, slowAfter, withTimeout } from "../lib/request";
 import TransportTab from "./components/TransportTab";
 import OverviewTab from "./components/OverviewTab";
+import CalendarTab from "./components/CalendarTab";
+import { DisplayNameCard, PasswordCard } from "./components/ProfileCards";
 import {
   NotificationBell,
   useAudioUnlock,
@@ -106,7 +108,6 @@ import {
 import { BulkUploadModal, type BulkUploadResult } from "./components/BulkUploadModal";
 import { ContactImportModal } from "./components/ContactImportModal";
 import AuthScreen from "./AuthScreen";
-import PasswordField from "./PasswordField";
 import ThemeToggle from "./ThemeToggle";
 import CollapsibleSection from "./CollapsibleSection";
 import EventPicker from "./EventPicker";
@@ -121,12 +122,9 @@ import {
   describeAccessError,
 } from "../lib/eventAccess";
 import {
-  checkPassword,
   clearWeakPassword,
-  describeWeakPassword,
   describeWeakPasswordInUse,
   takeWeakPassword,
-  weakPasswordReasons,
 } from "../lib/passwordPolicy";
 import {
   LayoutDashboard,
@@ -1107,19 +1105,9 @@ export default function Home() {
   const [tVideo, setTVideo] = useState("");
   const [savingTemplate, setSavingTemplate] = useState(false);
 
-  // profile
-  const [profileName, setProfileName] = useState("");
-  const [profileSaving, setProfileSaving] = useState(false);
-  const [profileSaved, setProfileSaved] = useState(false);
-
-  // Setting or changing the account password from inside the app, rather than
-  // only through the emailed reset link.
-  const [newPassword, setNewPassword] = useState("");
-  const [newPasswordOk, setNewPasswordOk] = useState(false);
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [passwordSaving, setPasswordSaving] = useState(false);
-  const [passwordSaved, setPasswordSaved] = useState(false);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
+  // The display-name and password forms keep their own state, in
+  // components/ProfileCards.tsx.
+  //
   // Set when the password just used to sign in no longer meets the project's
   // rules. Supabase reports that alongside a perfectly valid session, so it is
   // a nudge here rather than a failure on the sign-in screen.
@@ -1435,12 +1423,6 @@ export default function Home() {
     }
     setSavingFeature(false);
   }
-
-  // Display name lives in Supabase auth user_metadata, so it survives across
-  // devices without needing a profiles table.
-  useEffect(() => {
-    if (session?.user) setProfileName(session.user.user_metadata?.display_name || "");
-  }, [session]);
 
   // Read once per sign-in: the sign-in screen stashed this and then unmounted.
   useEffect(() => {
@@ -2280,50 +2262,6 @@ export default function Home() {
 
   function resetVendorForm() {
     setEditingVendorId(null);
-  }
-
-  async function saveProfile(e: React.FormEvent) {
-    e.preventDefault();
-    setProfileSaving(true);
-    setProfileSaved(false);
-    setLoadError(null);
-    const { data, error } = await supabase.auth.updateUser({ data: { display_name: profileName.trim() || null } });
-    setProfileSaving(false);
-    if (error) {
-      setLoadError(error.message);
-      return;
-    }
-    if (data?.user) setSession((prev: any) => (prev ? { ...prev, user: data.user } : prev));
-    setProfileSaved(true);
-  }
-
-  async function savePassword(e: React.FormEvent) {
-    e.preventDefault();
-    setPasswordError(null);
-    setPasswordSaved(false);
-    const check = checkPassword(newPassword);
-    if (!check.ok) {
-      setPasswordError(`That password still needs ${check.missing}.`);
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPasswordError("The two passwords don't match.");
-      return;
-    }
-    setPasswordSaving(true);
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
-    setPasswordSaving(false);
-    if (error) {
-      const weak = weakPasswordReasons(error);
-      setPasswordError(weak ? describeWeakPassword(weak) : error.message);
-      return;
-    }
-    setNewPassword("");
-    setConfirmPassword("");
-    setPasswordSaved(true);
-    // Whatever was weak about the old password is no longer true.
-    clearWeakPassword();
-    setWeakPassword(null);
   }
 
   // ---- invite message templates ----
@@ -6584,87 +6522,13 @@ export default function Home() {
               </button>
             </div>
 
-            <div style={{ ...card, marginBottom: 20 }}>
-              <SectionHeader
-                icon={UserCircle}
-                title="Display name"
-                help="Shown in the sidebar and anywhere this deck needs to name you. Stored on your account, so it follows you across devices."
-              />
-              <form onSubmit={saveProfile} style={{ display: "flex", gap: 10, marginTop: 14, flexWrap: "wrap", alignItems: "center" }}>
-                <input
-                  style={{ ...input, minWidth: 240, flex: 1 }}
-                  aria-label="Your display name"
-                  autoComplete="name"
-                  placeholder="e.g. Subhadip Dutta"
-                  value={profileName}
-                  onChange={(e) => {
-                    setProfileName(e.target.value);
-                    setProfileSaved(false);
-                  }}
-                />
-                <button className="btn-anim" style={btn} type="submit" disabled={profileSaving}>
-                  {profileSaving ? <Loader2 size={14} className="spin" /> : <Save size={14} />}
-                  {profileSaving ? "Saving…" : "Save"}
-                </button>
-                {profileSaved && (
-                  <span style={{ fontSize: 12.5, color: "var(--color-success-fg)", display: "inline-flex", alignItems: "center", gap: 5 }}>
-                    <CheckCircle2 size={14} /> Saved
-                  </span>
-                )}
-              </form>
-            </div>
+            <DisplayNameCard
+              currentName={session?.user?.user_metadata?.display_name || ""}
+              onSaved={(user) => setSession((prev: any) => (prev ? { ...prev, user } : prev))}
+              onError={setLoadError}
+            />
 
-            <div style={{ ...card, marginBottom: 20, borderColor: weakPassword ? "var(--color-warning-fg)" : undefined }}>
-              <SectionHeader
-                icon={Lock}
-                title="Password"
-                help="Sets the password for signing in with your email. Google sign-in and the emailed link keep working either way — an account can use all three."
-              />
-              {weakPassword && (
-                <div style={{ marginTop: 12, fontSize: 13, color: "var(--color-warning-fg)", display: "flex", gap: 6, alignItems: "flex-start" }}>
-                  <ShieldAlert size={14} style={{ marginTop: 1, flexShrink: 0 }} />
-                  {describeWeakPasswordInUse(weakPassword)}
-                </div>
-              )}
-              <form onSubmit={savePassword} style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 14, maxWidth: 380 }}>
-                <PasswordField
-                  label="New password"
-                  value={newPassword}
-                  onChange={(v) => {
-                    setNewPassword(v);
-                    setPasswordSaved(false);
-                    setPasswordError(null);
-                  }}
-                  onValidityChange={setNewPasswordOk}
-                />
-                <PasswordField
-                  label="Confirm"
-                  value={confirmPassword}
-                  onChange={(v) => {
-                    setConfirmPassword(v);
-                    setPasswordSaved(false);
-                    setPasswordError(null);
-                  }}
-                  showRules={false}
-                />
-                <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                  <button className="btn-anim" style={btn} type="submit" disabled={passwordSaving || !newPasswordOk}>
-                    {passwordSaving ? <Loader2 size={14} className="spin" /> : <Lock size={14} />}
-                    {passwordSaving ? "Saving…" : "Set password"}
-                  </button>
-                  {passwordSaved && (
-                    <span style={{ fontSize: 12.5, color: "var(--color-success-fg)", display: "inline-flex", alignItems: "center", gap: 5 }}>
-                      <CheckCircle2 size={14} /> Password updated
-                    </span>
-                  )}
-                </div>
-                {passwordError && (
-                  <div style={{ fontSize: 13, color: "var(--color-danger-fg)", display: "flex", gap: 6, alignItems: "flex-start" }}>
-                    <AlertCircle size={14} style={{ marginTop: 1, flexShrink: 0 }} /> {passwordError}
-                  </div>
-                )}
-              </form>
-            </div>
+            <PasswordCard weakPassword={weakPassword} onPasswordChanged={() => setWeakPassword(null)} />
 
             <div style={{ ...card, marginBottom: 20 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
@@ -6774,7 +6638,8 @@ export default function Home() {
                 </div>
               </div>
               <p style={{ fontSize: 12.5, color: "var(--color-text-faint)", margin: "12px 0 0", lineHeight: 1.6 }}>
-                Guests and parties elsewhere in the deck use generated identicons instead — no email needed.
+                Guests, parties, vendors and hotels elsewhere in the deck show initials instead — nothing about them is
+                sent to Gravatar.
               </p>
             </CollapsibleSection>
 
@@ -6797,176 +6662,16 @@ export default function Home() {
         )}
 
         {dataLoaded && tab === "calendar" && (
-          <div key="calendar" className="fade-slide-up" style={card}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
-              <SectionHeader
-                icon={CalendarDays}
-                title={calendarView === "bookings" ? "Calendar — room bookings" : "Calendar — beds by night"}
-                help={
-                  calendarView === "bookings"
-                    ? "Each row is a booking; shaded cells are the nights it covers. Cell text is rooms assigned / rooms booked. Color follows payment status (green = paid, amber = partial, red = pending)."
-                    : "Beds wanted against beds already held, one column per night. Wanted counts confirmed guests who asked for a room, on every night their invited ceremonies span. Held counts the people actually assigned to a room that night — a whole-stay assignment covers every night of its booking."
-                }
-              />
-              <div className="view-toggle">
-                <button
-                  type="button"
-                  className={"view-toggle-btn" + (calendarView === "bookings" ? " active" : "")}
-                  onClick={() => setCalendarView("bookings")}
-                >
-                  <Grid3x3 size={13} /> Bookings
-                </button>
-                <button
-                  type="button"
-                  className={"view-toggle-btn" + (calendarView === "beds" ? " active" : "")}
-                  onClick={() => setCalendarView("beds")}
-                >
-                  <BedDouble size={13} /> Beds by night
-                </button>
-              </div>
-            </div>
-            {calendarView === "beds" ? (
-              calendarDates.length === 0 ? (
-                <p style={{ margin: "14px 0 0", fontSize: 13, color: "var(--color-text-muted)" }}>
-                  No event dates or bookings yet — nothing to lay a night against.
-                </p>
-              ) : (
-                <div className="scroll-x" style={{ marginTop: 14 }}>
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: `200px repeat(${calendarDates.length}, 84px)`,
-                      gap: 3,
-                      minWidth: 200 + calendarDates.length * 87,
-                    }}
-                  >
-                    <div />
-                    {bedsByNight.map((d) => (
-                      <div key={d.date} style={{ fontSize: 11, color: "var(--color-text-muted)", textAlign: "center", padding: "4px 0" }}>
-                        {d.date.slice(5)}
-                        {d.events.length > 0 && <div style={{ fontSize: 10, color: "var(--color-primary)" }}>{d.events.join(", ")}</div>}
-                      </div>
-                    ))}
-
-                    <div style={{ fontSize: 13, padding: "6px 4px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
-                      <strong>Beds wanted</strong>
-                      <span style={{ fontSize: 11, color: "var(--color-text-faint)" }}>confirmed, asked for a room</span>
-                    </div>
-                    {bedsByNight.map((d) => (
-                      <div
-                        key={d.date}
-                        style={{
-                          background: d.needed > 0 ? "var(--color-surface-alt)" : "transparent",
-                          color: d.needed > 0 ? "var(--color-text)" : "var(--color-text-faint)",
-                          borderRadius: 4,
-                          fontSize: 12,
-                          textAlign: "center",
-                          padding: "8px 0",
-                        }}
-                      >
-                        {d.needed || "—"}
-                      </div>
-                    ))}
-
-                    <div style={{ fontSize: 13, padding: "6px 4px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
-                      <strong>Beds held</strong>
-                      <span style={{ fontSize: 11, color: "var(--color-text-faint)" }}>already assigned a room</span>
-                    </div>
-                    {bedsByNight.map((d) => (
-                      <div
-                        key={d.date}
-                        style={{
-                          background: d.assigned > 0 ? "var(--color-success-bg)" : "transparent",
-                          color: d.assigned > 0 ? "var(--color-success-fg)" : "var(--color-text-faint)",
-                          borderRadius: 4,
-                          fontSize: 12,
-                          textAlign: "center",
-                          padding: "8px 0",
-                        }}
-                      >
-                        {d.assigned || "—"}
-                      </div>
-                    ))}
-
-                    <div style={{ fontSize: 13, padding: "6px 4px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
-                      <strong>Short</strong>
-                      <span style={{ fontSize: 11, color: "var(--color-text-faint)" }}>still to place</span>
-                    </div>
-                    {bedsByNight.map((d) => (
-                      <div
-                        key={d.date}
-                        style={{
-                          background: d.short > 0 ? "var(--color-danger-bg)" : d.needed > 0 ? "var(--color-success-bg)" : "transparent",
-                          color: d.short > 0 ? "var(--color-danger-fg)" : d.needed > 0 ? "var(--color-success-fg)" : "var(--color-text-faint)",
-                          borderRadius: 4,
-                          fontSize: 12,
-                          fontWeight: 600,
-                          textAlign: "center",
-                          padding: "8px 0",
-                        }}
-                      >
-                        {d.needed === 0 ? "—" : d.short > 0 ? d.short : "0"}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )
-            ) : calendarDates.length === 0 || bookings.length === 0 ? (
-              <p style={{ margin: "14px 0 0", fontSize: 13, color: "var(--color-text-muted)" }}>No bookings yet.</p>
-            ) : (
-              <div className="scroll-x" style={{ marginTop: 14 }}>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: `200px repeat(${calendarDates.length}, 84px)`,
-                    gap: 3,
-                    minWidth: 200 + calendarDates.length * 87,
-                  }}
-                >
-                  <div />
-                  {calendarDates.map((d) => {
-                    const evNames = Object.entries(eventDateById)
-                      .filter(([, v]) => v === d)
-                      .map(([k]) => k);
-                    return (
-                      <div key={d} style={{ fontSize: 11, color: "var(--color-text-muted)", textAlign: "center", padding: "4px 0" }}>
-                        {d.slice(5)}
-                        {evNames.length > 0 && <div style={{ fontSize: 10, color: "var(--color-primary)" }}>{evNames.join(", ")}</div>}
-                      </div>
-                    );
-                  })}
-                  {bookings.map((b) => (
-                    <React.Fragment key={b.id}>
-                      <div style={{ fontSize: 13, padding: "6px 4px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
-                        <strong>{hotelById[b.hotel_id]?.name || "—"}</strong>
-                        <span style={{ fontSize: 11, color: "var(--color-text-faint)" }}>{b.rooms_booked} rooms</span>
-                      </div>
-                      {calendarDates.map((d) => {
-                        const inRange = d >= b.start_date && d <= b.end_date;
-                        const assignedCount = inRange ? assignedCountForBookingOnDate(b.id, d) : 0;
-                        return (
-                          <div
-                            key={d}
-                            style={{
-                              background: inRange ? paymentBg(b.payment_status) : "transparent",
-                              color: inRange ? paymentFg(b.payment_status) : "var(--color-text-faint)",
-                              borderRadius: 4,
-                              fontSize: 11,
-                              textAlign: "center",
-                              padding: "8px 0",
-                              transition: "background var(--transition-fast)",
-                            }}
-                          >
-                            {inRange ? `${assignedCount}/${b.rooms_booked}` : ""}
-                          </div>
-                        );
-                      })}
-                    </React.Fragment>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+          <CalendarTab
+            view={calendarView}
+            onViewChange={setCalendarView}
+            calendarDates={calendarDates}
+            bedsByNight={bedsByNight}
+            bookings={bookings}
+            hotelById={hotelById}
+            eventDateById={eventDateById}
+            assignedCountForBookingOnDate={assignedCountForBookingOnDate}
+          />
         )}
 
         {dataLoaded && tab === "overview" && (
