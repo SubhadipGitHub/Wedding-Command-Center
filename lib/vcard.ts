@@ -59,8 +59,39 @@ export function toE164(raw: string): string | null {
   return digits ? `+${digits}` : null;
 }
 
-function decodeQuotedPrintable(s: string) {
-  return s.replace(/=([0-9A-Fa-f]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+/**
+ * `=XX` escapes are *bytes*, not characters. Android writes every non-ASCII
+ * name as quoted-printable UTF-8 — "Renée" is `Ren=C3=A9e`, and a Bengali name
+ * is three bytes per letter — so the bytes are gathered first and decoded in
+ * the card's CHARSET (UTF-8 when it doesn't say). Mapping each byte straight
+ * to a character, as this once did, turned every such name into "RenÃ©e".
+ * Bytes that aren't valid in that charset fall back to that old byte-wise
+ * reading, so an odd file degrades to what it always was rather than failing.
+ */
+function decodeQuotedPrintable(s: string, charset = "utf-8") {
+  const bytes: number[] = [];
+  const utf8 = new TextEncoder();
+  for (let i = 0; i < s.length; ) {
+    const hex = s.slice(i + 1, i + 3);
+    if (s[i] === "=" && /^[0-9A-Fa-f]{2}$/.test(hex)) {
+      bytes.push(parseInt(hex, 16));
+      i += 3;
+      continue;
+    }
+    const ch = String.fromCodePoint(s.codePointAt(i)!);
+    bytes.push(...utf8.encode(ch));
+    i += ch.length;
+  }
+  try {
+    return new TextDecoder(charset, { fatal: true }).decode(new Uint8Array(bytes));
+  } catch {
+    return s.replace(/=([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  }
+}
+
+function charsetOf(p: Prop) {
+  const param = p.params.find((x) => x.startsWith("CHARSET="));
+  return param ? param.slice("CHARSET=".length).toLowerCase() : "utf-8";
 }
 
 /** vCard 3.0 escapes `,` `;` and newlines inside a value. */
@@ -185,7 +216,7 @@ export function parseVCards(text: string): PhoneContact[] {
       const p = splitProp(line);
       if (!p) return;
       let value = p.value;
-      if (hasParam(p, "QUOTED-PRINTABLE")) value = decodeQuotedPrintable(value);
+      if (hasParam(p, "QUOTED-PRINTABLE")) value = decodeQuotedPrintable(value, charsetOf(p));
       value = unescapeValue(value).trim();
       if (!value) return;
 
