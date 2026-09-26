@@ -392,9 +392,9 @@ Three levels, loudest last, each off unless the reader opts in:
 
 | Surface | Rings for |
 | --- | --- |
-| Deck | a cab booked or requested with nobody free, a request that ran out of time unserved, a driver asking for a geofence unlock, a cab cancelled, an RSVP reply |
+| Deck | a cab booked or requested with nobody free, a request that ran out of time unserved, a driver asking for a geofence unlock, a trip a driver hasn't accepted, a cab cancelled, an RSVP reply |
 | Invitation | your cab booked, a driver assigned or changed, they're on the way, the trip started, your cab cancelled by the family, a queued request we couldn't fill |
-| Driver console | a trip assigned, a trip cancelled under you, an override approved or refused |
+| Driver console | a trip assigned, one reminder if you haven't accepted it, a trip cancelled under you, an override approved or refused |
 
 `EN_ROUTE`, `IN_PROGRESS` and `COMPLETED` on the deck are the system working — the map shows them, and a
 chime for each would make the useful ones unhearable. A status the driver changed themselves is never
@@ -489,10 +489,15 @@ the app happens to be open the two collapse into one line in the tray instead of
 There is **no repeating nag over push**. The driver console still chimes every twenty seconds while it
 is open and a trip is unaccepted, but that is the open tab doing it. One push per event, by choice.
 
-For the same reason the family's "hasn't accepted after five minutes" escalation stays in-app only: it
-is a time-based condition with no row change to fire a trigger on. `pg_cron` has since become available
-on this project (20260925 schedules `wcd-expire-stale-rides` every 15 minutes, and it runs), so if the
-escalation turns out to matter, a sweep on that same schedule is a small follow-up.
+**A trip nobody has accepted** is the one time-based push. It has no row change to fire a trigger on —
+it becomes true because time passes — so `escalate_unaccepted_rides()` runs every minute on `pg_cron`
+(migration `20261001`) and applies the deck's own rule (`overdueUnaccepted` in `useDeckAlerts.ts`):
+a scheduled trip, with a driver who hasn't accepted it, assigned more than five minutes ago or picking
+up within the hour. The family gets *"A driver hasn't accepted their trip"*, tagged with the same id as
+the in-app notice so a phone with the deck open shows it once; the driver gets *"Please accept your
+trip"*. Once each, per driver — the ride is stamped (`accept_escalated_at`, `accept_escalated_driver_id`),
+and only handing it to somebody else can raise it again. No automatic reassignment: this puts it in front
+of a person. Pickups more than two hours past are left to `expire_stale_rides()`.
 
 ### Setting it up
 
@@ -851,6 +856,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260928_private_driver_positions.sql` | 2026-09-26 |
 | `20260929_db_housekeeping.sql` | 2026-09-26 |
 | `20260930_rsvp_reminders.sql` | 2026-09-26 |
+| `20261001_unaccepted_trip_escalation.sql` | 2026-09-26 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -1084,6 +1090,17 @@ backup has a copy of it.
 existing `guests_update` policy, so no new policy or function; and no guest-facing function returns them —
 checked against every function `anon` can execute. **Apply it before deploying the code:** the new bundle
 writes `invite_sent_at` when it moves a guest off draft, and that write fails without the column.
+
+`20261001_unaccepted_trip_escalation.sql` turns *a driver hasn't accepted* into a push (see **What it will
+not do** above for the rule). Two columns on `rides` — `accept_escalated_at` and `accept_escalated_driver_id`
+— record that a ride was raised and for which driver; `escalate_unaccepted_rides()` finds the overdue ones,
+at most twenty a pass, pushes the family and the driver through the existing `push_jobs_*` helpers, and
+stamps the ride *before* dispatching, so a failed post can't raise it again every minute. It is granted to
+nobody; the `wcd-escalate-unaccepted` cron job runs it every minute. No code change goes with it, so it can
+be applied at any time. Verified after applying, against a rolled-back fixture: an assignment ten minutes old is
+raised once and a second pass does nothing; a pickup within the hour is raised at once; an accepted trip
+never is; and reassigning re-stamps `assigned_at`, so the new driver gets their own five minutes before
+being raised in turn.
 
 **On the time zone.** 20260913 wrote `Asia/Calcutta`. That is a deprecated backward-compatibility link,
 and a trimmed `tzdata` build can omit it entirely — at which point Postgres raises *time zone not
