@@ -1583,7 +1583,14 @@ a table whose rows a policy would filter rather than hand back a partial copy.
 Then take the **Session pooler** connection string from Dashboard → Connect (GitHub's runners have no
 IPv6, which the direct connection needs), change the user to `backup_reader.chyuonjrkiozevgweizd` and
 the password to yours, and add it as the repository secret `SUPABASE_BACKUP_DB_URL` (Settings →
-Secrets and variables → Actions). Run the workflow once by hand to check it.
+Secrets and variables → Actions) — a **repository** secret, not one under an environment, which a job
+only sees if it declares that environment. Run the workflow once by hand to check it.
+
+Any password works, raw or percent-encoded: the job splits the URL into libpq's `PG*` variables and
+masks the password before it runs, so it is never parsed as part of a URL. (The first version passed the
+URL to `pg_dump` whole, and a raw `%` in the password made libpq refuse it and quote the rest of the
+password in the run log — GitHub only masks a secret it sees whole. That run was deleted and the
+password rotated.) To rotate: `alter role backup_reader password '<new one>';`, then update the secret.
 
 **Restoring** — download the artifact and, against a scratch project first:
 
