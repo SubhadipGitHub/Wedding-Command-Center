@@ -67,6 +67,7 @@ Two things the server tells us that the app surfaces:
 - `app/components/DriverPhoto.tsx` — the driver's face, in the three places it appears; falls back to their initials on the brand gradient
 - `app/components/BulkUploadModal.tsx` — the two-step CSV dialog behind Guests → Actions → Bulk upload and the same on Vendors: download the template, drop the filled-in file back, review row by row, then write (see "Bulk upload")
 - `app/components/ContactImportModal.tsx` — Guests → Actions → Import from phone: reads a phone's `.vcf` export in the browser and links each contact to a guest or adds them as a new one (see "Importing contacts from a phone")
+- `app/components/ReminderQueue.tsx` — Guests → Actions → Chase replies: everyone awaiting a reply, sorted into who can be reminded now and who can't, one WhatsApp Send each (see "Chasing replies")
 - `app/components/ui.tsx` — the modals, pagers, search boxes and dropdowns shared across tabs. `DropdownMenu` renders its panel through a portal on `<body>`, positioned `fixed` from the trigger's rect: every long table here sits in a `.scroll-x` wrapper, and `overflow-x: auto` makes the browser compute `overflow-y` to `auto` as well, so an absolutely-positioned menu on the last row was clipped at the container's edge — a `z-index` can't escape an overflow ancestor. It flips above the trigger when there's no room below and clamps to the viewport.
 - `app/layout.tsx` — root layout, font loading
 - `app/globals.css` — design tokens, animations, layout shell
@@ -78,6 +79,7 @@ Two things the server tells us that the app surfaces:
 - `lib/vendors.ts` — the vendor category labels and their icons, shared by the vendors table, the vendor form and the Overview's payments breakdown
 - `lib/vcard.ts` — the `.vcf` reader: unfolds lines, decodes quoted-printable, and throws photo data away as it reads rather than after
 - `lib/contactMatch.ts` — scores a contact's name against the guest list, and turns the reader's per-contact decisions into the same import plan a CSV produces
+- `lib/reminders.ts` — who is due a reminder (pending, under two, rested three days), the "reminded once, 4 days ago" line, and the reminder's wording
 - `lib/eventAccess.ts` — the role vocabulary and the capability checks the UI uses
 - `lib/passwordPolicy.ts` — the password rules, and the mapping from Supabase's weak-password reasons to something readable
 - `lib/theme.ts` — the theme choice, its storage, and the pre-paint script that stops a flash
@@ -710,6 +712,37 @@ All of it is set per wedding under **Invitation** in the deck: names, date line,
 
 Neither does the guest's own reply care about it — `rsvp_submit` still writes only `confirmed` or `declined`, so someone who opens a link they were forwarded replies normally and their draft ends there.
 
+### Chasing replies
+
+*Awaiting reply* is the chase list, and **Guests → Actions → Chase replies** walks it. WhatsApp can't send in
+bulk — and the family wouldn't want it to — so this is a list with one **Send** per person: it opens that
+guest's chat with a short reminder and their link already written, somebody presses send, and the row
+moves down to *recently reminded*. The same reminder is on a pending guest's row menu, and the RSVP column
+says where each one stands (*invited 6 days ago, not reminded yet*, *reminded once, yesterday*).
+
+The rules, in `lib/reminders.ts`:
+
+- **Only guests awaiting a reply.** A draft hasn't been sent anything; confirmed and declined have answered.
+- **At most two reminders each.** After that the dialog lists them under *give them a call*, with the number.
+- **Three days' rest** after a reminder — and after the invitation itself, which deserves to be read first.
+  A guest who went to pending before the send was recorded has no clock and is due straight away.
+
+The wording follows the invitation-voice rules: two or three sentences, acknowledges they're busy, the link
+on its own line, and "yes or no, either answer helps us plan" — declining is a normal answer. It's signed
+with the couple's names and uses the date line from the **Invitation** tab. **Ask them to reply by** in the
+dialog adds a date (remembered per wedding, on this browser); leave it blank and the sentence asks "when you
+get a moment" instead. There is no reminder template to edit yet; the Invite messages templates are for the
+first invitation.
+
+Sending the link now also stamps `invite_sent_at` (the first time only), and each reminder stamps
+`last_reminded_at` and bumps `reminder_count` — migration `20260930`. A viewer can open the messages, but the
+deck can't record them, and the dialog says so.
+
+**Guest links use the real site.** The link in an invitation or reminder is built from
+`NEXT_PUBLIC_SITE_URL` when it's set, like the driver links already were. It used to be whatever address
+the deck was open on, so an invitation sent from a Vercel preview (which sits behind Vercel's login) sent
+the guest to a sign-in page.
+
 ### The tiles above the guest list
 
 Two rows, and they read as one funnel: who has answered, and then what the answers cost us in beds.
@@ -817,6 +850,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260927_invitation_experience.sql` | 2026-09-22 |
 | `20260928_private_driver_positions.sql` | 2026-09-26 |
 | `20260929_db_housekeeping.sql` | 2026-09-26 |
+| `20260930_rsvp_reminders.sql` | not yet applied |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -1044,6 +1078,12 @@ the `gone` lists out of `net._http_response` (kept six hours) and deletes those 
 on purpose: `pg_net` stays in `public` (it isn't relocatable, so moving it means dropping it from under
 the live push trigger to silence a lint), and `room_blocks_archived_20260901` stays until the nightly
 backup has a copy of it.
+
+`20260930_rsvp_reminders.sql` adds three columns to `guests` for *Chasing replies*: `invite_sent_at`,
+`last_reminded_at` and `reminder_count` (with a CHECK that it isn't negative). They're written through the
+existing `guests_update` policy, so no new policy or function; and no guest-facing function returns them —
+checked against every function `anon` can execute. **Apply it before deploying the code:** the new bundle
+writes `invite_sent_at` when it moves a guest off draft, and that write fails without the column.
 
 **On the time zone.** 20260913 wrote `Asia/Calcutta`. That is a deprecated backward-compatibility link,
 and a trimmed `tzdata` build can omit it entirely — at which point Postgres raises *time zone not
