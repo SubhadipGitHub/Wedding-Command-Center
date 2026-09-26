@@ -46,6 +46,7 @@ import { Field, FormLegend, FormSection } from "./components/forms";
 import VendorEditor, { type VendorPayload } from "./components/VendorEditor";
 import TemplateEditor, { type TemplatePayload } from "./components/TemplateEditor";
 import ReminderQueue from "./components/ReminderQueue";
+import ArrivalsPanel from "./components/ArrivalsPanel";
 import { describeReminders, reminderMessage, reminderState } from "../lib/reminders";
 import {
   NotificationBell,
@@ -1584,6 +1585,11 @@ export default function Home() {
   }
 
   const activeTemplate = messageTemplates.find((t) => t.is_active) || null;
+
+  // The hotels that have anyone to expect, and a value that changes whenever
+  // the rooms, bookings or guests reload — the Arrivals panel refetches on it.
+  const hotelIdsWithBookings = useMemo(() => new Set(bookings.map((b) => b.hotel_id)), [bookings]);
+  const arrivalsVersion = useMemo(() => ({}), [assignments, bookings, guests]);
 
   // How many guests a reminder could go to right now — the count on Chase replies.
   const remindersDue = useMemo(() => guests.filter((g) => reminderState(g).kind === "due").length, [guests]);
@@ -3986,6 +3992,15 @@ export default function Home() {
                 </Modal>
               );
             })()}
+            <ArrivalsPanel
+              hotels={hotels}
+              hotelIdsWithBookings={hotelIdsWithBookings}
+              version={arrivalsVersion}
+              wedding={inviteWording.coupleNames || activeEvent?.name || "the wedding"}
+              canEdit={canEdit}
+              onError={setLoadError}
+              onToast={toast}
+            />
           </div>
         )}
 
@@ -5416,8 +5431,8 @@ export default function Home() {
                                   />
                                   <input
                                     style={input}
-                                    aria-label="Notes for this assignment"
-                                    placeholder="notes"
+                                    aria-label="Notes for this assignment — the hotel sees these on its arrivals list"
+                                    placeholder="notes (the hotel sees these)"
                                     value={gaNotes}
                                     onChange={(e) => setGaNotes(e.target.value)}
                                   />
