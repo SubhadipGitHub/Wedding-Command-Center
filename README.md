@@ -816,6 +816,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260926_rsvp_draft_status.sql` | 2026-09-13 |
 | `20260927_invitation_experience.sql` | 2026-09-22 |
 | `20260928_private_driver_positions.sql` | 2026-09-26 |
+| `20260929_db_housekeeping.sql` | 2026-09-26 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -1029,6 +1030,20 @@ pings every 5 seconds instead of 15. Apply the SQL before deploying the code: ol
 in between, the map falling back to its 20-second poll. Verified after applying: a member reads their
 own wedding's topic, not another's; a junk topic and a signed-out caller are refused; `anon` cannot
 execute the helper.
+
+`20260929_db_housekeeping.sql` is what the database advisors asked for, plus one leak that nothing
+reported. It indexes the 17 foreign keys that had none (what an index there really buys is the delete
+on the other side — removing a vehicle or a guest no longer scans every table that points at it), and
+rewrites `event_members_delete` and `event_invitations_read` so `auth.uid()` / `auth.jwt()` are read
+once per statement instead of once per row — same logic otherwise. The leak: `/api/push` hands back
+the endpoints the push service says are dead (the app was uninstalled, permission revoked), but the
+route has no database access by design and `pg_net` is fire-and-forget, so nothing ever read that
+answer and dead subscriptions were posted to on every ride change for ever. `push_prune_gone()` reads
+the `gone` lists out of `net._http_response` (kept six hours) and deletes those rows; the
+`wcd-prune-push` cron job runs it every 30 minutes. It is granted to nobody. Two advisor items are left
+on purpose: `pg_net` stays in `public` (it isn't relocatable, so moving it means dropping it from under
+the live push trigger to silence a lint), and `room_blocks_archived_20260901` stays until the nightly
+backup has a copy of it.
 
 **On the time zone.** 20260913 wrote `Asia/Calcutta`. That is a deprecated backward-compatibility link,
 and a trimmed `tzdata` build can omit it entirely — at which point Postgres raises *time zone not
