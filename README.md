@@ -890,7 +890,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260929_db_housekeeping.sql` | 2026-09-26 |
 | `20260930_rsvp_reminders.sql` | 2026-09-26 |
 | `20261001_unaccepted_trip_escalation.sql` | 2026-09-26 |
-| `20261002_hotel_arrivals.sql` | not yet applied |
+| `20261002_hotel_arrivals.sql` | 2026-09-26 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -1144,7 +1144,10 @@ returning that list plus the hotel's and wedding's names, and stamping what was 
 `admin_hotel_arrivals(hotel)` is the deck's preview behind `can_read_event`; and
 `admin_rotate_hotel_arrivals_link(hotel)` issues a new token behind `can_write_event`. Apply it before
 deploying the code; without it the Rooms tab says which file to run and the hotel page says the link
-isn't in use.
+isn't in use. Audited after applying: `anon` can execute exactly one more function than before
+(`hotel_arrivals`); signed out, it returns only the hotel's list and no phone number, while the list
+builder and the deck's function refuse; a signed-in non-member is refused; opening the link reads as
+*seen* until a room changes; and a new link makes the old one return nothing.
 
 **On the time zone.** 20260913 wrote `Asia/Calcutta`. That is a deprecated backward-compatibility link,
 and a trimmed `tzdata` build can omit it entirely — at which point Postgres raises *time zone not
