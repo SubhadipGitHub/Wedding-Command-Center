@@ -11,6 +11,7 @@ import {
   PLATE_OPTIONS,
   paymentBg,
   paymentFg,
+  siteOrigin,
   toWhatsAppDigits,
   whatsappUrl,
 } from "../lib/format";
@@ -44,6 +45,8 @@ import { DisplayNameCard, PasswordCard } from "./components/ProfileCards";
 import { Field, FormLegend, FormSection } from "./components/forms";
 import VendorEditor, { type VendorPayload } from "./components/VendorEditor";
 import TemplateEditor, { type TemplatePayload } from "./components/TemplateEditor";
+import ReminderQueue from "./components/ReminderQueue";
+import { describeReminders, reminderMessage, reminderState } from "../lib/reminders";
 import {
   NotificationBell,
   useAudioUnlock,
@@ -153,6 +156,7 @@ import {
   ScrollText,
   ListChecks,
   MessageCircle,
+  BellRing,
   Video,
   Users2,
   MoreVertical,
@@ -989,6 +993,41 @@ export default function Home() {
   // bulk upload — which list's CSV dialog is open, if any
   const [bulkUploadKind, setBulkUploadKind] = useState<"guests" | "vendors" | null>(null);
   const [contactImportOpen, setContactImportOpen] = useState(false);
+  const [reminderQueueOpen, setReminderQueueOpen] = useState(false);
+  // The date reminders ask guests to reply by, per wedding and per browser —
+  // it's a choice about the next few messages, not a fact about the wedding.
+  const [reminderReplyBy, setReminderReplyBy] = useStickyState<string>(
+    activeEventId ? `wcd.remind.replyBy.${activeEventId}` : null,
+    "",
+    (v: unknown): v is string => typeof v === "string" && (v === "" || /^\d{4}-\d{2}-\d{2}$/.test(v))
+  );
+  // The couple's names and date line from the Invitation tab, so a reminder
+  // is signed the way the invitation is. Missing on a database without
+  // 20260927, in which case the reminder simply leaves them out.
+  const [inviteWording, setInviteWording] = useState<{ coupleNames: string | null; dateLine: string | null }>({
+    coupleNames: null,
+    dateLine: null,
+  });
+  useEffect(() => {
+    if (!activeEventId) return;
+    let cancelled = false;
+    supabase
+      .from("events")
+      .select("couple_names, invite_date_line")
+      .eq("id", activeEventId)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        setInviteWording(
+          error || !data
+            ? { coupleNames: null, dateLine: null }
+            : { coupleNames: (data as any).couple_names ?? null, dateLine: (data as any).invite_date_line ?? null }
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeEventId]);
 
   // ---- search filters. `matches` lowercases the haystack once per row and
   // requires every whitespace-separated term to appear somewhere in it, so
@@ -1535,13 +1574,19 @@ export default function Home() {
   // rsvp_lookup / rsvp_submit database functions, which resolve exactly that
   // one guest row — no other guest, room, vendor or cost data is reachable
   // from it.
+  //
+  // siteOrigin() rather than the page's own origin: a link sent while the deck
+  // is open on localhost or a Vercel preview (which sits behind Vercel's login)
+  // would otherwise land the guest on a page they can't open.
   function rsvpLink(g: Guest): string | null {
     if (!g.rsvp_token) return null;
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    return `${origin}/rsvp/${g.rsvp_token}`;
+    return `${siteOrigin()}/rsvp/${g.rsvp_token}`;
   }
 
   const activeTemplate = messageTemplates.find((t) => t.is_active) || null;
+
+  // How many guests a reminder could go to right now — the count on Chase replies.
+  const remindersDue = useMemo(() => guests.filter((g) => reminderState(g).kind === "due").length, [guests]);
 
   // The message we'd send this guest. The active template wins; with no
   // template (or no migration) this is the wording the app has always used.
@@ -1587,12 +1632,49 @@ export default function Home() {
     if (!url) return;
     window.open(url, "_blank", "noreferrer");
     if (!canEdit || RSVP_SENT_STATUSES.includes(rsvpStatus(g))) return;
-    const { error } = await supabase.from("guests").update({ rsvp_status: "pending" }).eq("id", g.id);
+    // The first send also starts the reminder clock (20260930). Kept if a
+    // draft somehow already has one, so re-sending never resets it.
+    const change = { rsvp_status: "pending" as const, invite_sent_at: g.invite_sent_at || new Date().toISOString() };
+    const { error } = await supabase.from("guests").update(change).eq("id", g.id);
     if (error) {
       setLoadError(`Message opened, but ${g.name} couldn't be moved off draft: ${error.message}`);
       return;
     }
-    setGuests((prev) => prev.map((x) => (x.id === g.id ? { ...x, rsvp_status: "pending" } : x)));
+    setGuests((prev) => prev.map((x) => (x.id === g.id ? { ...x, ...change } : x)));
+  }
+
+  function reminderWhatsAppUrl(g: Guest): string | null {
+    const link = rsvpLink(g);
+    const digits = toWhatsAppDigits(g.contact);
+    if (!link || !digits) return null;
+    return whatsappUrl(
+      digits,
+      reminderMessage({
+        name: g.name,
+        link,
+        dateLine: inviteWording.dateLine,
+        replyBy: reminderReplyBy || null,
+        signOff: inviteWording.coupleNames,
+      })
+    );
+  }
+
+  // Same shape as sending the link: WhatsApp opens first (a window opened after
+  // an await is a blocked pop-up), then the reminder is recorded, best-effort.
+  // Whether a guest may be reminded at all (pending, under two, rested) is
+  // decided by lib/reminders before the action is offered.
+  async function sendReminder(g: Guest) {
+    const url = reminderWhatsAppUrl(g);
+    if (!url) return;
+    window.open(url, "_blank", "noreferrer");
+    if (!canEdit) return;
+    const change = { last_reminded_at: new Date().toISOString(), reminder_count: (g.reminder_count || 0) + 1 };
+    const { error } = await supabase.from("guests").update(change).eq("id", g.id);
+    if (error) {
+      setLoadError(`Reminder opened, but it couldn't be recorded for ${g.name}: ${error.message}`);
+      return;
+    }
+    setGuests((prev) => prev.map((x) => (x.id === g.id ? { ...x, ...change } : x)));
   }
 
   async function copyRsvpLink(g: Guest) {
@@ -4830,6 +4912,17 @@ export default function Home() {
               }}
             />
 
+            <ReminderQueue
+              open={reminderQueueOpen}
+              onClose={() => setReminderQueueOpen(false)}
+              guests={guests}
+              replyBy={reminderReplyBy}
+              onReplyByChange={setReminderReplyBy}
+              canWrite={canEdit}
+              onSend={sendReminder}
+              onCopyLink={copyRsvpLink}
+            />
+
             <ContactImportModal
               open={contactImportOpen}
               onClose={() => setContactImportOpen(false)}
@@ -4864,6 +4957,11 @@ export default function Home() {
                       ...(canEdit
                         ? [{ label: guestSelectMode ? "Hide select boxes" : "Select rows", icon: ListChecks, active: guestSelectMode, onClick: toggleGuestSelectMode }]
                         : []),
+                      {
+                        label: remindersDue > 0 ? `Chase replies (${remindersDue} due)` : "Chase replies",
+                        icon: BellRing,
+                        onClick: () => setReminderQueueOpen(true),
+                      },
                       { label: "Export guests (CSV)", icon: Download, onClick: exportGuestsCSV },
                       ...(canEdit
                         ? [
@@ -5078,6 +5176,9 @@ export default function Home() {
                               >
                                 {rsvpStatus(g)}
                               </span>
+                              {!g.rsvp_submitted_at && describeReminders(g) && (
+                                <div style={{ fontSize: 11, color: "var(--color-text-faint)", marginTop: 3 }}>{describeReminders(g)}</div>
+                              )}
                               {g.rsvp_submitted_at && (
                                 <div style={{ fontSize: 11, color: "var(--color-text-faint)", marginTop: 3 }} title={g.rsvp_message || undefined}>
                                   self-replied {formatShortDate(g.rsvp_submitted_at)}
@@ -5218,6 +5319,15 @@ export default function Home() {
                                           label: "Send RSVP link on WhatsApp",
                                           icon: MessageCircle,
                                           onClick: () => sendRsvpOnWhatsApp(g),
+                                        },
+                                      ]
+                                    : []),
+                                  ...(reminderState(g).kind === "due" && reminderWhatsAppUrl(g)
+                                    ? [
+                                        {
+                                          label: g.reminder_count ? "Send a second reminder on WhatsApp" : "Send a reminder on WhatsApp",
+                                          icon: BellRing,
+                                          onClick: () => sendReminder(g),
                                         },
                                       ]
                                     : []),

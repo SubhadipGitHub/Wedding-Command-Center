@@ -111,6 +111,12 @@ export type Guest = {
   departure_date: string | null;
   rsvp_message: string | null;
   rsvp_submitted_at: string | null;
+  // Chasing replies (migration 20260930). Optional because a database without
+  // the migration simply doesn't return them. invite_sent_at is stamped the
+  // first time the link goes out on WhatsApp; the other two by each reminder.
+  invite_sent_at?: string | null;
+  last_reminded_at?: string | null;
+  reminder_count?: number | null;
 };
 
 export type Party = {
