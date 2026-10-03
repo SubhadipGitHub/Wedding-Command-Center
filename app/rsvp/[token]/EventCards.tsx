@@ -4,6 +4,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, Check, CheckCheck, Clock3, MapPin, Navigation, Shirt } from "lucide-react";
 import EventArt, { taglineFor } from "./EventArt";
 import SwipeTrack from "./SwipeTrack";
+import { hasArt } from "./InviteArt";
+import { Marigold, Rosette, ShankhaPola } from "./Ornaments";
 
 // Everything a guest is shown about one ceremony. Read live from
 // rsvp_events(token) on every load, so an edit in the Command Deck reaches
@@ -58,7 +60,7 @@ function DetailIcon({ children }: { children: React.ReactNode }) {
 // the fold on a guest's invitation — it *is* the LCP element — and lazy-loading
 // it meant the browser deliberately waited before fetching the one image the
 // score is measured against. Every card below it stays lazy.
-function Hero({ event, priority }: { event: EventRow; priority: boolean }) {
+function Hero({ event, priority, live }: { event: EventRow; priority: boolean; live: boolean }) {
   // A photo when the family has set one, the ceremony's illustration when they
   // haven't — and the illustration again if the photo fails to load, so a dead
   // link never leaves a grey hole on someone's invitation.
@@ -76,7 +78,9 @@ function Hero({ event, priority }: { event: EventRow; priority: boolean }) {
 
   return (
     <div
-      className="event-hero event-hero--lg"
+      // `is-live` is the slide on screen: its picture drifts slowly, the
+      // others hold still.
+      className={`event-hero event-hero--lg${live ? " is-live" : ""}`}
       style={{
         position: "relative",
         // Height (and its smaller phone value) lives in globals.css so the
@@ -101,7 +105,7 @@ function Hero({ event, priority }: { event: EventRow; priority: boolean }) {
           style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
         />
       ) : (
-        <EventArt slug={event.event_id} name={event.name} />
+        <EventArt slug={event.event_id} name={event.name} priority={priority} />
       )}
       <div
         style={{
@@ -116,38 +120,15 @@ function Hero({ event, priority }: { event: EventRow; priority: boolean }) {
   );
 }
 
+// The day, on a scalloped shola rosette pinned to the corner of the picture.
 function DateStamp({ iso }: { iso: string | null }) {
   const d = parseDate(iso);
   if (!d) return null;
   return (
-    <div
-      style={{
-        position: "absolute",
-        left: 14,
-        bottom: 12,
-        background: "var(--color-surface)",
-        borderRadius: "var(--radius-sm)",
-        boxShadow: "var(--shadow-md)",
-        padding: "5px 10px 6px",
-        textAlign: "center",
-        lineHeight: 1.05,
-        minWidth: 46,
-      }}
-    >
-      <div style={{ fontFamily: "var(--font-heading)", fontSize: 20, color: "var(--color-primary)" }}>
-        {d.getDate()}
-      </div>
-      <div
-        style={{
-          fontSize: 10.5,
-          fontWeight: 600,
-          letterSpacing: 0.6,
-          textTransform: "uppercase",
-          color: "var(--color-text-muted)",
-        }}
-      >
-        {MONTHS[d.getMonth()]}
-      </div>
+    <div className="event-datestamp">
+      <Rosette className="event-datestamp-rosette" />
+      <span className="event-datestamp-day">{d.getDate()}</span>
+      <span className="event-datestamp-month">{MONTHS[d.getMonth()]}</span>
     </div>
   );
 }
@@ -157,12 +138,14 @@ function DateStamp({ iso }: { iso: string | null }) {
 function EventCard({
   event,
   index,
+  active,
   selectable,
   selected,
   onToggle,
 }: {
   event: EventRow;
   index: number;
+  active: boolean;
   selectable: boolean;
   selected: boolean;
   onToggle: () => void;
@@ -177,6 +160,8 @@ function EventCard({
     <div
       className="event-card"
       style={{
+        // For the kantha stitch drawn round the inside (.event-card::after).
+        position: "relative",
         height: "100%",
         display: "flex",
         flexDirection: "column",
@@ -187,8 +172,10 @@ function EventCard({
         overflow: "hidden",
       }}
     >
+      {/* The red border of a laal-paar sari, along the top of every card. */}
+      <div className={`laal-paar${hasArt("mask-laal-paar") ? " has-motif" : ""}`} aria-hidden />
       <div style={{ position: "relative" }}>
-        <Hero event={event} priority={index === 0} />
+        <Hero event={event} priority={index === 0} live={active} />
         <DateStamp iso={event.event_date} />
         {selected && (
           <div
@@ -209,7 +196,7 @@ function EventCard({
               boxShadow: "var(--shadow-md)",
             }}
           >
-            <Check size={13} /> You&apos;re in
+            <ShankhaPola size={15} /> You&apos;re in
           </div>
         )}
       </div>
@@ -427,10 +414,11 @@ export default function EventCards({
         label="Ceremonies you're invited to"
         initialIndex={startIndex}
         slideLabel={(i) => events[i].name}
-        renderSlide={(i) => (
+        renderSlide={(i, active) => (
           <EventCard
             event={events[i]}
             index={i}
+            active={active}
             selectable={selectable}
             selected={selected.includes(events[i].event_id)}
             onToggle={() => onToggle(events[i].event_id)}
@@ -440,7 +428,7 @@ export default function EventCards({
           const on = selected.includes(events[i].event_id);
           return (
             <span className={`event-dot${on ? " is-chosen" : ""}${active ? " is-active" : ""}`}>
-              {on && <Check size={10} strokeWidth={3} />}
+              <Marigold on={on} />
             </span>
           );
         }}

@@ -42,6 +42,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { ArtImage } from "./InviteArt";
 
 // Leaflet reaches for `window` on import, so the map can never be part of the
 // server render.
@@ -454,6 +455,10 @@ export default function TravelTab({
           <AlertCircle size={16} style={{ flexShrink: 0 }} /> {error || ridesError}
         </div>
       )}
+
+      {/* Kolkata, arriving: a yellow taxi over Howrah Bridge. Painted, so it is
+          only here once the family has the picture (see InviteArt). */}
+      <ArtImage name="scene-kolkata-travel" className="travel-banner" sizes="(max-width: 760px) 100vw, 720px" />
 
       {/* What this page is for, and who it is for. It stays whether or not the
           guest already has a car coming: a link shared with somebody who has

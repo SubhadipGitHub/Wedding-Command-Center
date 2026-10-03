@@ -4,12 +4,21 @@ import React, { useEffect, useRef, useState } from "react";
 import Petals from "./Petals";
 import { TornEdge } from "./Parchment";
 import { splitCouple } from "./invitation";
+import { ArtImage, hasArt } from "./InviteArt";
+import { Prajapati } from "./Ornaments";
+import ShubhoDrishti, { type DrishtiPhase } from "./ShubhoDrishti";
 
 // The top of the invitation: the couple's photo, their names in the script
 // hand, the date, and how long is left. Everything in it comes from the
 // wedding's own settings (Invitation tab), falling back to the event's name on
 // a database that doesn't have those settings yet — never to a hardcoded
 // couple.
+//
+// Dressed for a Bengali wedding: a shola-lace canopy along the top (once it's
+// painted), Prajapati butterflies drifting across, petals of marigold, rose,
+// rajanigandha and rice falling, and — the first time a guest arrives — the
+// paan leaves of Shubho Drishti parting to show the couple. With no photo set,
+// the painted Shubho Drishti scene stands in for it, then the old gradient.
 
 function useCountdown(target: Date | null) {
   const [now, setNow] = useState(() => Date.now());
@@ -34,6 +43,8 @@ export default function InviteHero({
   countdownTo,
   topLeft,
   topRight,
+  drishti = "off",
+  onDrishtiDone,
 }: {
   coupleNames: string;
   dateLine: string | null;
@@ -43,11 +54,16 @@ export default function InviteHero({
   countdownTo: Date | null;
   topLeft?: React.ReactNode;
   topRight?: React.ReactNode;
+  /** The paan-leaf reveal: covering the photo, parting, or not there. */
+  drishti?: DrishtiPhase;
+  onDrishtiDone?: () => void;
 }) {
   const [broken, setBroken] = useState(false);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const url = imageUrl?.trim() || null;
   const showPhoto = !!url && !broken;
+  // The painted couple, when there's no photo of the real one.
+  const showScene = !showPhoto && hasArt("scene-hero-shubho-drishti");
   const left = useCountdown(countdownTo);
   const pair = splitCouple(coupleNames);
 
@@ -60,7 +76,14 @@ export default function InviteHero({
 
   return (
     <header
-      className={`invite-hero${showPhoto ? " has-photo" : " surface-hero"}`}
+      className={[
+        "invite-hero",
+        showPhoto || showScene ? "has-photo" : "surface-hero",
+        drishti === "hold" && "is-veiled",
+        drishti === "play" && "is-revealing",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       style={{ margin: "calc(-1 * var(--rsvp-card-pad)) calc(-1 * var(--rsvp-card-pad)) 18px" }}
     >
       {showPhoto && (
@@ -76,8 +99,25 @@ export default function InviteHero({
           onError={() => setBroken(true)}
         />
       )}
+      {showScene && (
+        <ArtImage
+          name="scene-hero-shubho-drishti"
+          className="invite-hero-img invite-hero-scene"
+          sizes="(max-width: 760px) 100vw, 720px"
+          priority
+        />
+      )}
       <div className="invite-hero-scrim" />
+      {hasArt("mask-shola-arch") && <span className="invite-hero-crown" aria-hidden />}
       <Petals />
+      <div className="hero-butterflies" aria-hidden>
+        {[1, 2, 3].map((n) => (
+          <span key={n} className={`butterfly-lane butterfly-lane--${n}`}>
+            <Prajapati flap tone="light" size={n === 2 ? 26 : 34} />
+          </span>
+        ))}
+      </div>
+      <ShubhoDrishti phase={drishti} onDone={() => onDrishtiDone?.()} />
 
       {topLeft && <div style={{ position: "absolute", top: 12, left: 12, zIndex: 3 }}>{topLeft}</div>}
       {topRight && <div style={{ position: "absolute", top: 12, right: 12, zIndex: 3 }}>{topRight}</div>}
@@ -101,7 +141,9 @@ export default function InviteHero({
         {dateLine && <div className="invite-hero-date">{dateLine}</div>}
         {tagline && <p className="invite-hero-tagline">{tagline}</p>}
         {left && (
-          <div className="invite-countdown" aria-label={`${left.days} days, ${left.hours} hours and ${left.minutes} minutes to go`}>
+          <div
+            className={`invite-countdown${hasArt("mask-shola-rosette") ? " has-rosette" : ""}`}
+            aria-label={`${left.days} days, ${left.hours} hours and ${left.minutes} minutes to go`}>
             {(
               [
                 [left.days, left.days === 1 ? "day" : "days"],

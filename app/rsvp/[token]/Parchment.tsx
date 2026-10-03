@@ -25,18 +25,25 @@ export function TornEdge({ className }: { className?: string }) {
   );
 }
 
-/** An inked divider: two hairlines and a small lotus between them. */
+/**
+ * An inked divider: two hairlines and, between them, a small Prajapati — the
+ * butterfly printed on every Bengali wedding card, for the god of marriage.
+ */
 export function InkRule({ className }: { className?: string }) {
   return (
     <svg className={className ?? "ink-rule"} viewBox="0 0 240 20" aria-hidden focusable="false">
-      <line x1="8" y1="10" x2="96" y2="10" stroke="currentColor" strokeWidth="1" strokeLinecap="round" opacity="0.55" />
-      <line x1="144" y1="10" x2="232" y2="10" stroke="currentColor" strokeWidth="1" strokeLinecap="round" opacity="0.55" />
+      <line x1="8" y1="10" x2="94" y2="10" stroke="currentColor" strokeWidth="1" strokeLinecap="round" opacity="0.55" />
+      <line x1="146" y1="10" x2="232" y2="10" stroke="currentColor" strokeWidth="1" strokeLinecap="round" opacity="0.55" />
+      <circle cx="100" cy="10" r="1.6" fill="currentColor" opacity="0.7" />
+      <circle cx="140" cy="10" r="1.6" fill="currentColor" opacity="0.7" />
       <g transform="translate(120 10)" fill="currentColor">
-        <path d="M0 -8 C4 -4 4 2 0 6 C-4 2 -4 -4 0 -8 Z" />
-        <path d="M-2 5 C-9 4 -13 -1 -13 -4 C-8 -4 -4 -1 -2 5 Z" opacity="0.8" />
-        <path d="M2 5 C9 4 13 -1 13 -4 C8 -4 4 -1 2 5 Z" opacity="0.8" />
-        <circle cx="-20" cy="0" r="1.6" opacity="0.7" />
-        <circle cx="20" cy="0" r="1.6" opacity="0.7" />
+        {/* upper wings, lower wings, then the body and antennae */}
+        <path d="M-1 -1 C-4 -8 -12 -10 -15 -7 C-17 -4 -12 1 -1 1 Z" />
+        <path d="M1 -1 C4 -8 12 -10 15 -7 C17 -4 12 1 1 1 Z" />
+        <path d="M-1 1 C-7 2 -11 6 -9 8.5 C-7 10 -3 7 -1 3 Z" opacity="0.75" />
+        <path d="M1 1 C7 2 11 6 9 8.5 C7 10 3 7 1 3 Z" opacity="0.75" />
+        <ellipse cx="0" cy="1" rx="1.1" ry="5" />
+        <path d="M-0.5 -3.5 Q-2.5 -7.5 -4 -8.5 M0.5 -3.5 Q2.5 -7.5 4 -8.5" fill="none" stroke="currentColor" strokeWidth="0.7" strokeLinecap="round" />
       </g>
     </svg>
   );

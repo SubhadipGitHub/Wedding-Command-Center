@@ -11,3 +11,8 @@ node_modules_trash_*/
 /AGENTS.md
 /CLAUDE.md
 push-secrets.env
+
+# Raw generated artwork dropped here before processing. The page uses only the
+# built files in public/invite/; these multi-megabyte masters would otherwise
+# be served publicly and uploaded with every deploy.
+/public/art/
