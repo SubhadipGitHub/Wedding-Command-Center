@@ -6,6 +6,8 @@ import { supabase } from "../../../lib/supabaseClient";
 import Confetti from "./Confetti";
 import { InkRule } from "./Parchment";
 import type { QuizRow } from "./invitation";
+import { ArtImage } from "./InviteArt";
+import { AlpanaCorner } from "./Ornaments";
 
 // The fun bit: the couple's own questions, one at a time.
 //
@@ -83,6 +85,7 @@ export default function Quiz({ token, initial }: { token: string; initial: QuizR
       </h2>
 
       <div className="quiz-card">
+        <AlpanaCorner className="quiz-alpana" />
         <Confetti fire={burst} />
 
         {q ? (
@@ -158,7 +161,14 @@ export default function Quiz({ token, initial }: { token: string; initial: QuizR
           </div>
         ) : (
           <div className="quiz-summary fade-in" role="status">
-            <PartyPopper size={28} className="quiz-summary-icon" aria-hidden />
+            {/* The Kalighat cat with its prawn, looking pleased with itself;
+                the party popper until it is painted. */}
+            <ArtImage
+              name="obj-kalighat-cat"
+              className="quiz-cat"
+              sizes="120px"
+              fallback={<PartyPopper size={28} className="quiz-summary-icon" aria-hidden />}
+            />
             {trivia.length > 0 ? (
               <>
                 <div className="quiz-score">

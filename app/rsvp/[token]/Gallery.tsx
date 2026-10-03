@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import SwipeTrack from "./SwipeTrack";
 import { InkRule } from "./Parchment";
 import type { GalleryRow } from "./invitation";
+import { hasArt } from "./InviteArt";
 
 // "Our moments": the couple's photos in the same one-frame swipe as the
 // ceremonies, and full screen on a tap. A photo whose link has died simply
@@ -53,6 +54,7 @@ export default function Gallery({ items }: { items: GalleryRow[] }) {
                 aria-label={`Open ${p.caption || `photo ${i + 1}`} full screen`}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
+                {hasArt("mask-shola-arch") && <span className="gallery-crown" aria-hidden />}
                 <img
                   src={p.image_url}
                   alt={p.caption || ""}

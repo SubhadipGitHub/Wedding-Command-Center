@@ -20,6 +20,15 @@ const nextConfig = {
         ],
       },
       {
+        // The invitation's artwork. Every file name carries a hash of the
+        // painting it came from (scripts/build-invite-art.mjs), so a file at a
+        // given URL never changes — a repainted piece gets a new name — and a
+        // guest's phone can keep it for good instead of asking again on every
+        // visit.
+        source: "/invite/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+      {
         source: "/sw.js",
         headers: [
           { key: "Content-Type", value: "application/javascript; charset=utf-8" },

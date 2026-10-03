@@ -1,9 +1,14 @@
 import React from "react";
+import { ArtImage, type ArtName } from "./InviteArt";
 
-// One banner illustration per ceremony, drawn inline for the same reasons as
-// CategoryArt: the RSVP page stays a single request and the artwork picks up
-// the page palette. This is what a guest sees when an event has no photo set
-// yet, so an invitation never looks half-built.
+// One banner per ceremony — what a guest sees when an event has no photo set,
+// so an invitation never looks half-built. A painted Kalighat scene of that
+// ceremony when one has been delivered (scripts/invite-art/BRIEF.md), and the
+// hand-drawn SVG below otherwise, which takes the page's palette.
+//
+// The ceremonies are a Bengali wedding's: Ashirbad, Aiburobhat, Gaye Holud,
+// Biye, Bou Bhaat — plus the Mehendi, Sangeet and Reception many families now
+// add. Haldi and Wedding are the same ceremonies under their other names.
 
 const PRIMARY = "var(--color-primary)";
 const ACCENT = "var(--color-accent)";
@@ -13,10 +18,13 @@ const SURFACE = "var(--color-surface)";
 
 // A short line of colour under the event name. Keyed the same way the art is.
 export const EVENT_TAGLINE: Record<string, string> = {
+  ashirbad: "The elders' blessings, with paddy and durba grass.",
+  aiburobhat: "One last bachelor feast, cooked with love.",
   mehendi: "Henna, gossip, and hands that stay still for hours.",
-  haldi: "Turmeric, laughter, and a fair bit of mess.",
+  "gaye-holud": "Turmeric, laughter, and a fair bit of mess.",
   sangeet: "The night everyone claims they can dance.",
-  wedding: "The vows, the fire, the moment itself.",
+  biye: "The vows, the fire, the moment itself.",
+  "bou-bhaat": "The new bride serves the rice, and everyone stays for seconds.",
   reception: "Dinner, photographs, and the last of the confetti.",
   celebration: "Four days of us, with you in them.",
   default: "We'd love you there for this one.",
@@ -220,29 +228,59 @@ function CelebrationArt() {
   );
 }
 
+// The hand-drawn banner for each ceremony. The three Bengali ceremonies
+// without one of their own borrow the nearest: a blessing is a celebration,
+// and both rice feasts are a meal.
 const ART: Record<string, () => React.ReactElement> = {
+  ashirbad: CelebrationArt,
+  aiburobhat: ReceptionArt,
   mehendi: MehendiArt,
-  haldi: HaldiArt,
+  "gaye-holud": HaldiArt,
   sangeet: SangeetArt,
-  wedding: WeddingArt,
+  biye: WeddingArt,
+  "bou-bhaat": ReceptionArt,
   reception: ReceptionArt,
   celebration: CelebrationArt,
 };
 
+// The painted scene for each ceremony, when it exists.
+const SCENE: Record<string, ArtName> = {
+  ashirbad: "scene-ashirbad",
+  aiburobhat: "scene-aiburobhat",
+  mehendi: "scene-mehendi",
+  "gaye-holud": "scene-gaye-holud",
+  sangeet: "scene-sangeet",
+  biye: "scene-biye",
+  "bou-bhaat": "scene-bou-bhaat",
+  reception: "scene-reception",
+  celebration: "scene-celebration",
+};
+
+// Slugs the deck has used for the same ceremonies under other names.
+const ALIASES: Record<string, string> = {
+  haldi: "gaye-holud",
+  wedding: "biye",
+};
+
 // Slug first, then words in the event's name — so an event the family adds
-// later ("Mehendi & Sangeet night", "Bou Bhaat reception") still gets art
-// rather than falling through to the generic banner.
+// later ("Mehendi & Sangeet night", "Bou Bhaat dinner") still gets art rather
+// than falling through to the generic banner. Order matters: Aiburobhat and
+// Bou Bhaat are both "bhaat", and both are dinners.
 const KEYWORDS: [RegExp, string][] = [
+  [/ashirb[a]?d|aashirb[a]?d|ashirwad|blessing/, "ashirbad"],
+  [/a+iburo/, "aiburobhat"],
+  [/bou\s*-?\s*bh?aa?t/, "bou-bhaat"],
   [/mehe?ndi|mehandi|henna/, "mehendi"],
-  [/haldi|halud|turmeric|gaye/, "haldi"],
+  [/haldi|holud|halud|turmeric|gaye/, "gaye-holud"],
   [/sangeet|music|dance|dj|night/, "sangeet"],
-  [/reception|bou\s*bhaat|bhaat|dinner|party/, "reception"],
-  [/wedding|lagna|biye|shubho|ceremony|vows|marriage/, "wedding"],
+  [/reception|dinner|party/, "reception"],
+  [/wedding|lagna|biye|bibaho|shubho|ceremony|vows|marriage/, "biye"],
 ];
 
 export function artKeyFor(slug: string, name: string) {
   const s = (slug || "").toLowerCase();
   if (ART[s]) return s;
+  if (ALIASES[s]) return ALIASES[s];
   const haystack = `${s} ${(name || "").toLowerCase()}`;
   for (const [re, key] of KEYWORDS) if (re.test(haystack)) return key;
   return "celebration";
@@ -253,7 +291,25 @@ export function taglineFor(slug: string, name: string) {
   return EVENT_TAGLINE[key] || EVENT_TAGLINE.default;
 }
 
-export default function EventArt({ slug, name }: { slug: string; name: string }) {
-  const Art = ART[artKeyFor(slug, name)] || CelebrationArt;
-  return <Art />;
+export default function EventArt({
+  slug,
+  name,
+  priority = false,
+}: {
+  slug: string;
+  name: string;
+  /** The first card's banner is the largest thing above the fold — fetch it first. */
+  priority?: boolean;
+}) {
+  const key = artKeyFor(slug, name);
+  const Art = ART[key] || CelebrationArt;
+  return (
+    <ArtImage
+      name={SCENE[key] || "scene-celebration"}
+      className="event-scene"
+      sizes="(max-width: 760px) 100vw, 720px"
+      priority={priority}
+      fallback={<Art />}
+    />
+  );
 }

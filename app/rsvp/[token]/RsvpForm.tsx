@@ -15,6 +15,12 @@ import Quiz from "./Quiz";
 import { MusicToggle, useInviteMusic } from "./Music";
 import { useReveal } from "./useReveal";
 import { scriptFont } from "./fonts";
+import InviteRoom from "./InviteRoom";
+import Confetti from "./Confetti";
+import { ArtImage, hasArt } from "./InviteArt";
+import { Diya, Prajapati, ShankhaPola } from "./Ornaments";
+import type { DrishtiPhase } from "./ShubhoDrishti";
+import { prefersReducedMotion } from "./invitation";
 import type { GalleryRow, InvitationRow, QuizRow } from "./invitation";
 import { oneOf, useStickyState } from "../../../lib/sticky";
 import { InstallPrompt } from "../../components/InstallPrompt";
@@ -89,21 +95,13 @@ const MAX_PARTY = 5;
 const WINDOW_START = "2026-12-08";
 const WINDOW_END = "2026-12-16";
 
-const shell: React.CSSProperties = {
-  minHeight: "100vh",
-  background: "var(--color-bg)",
-  // Room at the bottom for the floating music button to sit below the footer.
-  padding: "clamp(16px, 4vw, 32px) clamp(12px, 4vw, 24px) 96px",
-  display: "flex",
-  justifyContent: "center",
-  position: "relative",
-};
 // `--rsvp-card-pad` is declared here and read back by the hero's negative
 // margin, so the banner reaches the card's edges at every width without the
 // two numbers being kept in sync by hand.
+// Its width, the kantha stitch round its inside and the shola canopy over it
+// on a wide screen are `.invite-card` in globals.css, beside the room.
 const card: React.CSSProperties = {
   width: "100%",
-  maxWidth: 680,
   background: "var(--color-surface)",
   border: "1px solid var(--color-border)",
   borderRadius: "var(--radius-lg)",
@@ -233,6 +231,21 @@ export default function RsvpForm({ token }: { token: string }) {
   const [gallery, setGallery] = useState<GalleryRow[]>([]);
   const [quiz, setQuiz] = useState<QuizRow[]>([]);
   const [gateOpen, setGateOpen] = useState(false);
+  // Until the first load says otherwise, a visit opens on the scroll: the
+  // very first paint — server-rendered, before the invitation has loaded — is
+  // the scroll's room, not a loading card the scroll would then cover. A
+  // guest who has already opened it this session gets the plain loading card
+  // once the page knows that (sessionStorage isn't readable on the server).
+  const [expectGate, setExpectGate] = useState(true);
+  useEffect(() => {
+    if (gateSeen(token)) setExpectGate(false);
+  }, [token]);
+  // The paan leaves over the hero (ShubhoDrishti): decided once, on the first
+  // load, for the same once-per-session visit the scroll is shown on.
+  const [drishti, setDrishti] = useState<DrishtiPhase>("off");
+  const introDecided = useRef(false);
+  // Bumped when a guest sends a yes — the shower of petals and rice.
+  const [celebrate, setCelebrate] = useState(0);
   const pageRef = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -334,6 +347,9 @@ export default function RsvpForm({ token }: { token: string }) {
     } finally {
       stopSlowTimer();
       setSlow(false);
+      // Only the first load waits behind the scroll; a reload after a reply
+      // (or a Try again) shows the ordinary loading card.
+      setExpectGate(false);
     }
     const [
       { data, error: rpcError },
@@ -378,6 +394,20 @@ export default function RsvpForm({ token }: { token: string }) {
     // Only on the first load — a reload after submitting must not roll the
     // scroll back up over the confirmation.
     setGateOpen((open) => open || (!!inv && inv.gate_enabled !== false && !gateSeen(token)));
+    // The leaves cover the photo while the scroll is up and part when it
+    // lifts; with the scroll switched off they part straight away. Read
+    // before anything marks the visit seen.
+    if (!introDecided.current && inv) {
+      introDecided.current = true;
+      if (!gateSeen(token) && !prefersReducedMotion()) {
+        if (inv.gate_enabled !== false) {
+          setDrishti("hold");
+        } else {
+          setDrishti("play");
+          markGateSeen(token);
+        }
+      }
+    }
     setStatus(r.rsvp_status === "declined" ? "declined" : "confirmed");
     setAttending(r.rsvp_attending_count ? String(r.rsvp_attending_count) : "");
     setEvents(r.events_invited || []);
@@ -663,17 +693,44 @@ export default function RsvpForm({ token }: { token: string }) {
     setSaving(false);
     setEditing(false);
     setDone(true);
+    // Cleared again once it has fallen, so opening the form to change
+    // something and coming back doesn't throw it all over again.
+    if (status === "confirmed") {
+      setCelebrate((c) => c + 1);
+      window.setTimeout(() => setCelebrate(0), 3000);
+    }
     // After the summary has rendered in place of the form.
     requestAnimationFrame(() => {
       confirmationRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
     });
   }
 
+  if (loading && expectGate) {
+    // The same element, in the same place, as `gate` below: when the
+    // invitation arrives React keeps this scroll and fills in its names,
+    // rather than swapping in a new one that fades in all over again.
+    return (
+      <InviteRoom className={scriptFont.variable} roomRef={pageRef}>
+        <ScrollGate
+          pending
+          slow={slow}
+          coupleNames=""
+          dateLine={null}
+          guestName={null}
+          onDone={() => {
+            markGateSeen(token);
+            setExpectGate(false);
+          }}
+        />
+      </InviteRoom>
+    );
+  }
+
   if (loading) {
     return (
-      <div style={shell}>
-        <div style={{ ...card, textAlign: "center", color: "var(--color-text-muted)" }}>
-          <Loader2 size={22} className="spin" style={{ marginBottom: 8 }} />
+      <InviteRoom>
+        <div className="invite-card" style={{ ...card, textAlign: "center", color: "var(--color-text-muted)" }}>
+          <Prajapati flap size={44} className="invite-loader" />
           <div>Loading your invitation…</div>
           {slow && (
             <div style={{ marginTop: 8 }}>
@@ -681,7 +738,7 @@ export default function RsvpForm({ token }: { token: string }) {
             </div>
           )}
         </div>
-      </div>
+      </InviteRoom>
     );
   }
 
@@ -690,8 +747,8 @@ export default function RsvpForm({ token }: { token: string }) {
   // no easy way back to this page if they close it.
   if (loadFailed) {
     return (
-      <div style={shell}>
-        <div style={{ ...card, textAlign: "center" }}>
+      <InviteRoom>
+        <div className="invite-card" style={{ ...card, textAlign: "center" }}>
           <AlertCircle size={26} style={{ color: "var(--color-danger-fg)" }} />
           <h1 style={{ fontFamily: "var(--font-heading)", fontSize: 22, margin: "10px 0 6px" }}>
             We couldn&apos;t open your invitation
@@ -703,15 +760,15 @@ export default function RsvpForm({ token }: { token: string }) {
             <RefreshCw size={16} /> Try again
           </button>
         </div>
-      </div>
+      </InviteRoom>
     );
   }
 
   if (notFound) {
     return (
-      <div style={shell}>
-        <div style={{ ...card, textAlign: "center" }}>
-          <AlertCircle size={26} style={{ color: "var(--color-danger-fg)" }} />
+      <InviteRoom>
+        <div className="invite-card" style={{ ...card, textAlign: "center" }}>
+          <Diya painted={hasArt("obj-diya")} className="invite-notfound-diya" />
           <h1 style={{ fontFamily: "var(--font-heading)", fontSize: 22, margin: "10px 0 6px" }}>
             This invitation link isn&apos;t valid
           </h1>
@@ -719,7 +776,7 @@ export default function RsvpForm({ token }: { token: string }) {
             Please use the exact link we sent you, or reply to our message and we&apos;ll send a fresh one.
           </p>
         </div>
-      </div>
+      </InviteRoom>
     );
   }
 
@@ -741,6 +798,8 @@ export default function RsvpForm({ token }: { token: string }) {
       tagline={invitation?.tagline?.trim() || null}
       imageUrl={invitation?.hero_image_url || null}
       countdownTo={countdownTo}
+      drishti={drishti}
+      onDrishtiDone={() => setDrishti("off")}
       topRight={<ThemeToggle compact />}
       topLeft={
         // Only for a guest who is coming: they are the only ones with a cab to
@@ -763,6 +822,7 @@ export default function RsvpForm({ token }: { token: string }) {
       onDone={() => {
         markGateSeen(token);
         setGateOpen(false);
+        setDrishti((d) => (d === "hold" ? "play" : d));
       }}
     />
   ) : null;
@@ -798,10 +858,11 @@ export default function RsvpForm({ token }: { token: string }) {
   // given them one. Anything that does not apply to them is simply not here.
   if (replied && !editing) {
     return (
-      <div style={shell} className={scriptFont.variable} ref={pageRef}>
+      <InviteRoom className={scriptFont.variable} roomRef={pageRef}>
         {gate}
         {musicButton}
-        <div style={card}>
+        {celebrate > 0 && <Confetti key={celebrate} fire={celebrate} variant="shower" fixed />}
+        <div className="invite-card" style={card}>
           <OfflineBanner
             online={online}
             detail="You're offline. This is your last saved reply — anything about your cab may be out of date until you're back."
@@ -860,6 +921,9 @@ export default function RsvpForm({ token }: { token: string }) {
             />
           ) : (
           <>
+          {coming && (
+            <ArtImage name="scene-thank-you" className="thank-you-art fade-slide-up" sizes="(max-width: 560px) 80vw, 360px" />
+          )}
           <div
             className="fade-slide-up"
             style={{
@@ -975,15 +1039,15 @@ export default function RsvpForm({ token }: { token: string }) {
           {extras}
           <LegalFooter />
         </div>
-      </div>
+      </InviteRoom>
     );
   }
 
   return (
-    <div style={shell} className={scriptFont.variable} ref={pageRef}>
+    <InviteRoom className={scriptFont.variable} roomRef={pageRef}>
       {gate}
       {musicButton}
-      <div style={card}>
+      <div className="invite-card" style={card}>
         <OfflineBanner
           online={online}
           detail="You're offline. You can keep filling this in — you just can't send it until you're back on the network."
@@ -1037,6 +1101,7 @@ export default function RsvpForm({ token }: { token: string }) {
                   color: status === s ? "var(--color-on-primary)" : "var(--color-text)",
                 }}
               >
+                {s === "confirmed" && status === s && <ShankhaPola size={17} />}
                 {s === "confirmed" ? "Joyfully accept" : "Regretfully decline"}
               </button>
             ))}
@@ -1139,8 +1204,9 @@ export default function RsvpForm({ token }: { token: string }) {
             )}
 
             <div style={field}>
-              <label style={label} htmlFor="plate">
+              <label style={{ ...label, display: "flex", alignItems: "flex-end", gap: 8 }} htmlFor="plate">
                 Meal preference
+                <ArtImage name="obj-mishti" className="mishti-art" sizes="56px" />
               </label>
               <select id="plate" style={input} value={plate} onChange={(e) => setPlate(e.target.value)}>
                 <option value="">— select —</option>
@@ -1228,6 +1294,6 @@ export default function RsvpForm({ token }: { token: string }) {
         {extras}
         <LegalFooter />
       </div>
-    </div>
+    </InviteRoom>
   );
 }

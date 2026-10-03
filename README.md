@@ -721,15 +721,54 @@ From the Guests tab, the row menu offers **Copy RSVP link**, **Send RSVP link on
 
 ### The invitation around the form
 
-The page is an invitation first and a form second. Top to bottom:
+The page is an invitation first and a form second, and it is dressed for a Bengali wedding. Kalighat pat paintings, alpana, shola-pith lace, the Prajapati butterfly, a laal-paar border, marigold torans and diyas carry the feeling. There is no Bengali script, so every guest can read it. Top to bottom:
 
-1. **The parchment scroll** — a rolled scroll, tied with a thread, that the guest taps to unroll. The couple's names, the date and the guest's own name are inked in line by line, then *Open invitation* lifts it away. Shown once per link per browser session (`sessionStorage`), always skippable, and already open (no roller travel) for anyone with reduced motion turned on. It is pure CSS — paper colour, foxing, grain and rollers all come from the `--parchment-*` tokens in `globals.css`, so it follows light and dark.
-2. **The hero** — the couple's photo with a slow drift, their names in the script face (`Pinyon Script`, self-hosted via `app/rsvp/[token]/fonts.ts`, loaded only on this page), the date line, a tagline and a live countdown to the first ceremony, over drifting marigold and rose petals. With no photo it falls back to the old gradient.
-3. **The guest's card**, then **the ceremonies in one swipeable frame** rather than a vertical list. Native CSS scroll-snap, with arrows, dots and ←/→; the dots carry a tick on every ceremony the guest has said yes to and a line counts them, so a ceremony off screen is never silently missed. *I'll be at all of them* ticks the rest.
-4. **The reply** (unchanged), then **Our moments** — a swipeable photo gallery that opens full screen — and **How well do you know us?**, the couple's quiz.
+0. **The room it sits in** (`InviteRoom.tsx`), which grows with the screen:
+   - **A phone** gets a marigold toran across the top.
+   - **481px and up** adds alpana in the corners.
+   - **1024px and up** adds diyas with flickering flames.
+   - **1200px and up** adds the bridal tray and the tattva fish in the margins either side of the card, and the Howrah skyline. The column widens to 720px.
+
+   The card itself has a kantha running stitch round its inside edge.
+1. **The parchment scroll** — a rolled scroll, tied with a thread, that the guest taps to unroll. The couple's names, the date and the guest's own name are inked in line by line, then *Open invitation* lifts it away. Shown once per link per browser session (`sessionStorage`), always skippable, and already open (no roller travel) for anyone with reduced motion turned on. It is pure CSS — paper colour, foxing, grain and rollers all come from the `--parchment-*` tokens in `globals.css`, so it follows light and dark. A Prajapati seals the roll and flies off as the thread falls, an alpana turns slowly in the lamplight behind it, and diyas sit on the floor on a wide screen.
+2. **The hero** — the couple's photo with a slow drift, their names in the script face (`Pinyon Script`, self-hosted via `app/rsvp/[token]/fonts.ts`, loaded only on this page), the date line, a tagline and a live countdown to the first ceremony, over drifting marigold, rose and rajanigandha petals, mango leaves and rice, with Prajapati butterflies crossing it.
+   - **Shubho Drishti:** the first time a guest opens their link in a session, two paan leaves cover the photo while the scroll is up, then part to show the couple. This happens straight away when the scroll is switched off, and never under reduced motion (`ShubhoDrishti.tsx`).
+   - **No photo:** the hero falls back to the painted Shubho Drishti scene, then to the old gradient.
+3. **The guest's card** (a painted vignette per category, in an oval), then **the ceremonies in one swipeable frame** rather than a vertical list.
+   - Each card has a painted scene of its ceremony, a laal-paar band along the top and the date on a shola rosette.
+   - The art recognises Ashirbad, Aiburobhat, Gaye Holud/Haldi, Mehendi, Sangeet, Biye/Wedding, Bou Bhaat and Reception, by slug or by name.
+   - Native CSS scroll-snap, with arrows, dots and ←/→. The dots are marigolds that bloom on every ceremony the guest has said yes to, and a line counts them, so a ceremony off screen is never silently missed. *I'll be at all of them* ticks the rest.
+4. **The reply.** Sending a yes throws a shower of marigold petals, white petals and rice over the screen, and shows the couple's thank-you painting. Then **Our moments** — a swipeable photo gallery that opens full screen — and **How well do you know us?**, the couple's quiz.
 5. A floating **music** button, when the wedding has a track. Nothing plays until the guest taps the scroll (the gesture browsers require); a guest who turns it off stays off on that browser. It pauses when the tab is hidden.
 
 All of it is set per wedding under **Invitation** in the deck: names, date line, tagline, hero photo (plus an optional different photo per guest category), the scroll on/off, the music, the gallery and the quiz. Every piece is optional and each section simply isn't shown until it has something in it. Media is **pasted links only** — no uploads. Drive and Dropbox share links are converted to direct ones as you paste; Google Photos album links can't be (they're a page of photos, not a picture) and the field says so.
+
+### Invitation art
+
+The paintings and line art are the family's own, generated from the brief in [`scripts/invite-art/BRIEF.md`](scripts/invite-art/BRIEF.md). That file has the style, the delivery rules and a prompt for every piece. **Every piece is optional:** each slot draws an SVG until its painting exists, so the page never looks half-built and never requests a file that isn't there.
+
+1. Put the masters (large PNGs) in `E:\Cowork\invite-art-originals\`, outside the repo, with the exact names from the brief.
+   The image generator's raw output isn't a master yet: it has no real transparency, its "line art" sits on tinted paper, and it stamps a sparkle watermark in the bottom-right corner. So the raw files go in `invite-art-originals\raw\`, and `node scripts/invite-art/prepare-masters.cjs` turns them into masters:
+   - **Removes the watermark** (`watermark.cjs`). It is a fixed star at a fixed opacity, so the blend is undone exactly, even over painting.
+   - **Cuts out the objects** by filling the paper away from the edges until the bold outline stops it.
+   - **Cleans the masks** into black on white.
+   - **Makes the repeating strips seamless** (toran, laal paar) by tiling each strip with its mirror image.
+
+   Its crops match the October 2026 paintings, so check the crop of any piece that gets repainted.
+2. Run `npm run invite-art` (`scripts/build-invite-art.mjs`, using the `sharp` that comes with Next). It does three things:
+   - **Checks each file:** known name, big enough, and real transparency for objects. A checkerboard baked into the pixels is refused, and it says why.
+   - **Builds the outputs:** turns black-on-white line art into masks the page fills with a theme colour, and writes AVIF and WebP at the widths each slot needs into `public/invite/`, with a hash of the master in every file name.
+   - **Regenerates `app/rsvp/[token]/artManifest.ts`,** which lists only the pieces that exist.
+3. Commit `public/invite/` and the manifest. Because the names are hashed, `next.config.js` serves `/invite/*` as `immutable` for a year, and a repainted piece simply gets a new name.
+
+In code:
+- `ArtImage` / `hasArt` in `InviteArt.tsx` cover pictures.
+- `artVars()` sets each piece as a `--art-<name>` property on the page, so `globals.css` can use it as a background or a mask.
+- Desktop-only pieces are CSS backgrounds inside a `min-width` media query, so a phone never downloads them.
+- Painted art gets `filter: brightness(var(--art-brightness))`, which dims it slightly in the dark theme.
+- Masks are filled with tokens such as `--alpana-ink` and `--shola`.
+
+All motion uses transform and opacity only. It pauses while the tab is hidden, and it is off entirely under `prefers-reduced-motion`.
 
 **The quiz.** Trivia has a right answer; a poll doesn't. A guest picks once and then sees how everyone answered as percentages — never names — and, for trivia, whether they were right. The server holds the right answer and the counts back until that guest has answered, and an answer can't be changed, so the reveal can't be read off the network tab first. The deck sees the spread per question and a *who knows you best* table that only the deck can see. Switching a question off hides it and keeps its answers; deleting it deletes them.
 
