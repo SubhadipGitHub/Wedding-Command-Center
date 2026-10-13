@@ -4125,6 +4125,12 @@ video {
   .room-diyas {
     display: flex;
   }
+  /* The floor belongs to the diyas and the skyline from here up; the bottom
+     alpana would sit underneath them and muddy both. */
+  .room-corner--bl,
+  .room-corner--br {
+    display: none;
+  }
 }
 @media (min-width: 1200px) {
   .room-margin,
