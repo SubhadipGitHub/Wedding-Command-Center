@@ -450,10 +450,8 @@ export default function OverviewTab({
                     <td style={{ ...td, fontVariantNumeric: "tabular-nums" }}>{d.demandRooms}</td>
                     <td style={td}>
                       <span
+                        className="status-pill"
                         style={{
-                          padding: "2px 8px",
-                          borderRadius: 12,
-                          fontSize: 12,
                           background: d.gap >= 0 ? "var(--color-success-bg)" : "var(--color-danger-bg)",
                           color: d.gap >= 0 ? "var(--color-success-fg)" : "var(--color-danger-fg)",
                         }}
@@ -598,10 +596,8 @@ export default function OverviewTab({
                         <td style={{ ...td, fontVariantNumeric: "tabular-nums" }}>{formatINR(Math.max(catRemaining, 0))}</td>
                         <td style={td}>
                           <span
+                            className="status-pill"
                             style={{
-                              padding: "2px 8px",
-                              borderRadius: 12,
-                              fontSize: 12,
                               background: paymentBg(status),
                               color: paymentFg(status),
                             }}

@@ -58,24 +58,19 @@ export default function EventPicker({
   const empty = !loading && events.length === 0;
 
   return (
-    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--color-bg)", padding: 20 }}>
+    <div
+      className="deck-scope"
+      style={{ minHeight: "100dvh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--color-bg)", padding: 20 }}
+    >
       <div className="scale-in" style={{ width: 520, maxWidth: "100%" }}>
         <div style={{ textAlign: "center", marginBottom: 18 }}>
           <div
-            style={{
-              width: 52,
-              height: 52,
-              borderRadius: "50%",
-              background: "var(--color-accent-light)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              margin: "0 auto 12px",
-            }}
+            className="rail-brand-mark"
+            style={{ width: 52, height: 52, borderRadius: 16, margin: "0 auto 14px" }}
           >
-            <HeartHandshake size={26} color="var(--color-primary)" />
+            <HeartHandshake size={26} />
           </div>
-          <h1 style={{ fontSize: 21, margin: "0 0 6px" }}>{empty ? "Start your first event" : "Choose an event"}</h1>
+          <h1 style={{ fontSize: 26, margin: "0 0 6px", fontFamily: "var(--font-display)", fontWeight: 600 }}>{empty ? "Start your first event" : "Choose an event"}</h1>
           <p style={{ color: "var(--color-text-muted)", fontSize: 13.5, margin: 0 }}>
             {empty
               ? "Everything you add — guests, vendors, rooms, ceremonies — belongs to an event, and an event is what you share with the people helping you."

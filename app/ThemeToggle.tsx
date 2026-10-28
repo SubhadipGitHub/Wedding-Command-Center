@@ -17,18 +17,45 @@ const OPTIONS: { value: ThemeChoice; label: string; Icon: React.ComponentType<{ 
   { value: "dark", label: "Dark", Icon: Moon },
 ];
 
-export default function ThemeToggle({ compact = false }: { compact?: boolean }) {
+// `cycle` is the same control folded into one button for the deck's icon
+// rail, which has 76px for it: each press moves to the next of the three, and
+// the label always says where it is now and where the next press goes.
+export default function ThemeToggle({ compact = false, cycle = false }: { compact?: boolean; cycle?: boolean }) {
   const [choice, setChoice] = useState<ThemeChoice | null>(null);
 
   useEffect(() => {
     setChoice(readThemeChoice());
   }, []);
 
+  if (choice === null && cycle) {
+    return <span className="theme-cycle-btn" style={{ visibility: "hidden" }} aria-hidden="true" />;
+  }
   if (choice === null) {
     // Reserve the space so nothing jumps when it appears.
     return <div className="theme-toggle" style={{ visibility: "hidden" }} aria-hidden="true">
       {OPTIONS.map((o) => <span key={o.value} className="theme-toggle-btn" />)}
     </div>;
+  }
+
+  if (cycle) {
+    const i = OPTIONS.findIndex((o) => o.value === choice);
+    const current = OPTIONS[i < 0 ? 1 : i];
+    const next = OPTIONS[((i < 0 ? 1 : i) + 1) % OPTIONS.length];
+    const label = `Colour theme: ${current.label}. Switch to ${next.label}`;
+    return (
+      <button
+        type="button"
+        className="theme-cycle-btn"
+        aria-label={label}
+        title={label}
+        onClick={() => {
+          setChoice(next.value);
+          applyThemeChoice(next.value);
+        }}
+      >
+        <current.Icon size={16} />
+      </button>
+    );
   }
 
   return (
