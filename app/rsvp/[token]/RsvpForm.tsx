@@ -17,7 +17,7 @@ import { useReveal } from "./useReveal";
 import { scriptFont } from "./fonts";
 import InviteRoom from "./InviteRoom";
 import Confetti from "./Confetti";
-import { ActionBar, ActionsSheet, QuickBar, contactsFrom, namesLine, replyHintFor, type PrimaryAction, type ReplyState } from "./CallOuts";
+import { ActionBar, ActionsSheet, FloatingCall, QuickBar, contactsFrom, namesLine, replyHintFor, type PrimaryAction, type ReplyState } from "./CallOuts";
 import ChoiceChips from "./ChoiceChips";
 import ReplyStep from "./ReplyStep";
 import { ArtImage, hasArt } from "./InviteArt";
@@ -960,9 +960,6 @@ export default function RsvpForm({ token }: { token: string }) {
     <QuickBar
       // Not while the reply form is the page: it starts just below.
       primary={replyState === "todo" ? null : primary}
-      replyHint={replyHintFor(replyState, replyBy)}
-      hasContacts={callContacts.length > 0}
-      onOpenSheet={() => setSheetOpen(true)}
     />
   );
 
@@ -991,11 +988,13 @@ export default function RsvpForm({ token }: { token: string }) {
     <>
       <ActionBar
         primary={primary}
-        hasContacts={callContacts.length > 0}
-        onOpenSheet={() => setSheetOpen(true)}
         suppressed={gateOpen || sheetOpen}
-        watchKey={`${inSummary}|${pane}|${status}|${rsvpOpen}|${gateOpen}`}
+        // The quick bar only exists once there's a main action, and that can
+        // arrive late (the cab switch is its own request), so its arrival has
+        // to re-arm the watcher too.
+        watchKey={`${inSummary}|${pane}|${status}|${rsvpOpen}|${gateOpen}|${primary?.label ?? ""}|${stepIndex}`}
       />
+      <FloatingCall contacts={callContacts} onOpenSheet={() => setSheetOpen(true)} />
       {sheet}
     </>
   );
@@ -1269,7 +1268,9 @@ export default function RsvpForm({ token }: { token: string }) {
           total={steps.length}
           title={stepTitle[currentStep]}
           hint={
-            currentStep === "ceremonies"
+            currentStep === "joining"
+              ? replyHintFor(replyState, replyBy) || undefined
+              : currentStep === "ceremonies"
               ? "Tick the ones you'll be at."
               : currentStep === "stay"
                 ? [stayWindowLine(stayFrom, stayTo), "We'll book it and show you the hotel and room number on this page once it's confirmed."]
@@ -1279,6 +1280,9 @@ export default function RsvpForm({ token }: { token: string }) {
           }
           onBack={stepIndex > 0 ? () => setStep(stepIndex - 1) : null}
           last={currentStep === "note"}
+          // Picking an answer already moves on; a Next under it is one more
+          // thing to read, and the first thing the Call button would cover.
+          hideNext={currentStep === "joining"}
           nextDisabled={currentStep === "stay" && stayInvalid}
           saving={saving}
           submitLabel={row?.rsvp_submitted_at ? "Update my reply" : "Send my reply"}

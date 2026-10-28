@@ -7,13 +7,19 @@ import { toWhatsAppDigits, whatsappUrl } from "../../../lib/format";
 import { RIDE_STATUS_LABELS, type GuestRide } from "../../../lib/transport";
 
 // The three things a guest comes to this page to do — reply, get a cab, ring
-// somebody. The page itself carries only the one that matters most right now
-// (QuickBar: "Reply", or "Book a cab" once they're coming) beside a "Call us"
-// button; everything else lives in one sheet (ActionsSheet) that rises from
-// the bottom on a phone and opens as a dialog on a tablet or laptop. On a
-// phone the same two buttons follow the guest down the page (ActionBar).
+// somebody.
 //
-// Every piece is optional. A wedding that hasn't set a contact has no Call us;
+//   FloatingCall  a labelled Call button fixed in the bottom-left corner, on
+//                 every screen and every step, so a question never means
+//                 hunting for a number. One person: it dials them. Several:
+//                 it opens the sheet.
+//   ActionsSheet  the reply, the cab and everyone to ring, rising from the
+//                 bottom on a phone and opening as a dialog on a wider screen.
+//   QuickBar      under the hero, only when there's a next thing to press
+//                 that isn't the form itself — "Book a cab", "See your cab".
+//   ActionBar     the phone's thumb-reach copy of that one button.
+//
+// Every piece is optional. A wedding that hasn't set a contact has no Call;
 // a guest who isn't coming, or a wedding with cabs switched off, has no cab.
 
 export type ReplyState = "todo" | "coming" | "declined" | "closed";
@@ -130,68 +136,59 @@ function replyCopy(state: ReplyState, replyBy: string | null, open: boolean) {
 
 export type PrimaryAction = { label: string; icon: "reply" | "cab"; onClick: () => void };
 
-/** The one thing worth a button right now, beside "Call us". */
-export function QuickBar({
-  primary,
-  replyHint,
-  hasContacts,
-  onOpenSheet,
-}: {
-  primary: PrimaryAction | null;
-  /** "Please reply by Wednesday 25 November." — only while they haven't. */
-  replyHint: string | null;
-  hasContacts: boolean;
-  onOpenSheet: () => void;
-}) {
-  if (!primary && !hasContacts && !replyHint) return null;
-  const Icon = primary?.icon === "cab" ? Car : PenLine;
-
-  // Nothing to press but "Call us" — the reply form is right below — so the
-  // row is the reply-by line with a small Call us beside it.
-  if (!primary) {
-    return (
-      <div className="invite-quickbar invite-quickbar--line" data-actionbar-hide>
-        {replyHint && <p className="invite-quickbar-hint">{replyHint}</p>}
-        {hasContacts && (
-          <button type="button" className="invite-quick-help is-compact" onClick={onOpenSheet} aria-haspopup="dialog">
-            <Phone size={16} aria-hidden /> Call us
-          </button>
-        )}
-      </div>
-    );
-  }
-
+/** The one thing worth a button right now, when it isn't the form below. */
+export function QuickBar({ primary }: { primary: PrimaryAction | null }) {
+  if (!primary) return null;
+  const Icon = primary.icon === "cab" ? Car : PenLine;
   return (
     <div className="invite-quickbar" data-actionbar-hide>
-      <div className="invite-quickbar-row">
-        {primary && (
-          <button type="button" className="invite-quick-primary" onClick={primary.onClick}>
-            <Icon size={18} aria-hidden /> {primary.label}
-          </button>
-        )}
-        {hasContacts && (
-          <button
-            type="button"
-            className={`invite-quick-help${primary ? "" : " is-alone"}`}
-            onClick={onOpenSheet}
-            aria-haspopup="dialog"
-          >
-            <Phone size={17} aria-hidden /> Call us
-          </button>
-        )}
-      </div>
-      {replyHint && <p className="invite-quickbar-hint">{replyHint}</p>}
+      <button type="button" className="invite-quick-primary" onClick={primary.onClick}>
+        <Icon size={18} aria-hidden /> {primary.label}
+      </button>
     </div>
   );
 }
 
-/** "Please reply by 25 November." for the quick bar's line, or null. Without
- *  the weekday, so it fits beside Call us on a phone; the sheet has it in full. */
+/** "Please reply by Wednesday, 25 November." under the first question, or
+ *  null once they've replied. */
 export function replyHintFor(state: ReplyState, replyBy: string | null): string | null {
   if (state !== "todo") return null;
-  const by = replyBy ? formatReplyBy(replyBy, true) : null;
+  const by = replyBy ? formatReplyBy(replyBy) : null;
   if (!by) return "Let us know either way.";
   return replyByPassed(replyBy) ? "There's still time to reply." : `Please reply by ${by}.`;
+}
+
+// Always in the same corner, opposite the music button, with a word as well
+// as an icon — a phone glyph on its own is not something every guest reads
+// as "press here to ring the family".
+export function FloatingCall({
+  contacts,
+  onOpenSheet,
+}: {
+  /** Who to offer here: everyone, or the cab people on Travel & cab. */
+  contacts: Contact[];
+  onOpenSheet: () => void;
+}) {
+  if (contacts.length === 0) return null;
+  if (contacts.length === 1) {
+    const c = contacts[0];
+    return (
+      <a className="invite-call-fab" href={telHref(c.phone)} aria-label={`Call ${c.name}`}>
+        <Phone size={18} aria-hidden /> Call {firstName(c.name)}
+      </a>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="invite-call-fab"
+      onClick={onOpenSheet}
+      aria-haspopup="dialog"
+      aria-label={`Call us — ${namesLine(contacts)}`}
+    >
+      <Phone size={18} aria-hidden /> Call us
+    </button>
+  );
 }
 
 // Everything, in one place: the reply, the cab, and the people to ring.
@@ -299,20 +296,17 @@ export function ActionsSheet({
   );
 }
 
-// The phone's thumb-reach copy of the quick bar. Hidden whenever something
+// The phone's thumb-reach copy of the main button. Hidden whenever something
 // marked `data-actionbar-hide` is on screen — the quick bar itself, or the
-// form's own Send button — so it never doubles up with what the guest can
-// already see. CSS keeps it off anything wider than a phone.
+// form's own Next and Send — so it never doubles up with what the guest can
+// already see. CSS keeps it off anything wider than a phone. Calling is the
+// floating button's job, not this bar's.
 export function ActionBar({
   primary,
-  hasContacts,
-  onOpenSheet,
   suppressed,
   watchKey,
 }: {
   primary: PrimaryAction | null;
-  hasContacts: boolean;
-  onOpenSheet: () => void;
   /** The scroll gate or the sheet is up — anything that should own the screen. */
   suppressed: boolean;
   /** Changes whenever the marked elements may have been swapped out. */
@@ -342,30 +336,15 @@ export function ActionBar({
     return () => io.disconnect();
   }, [watchKey]);
 
-  if (!primary && !hasContacts) return null;
+  if (!primary) return null;
   const shown = !covered && !suppressed;
-  const Icon = primary?.icon === "cab" ? Car : PenLine;
+  const Icon = primary.icon === "cab" ? Car : PenLine;
 
   return (
     <div className={`invite-actionbar${shown ? " is-shown" : ""}`} aria-hidden={!shown}>
-      {primary && (
-        <button type="button" className="invite-actionbar-primary" onClick={primary.onClick} tabIndex={shown ? 0 : -1}>
-          <Icon size={18} aria-hidden /> {primary.label}
-        </button>
-      )}
-      {hasContacts && (
-        <button
-          type="button"
-          className="invite-actionbar-icon"
-          onClick={onOpenSheet}
-          aria-label="Call us"
-          aria-haspopup="dialog"
-          tabIndex={shown ? 0 : -1}
-        >
-          <Phone size={19} aria-hidden />
-          {!primary && <span>Call us</span>}
-        </button>
-      )}
+      <button type="button" className="invite-actionbar-primary" onClick={primary.onClick} tabIndex={shown ? 0 : -1}>
+        <Icon size={18} aria-hidden /> {primary.label}
+      </button>
     </div>
   );
 }

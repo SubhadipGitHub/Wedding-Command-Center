@@ -827,14 +827,17 @@ All of it is set per wedding under **Invitation** in the deck: names, date line,
 
 ### Reply, book a cab, call: the call-outs
 
-Straight under the hero is one slim row (`QuickBar` in `CallOuts.tsx`):
+**Call** is a green, labelled button fixed in the bottom-left corner (`FloatingCall` in `CallOuts.tsx`), opposite the music button. It stays on every screen and every step, so a question never means hunting for a number. With one contact it dials them straight away (*Call Sadananda*). With several, *Call us* opens a sheet (`ActionsSheet`) holding:
 
-- **the one thing that matters now:** *Reply now* for a guest who hasn't answered, with *Please reply by …* beneath it when a date is set. For a guest who is coming and can have a car, it's *Book a cab*, or *See your cab* once one is moving.
-- **Call us**, which opens a sheet (`ActionsSheet`) holding everything else. That is the guest's reply and the way to change it, the cab with the family's note, and everyone they can ring, each with Call and WhatsApp. On the Travel & cab pane it lists only the people marked *Handles cabs*, or everyone if nobody is marked.
+- the guest's reply and the way to change it
+- the cab, with the family's note
+- everyone they can ring, each with Call and WhatsApp
+
+On the Travel & cab pane it offers only the people marked *Handles cabs*, or everyone if nobody is marked.
 
 The sheet is the shared `Modal`: a bottom sheet with a grab handle up to 640px, and a centred dialog above that. It traps focus and closes on Escape or a tap outside.
 
-On a phone (≤640px), the same two buttons follow the guest down the page as a bar at the bottom of the screen. The bar hides while the row or the form's own Send button is on screen, and while the sheet is open. The music button steps up out of its way.
+Under the hero, a single button (`QuickBar`) appears only when there's something to press that isn't the form itself: *Book a cab* for a guest who is coming and can have a car, or *See your cab* once one is moving. On a phone (≤640px) that button also follows the guest down the page as a bar at the bottom of the screen. The bar hides while the button, or any step of the form, is on screen, and while the sheet is open. The music and Call buttons step up out of its way.
 
 The settings for all of this live under **Invitation → What guests can do** (`GuestCallOutsCard.tsx`):
 
@@ -851,7 +854,7 @@ The settings for all of this live under **Invitation → What guests can do** (`
 
 The reply asks one question at a time (`ReplyStep.tsx`), with *Step 2 of 4*, a progress line and Back/Next:
 
-1. *Will you be joining us?* Picking an answer moves on.
+1. *Will you be joining us?* With *Please reply by …* underneath when a date is set. Picking an answer moves on, so this step has no Next button.
 2. *Which ceremonies can you make?* A tick list of names, dates, times and venues (`CeremonyChecklist`), with *I'll be at all of them*. This step is skipped when there's only one ceremony.
 3. *How many of you, and what would you like to eat?* Tap-to-choose chips.
 4. *Do you need somewhere to stay?* This step appears only for guests marked as travelling in. Next stays disabled while the dates don't make sense.
