@@ -5634,6 +5634,411 @@ video {
     display: none;
   }
 }
+/* ---- the call-outs under the hero (CallOuts.tsx) ----
+   Reply, cab and call as tiles: one full-width row each on a phone, side by
+   side from 481px. The reply tile wears the brand fill until the guest has
+   answered; after that nothing on the row shouts. */
+.invite-callouts {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  margin: 0 0 18px;
+}
+@media (min-width: 481px) {
+  .invite-callouts {
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 10px;
+  }
+}
+.invite-callout {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
+}
+button.invite-callout:hover,
+.invite-callout-main:hover {
+  border-color: var(--color-primary-light);
+}
+.invite-callout:active {
+  transform: scale(0.99);
+}
+.invite-callout:focus-visible,
+.invite-callout-main:focus-visible,
+.invite-callout-wa:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.invite-callout.is-active {
+  border-color: var(--color-primary);
+  background: var(--color-accent-light);
+}
+.invite-callout--primary {
+  border-color: transparent;
+  background: var(--gradient-primary);
+  color: var(--color-on-primary);
+  box-shadow: var(--shadow-md);
+}
+.invite-callout-icon {
+  flex-shrink: 0;
+  color: var(--color-primary);
+}
+.invite-callout--primary .invite-callout-icon {
+  color: inherit;
+}
+.invite-callout-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.invite-callout-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.invite-callout-sub {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--color-text-muted);
+  /* Two lines at most: three tiles side by side on a tablet must not cut a
+     phone number off mid-digit. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.invite-callout--primary .invite-callout-sub {
+  color: inherit;
+  opacity: 0.9;
+}
+.invite-callout-live {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-success-fg);
+}
+/* The call tile is two targets: the number, and WhatsApp beside it. */
+.invite-callout--split {
+  padding: 0;
+  gap: 0;
+  cursor: default;
+  overflow: hidden;
+}
+.invite-callout-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  align-self: stretch;
+  padding: 10px 14px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+}
+.invite-callout-wa {
+  flex: 0 0 52px;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-left: 1px solid var(--color-border);
+  color: var(--color-success-fg);
+}
+.invite-callout-wa:hover {
+  background: var(--color-success-bg);
+}
+/* Three tiles side by side on a tablet: the icon goes above the words so
+   the words get the tile's whole width. */
+@media (min-width: 481px) and (max-width: 860px) {
+  button.invite-callout,
+  .invite-callout-main {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 6px;
+  }
+}
+
+/* The guest's greeting: the category vignette as a medallion beside their
+   name, in place of the card it used to have to itself. */
+.invite-greeting {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 4px 0 22px;
+}
+.invite-greeting-art {
+  flex: 0 0 auto;
+  width: 96px;
+}
+.invite-greeting-art .category-vignette,
+.invite-greeting-art svg {
+  max-width: none !important;
+  width: 100% !important;
+}
+.invite-greeting-name {
+  font-family: var(--font-heading);
+  font-size: 19px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.invite-greeting-line {
+  font-size: 13.5px;
+  color: var(--color-text-muted);
+  font-style: italic;
+  line-height: 1.4;
+}
+@media (max-width: 380px) {
+  .invite-greeting-art {
+    width: 76px;
+  }
+}
+
+/* ---- the form ---- */
+.invite-form,
+.invite-summary {
+  scroll-margin-top: 12px;
+}
+.invite-form-pair {
+  display: grid;
+  grid-template-columns: 1fr;
+  column-gap: 18px;
+}
+@media (min-width: 600px) {
+  .invite-form-pair {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.invite-stay-dates {
+  display: flex;
+  gap: 12px;
+  margin-top: 14px;
+}
+@media (max-width: 380px) {
+  .invite-stay-dates {
+    flex-direction: column;
+    gap: 4px;
+  }
+}
+/* The conch on "Joyfully accept" gives way before the words do. */
+.accept-icon {
+  display: inline-flex;
+}
+@media (max-width: 400px) {
+  .accept-icon {
+    display: none;
+  }
+}
+.choice-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.choice-chip {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+.choice-chip:hover {
+  border-color: var(--color-primary-light);
+}
+.choice-chip[aria-checked="true"] {
+  border-color: var(--color-primary);
+  background: var(--gradient-primary);
+  color: var(--color-on-primary);
+}
+.choice-chip:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.invite-add-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin: -6px 0 12px;
+  padding: 0 2px;
+  border: none;
+  background: none;
+  color: var(--color-primary);
+  font-family: var(--font-body);
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.invite-personal-note {
+  margin: 26px 0 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+
+/* ---- the reply, once sent: one card ---- */
+.invite-summary {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+  padding: 16px;
+  margin-bottom: 24px;
+}
+.invite-summary.is-coming {
+  border-color: transparent;
+  background: var(--color-success-bg);
+}
+.invite-summary .thank-you-art {
+  width: min(70%, 240px);
+}
+.invite-summary-head {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+.invite-summary.is-coming .invite-summary-head {
+  color: var(--color-success-fg);
+}
+.invite-summary-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.invite-summary-facts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 13.5px;
+}
+.invite-summary-facts svg {
+  color: var(--color-accent);
+}
+.invite-summary-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+.invite-closed-note {
+  font-size: 14px;
+  color: var(--color-text);
+}
+
+/* ---- the phone's bottom bar (ActionBar in CallOuts.tsx) ----
+   A phone only: on a tablet or a laptop the tiles are never far away. Slides
+   up once the tiles have scrolled off, and goes again whenever the form's own
+   Send button is on screen. */
+.invite-actionbar {
+  display: none;
+}
+@media (max-width: 640px) {
+  .invite-actionbar {
+    position: fixed;
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
+    z-index: 890;
+    display: flex;
+    gap: 8px;
+    padding: 8px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-lg);
+    transform: translateY(calc(100% + 24px));
+    visibility: hidden;
+    transition: transform 240ms ease, visibility 0s linear 240ms;
+  }
+  .invite-actionbar.is-shown {
+    transform: none;
+    visibility: visible;
+    transition: transform 240ms ease;
+  }
+  /* The music button steps up out of the bar's way. */
+  .invite-room:has(.invite-actionbar.is-shown) .music-toggle {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 78px);
+  }
+}
+.invite-actionbar-primary {
+  flex: 1;
+  min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--gradient-primary);
+  color: var(--color-on-primary);
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.invite-actionbar-icon {
+  flex: 0 0 auto;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-alt);
+  color: var(--color-primary);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.invite-actionbar-icon:only-child {
+  flex: 1;
+}
+.invite-actionbar-primary:focus-visible,
+.invite-actionbar-icon:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .invite-actionbar,
+  .invite-actionbar.is-shown,
+  .invite-callout {
+    transition: none;
+  }
+}
+
 .travel-banner {
   display: block;
   margin-bottom: 14px;

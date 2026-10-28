@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
-import { CheckCircle2, Loader2, AlertCircle, Pencil, RefreshCw, Users, Utensils, Car } from "lucide-react";
+import { CheckCircle2, Loader2, AlertCircle, Pencil, RefreshCw, Users, Utensils, Car, Phone, Plus } from "lucide-react";
 import ThemeToggle from "../../ThemeToggle";
 import CategoryArt from "./CategoryArt";
 import TravelTab from "./TravelTab";
@@ -17,6 +17,8 @@ import { useReveal } from "./useReveal";
 import { scriptFont } from "./fonts";
 import InviteRoom from "./InviteRoom";
 import Confetti from "./Confetti";
+import CallOuts, { ActionBar, type Contact, type ReplyState } from "./CallOuts";
+import ChoiceChips from "./ChoiceChips";
 import { ArtImage, hasArt } from "./InviteArt";
 import { Diya, Prajapati, ShankhaPola } from "./Ornaments";
 import type { DrishtiPhase } from "./ShubhoDrishti";
@@ -32,7 +34,7 @@ import {
   useNotificationFeed,
   type PushBinding,
 } from "../../components/Notifications";
-import { formatLongDate, PLATE_OPTIONS } from "../../../lib/format";
+import { formatLongDate, PLATE_OPTIONS, toWhatsAppDigits } from "../../../lib/format";
 import { useOnline } from "../../../lib/useOnline";
 import { slowAfter, withTimeout } from "../../../lib/request";
 import { OfflineBanner, SlowHint, FieldError } from "../../components/StateViews";
@@ -184,6 +186,10 @@ function markGateSeen(token: string) {
 // links go on the page itself rather than behind a sign-in they don't have.
 function LegalFooter() {
   return (
+    <>
+    <p className="invite-personal-note">
+      This link is personal to you — please don&apos;t forward it.
+    </p>
     <p
       style={{
         display: "flex",
@@ -208,7 +214,25 @@ function LegalFooter() {
         Help
       </a>
     </p>
+    </>
   );
+}
+
+// The headcount chips: a number, or "not sure yet" (an empty value, which the
+// server stores as "they didn't say").
+function partyOptions(max: number) {
+  return [
+    ...Array.from({ length: max }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })),
+    { value: "", label: "Not sure yet" },
+  ];
+}
+
+const PLATE_CHOICES = PLATE_OPTIONS.map((p) => ({ value: p, label: p.charAt(0).toUpperCase() + p.slice(1) }));
+
+function scrollToId(id: string) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
 }
 
 export default function RsvpForm({ token }: { token: string }) {
@@ -307,6 +331,8 @@ export default function RsvpForm({ token }: { token: string }) {
   const [departure, setDeparture] = useState("");
   const [plate, setPlate] = useState("");
   const [message, setMessage] = useState("");
+  // The note is folded behind a link unless there's already one to show.
+  const [noteOpen, setNoteOpen] = useState(false);
 
   // Also re-run after a submit: the server narrows the events to what the guest
   // picked and decides the accommodation outcome itself, so re-reading is the
@@ -651,6 +677,27 @@ export default function RsvpForm({ token }: { token: string }) {
         : null;
   const stayInvalid = !!(arrivalError || departureError);
 
+  // ---- the call-outs: who to ring, whether replies are open ------------------
+  // All optional (migration 20261004). Absent reads as: replies open, nobody
+  // to call — exactly the page as it was before.
+  const rsvpOpen = invitation?.rsvp_open !== false;
+  const replyBy = invitation?.reply_by || null;
+  const familyContact: Contact | null =
+    invitation?.contact_phone?.trim()
+      ? {
+          name: invitation.contact_name?.trim() || "us",
+          phone: invitation.contact_phone.trim(),
+          whatsapp: invitation.contact_whatsapp !== false,
+        }
+      : null;
+  // On the travel pane, a separate cab desk number wins when there is one.
+  const cabDesk: Contact | null = invitation?.transport_phone?.trim()
+    ? { name: "the cab desk", phone: invitation.transport_phone.trim(), whatsapp: !!toWhatsAppDigits(invitation.transport_phone) }
+    : null;
+  const closedSentence = familyContact
+    ? `Replies have closed. If anything has changed, please call ${familyContact.name} on ${familyContact.phone}.`
+    : "Replies have closed. If anything has changed, please get in touch with the family directly.";
+
   function toggleEvent(e: string) {
     setEvents((prev) => (prev.includes(e) ? prev.filter((x) => x !== e) : [...prev, e]));
   }
@@ -681,6 +728,14 @@ export default function RsvpForm({ token }: { token: string }) {
     });
     if (rpcError) {
       setSaving(false);
+      // The family closed replies while this form was open. Say so in their
+      // words and re-read, so the page settles into its closed state.
+      if (/have closed/i.test(rpcError.message || "")) {
+        setError(closedSentence);
+        setEditing(false);
+        load();
+        return;
+      }
       setError(rpcError.message || "Something went wrong saving your RSVP.");
       return;
     }
@@ -789,8 +844,6 @@ export default function RsvpForm({ token }: { token: string }) {
     invitation?.couple_names?.trim() || invitation?.event_name?.trim() || celebrationName || "You're invited";
   const dateLine = invitation?.date_line?.trim() || defaultDateLine(invitation);
 
-  // Header and the "invitation for" card are the same in both views, so the
-  // page never appears to jump when a guest switches between them.
   const header = (
     <InviteHero
       coupleNames={coupleNames}
@@ -834,33 +887,73 @@ export default function RsvpForm({ token }: { token: string }) {
   );
   const musicButton = <MusicToggle music={music} title={invitation?.music_title?.trim() || null} />;
 
-  const guestCard = (
-    <div
-      style={{
-        background: "var(--color-surface-alt)",
-        border: "1px solid var(--color-border)",
-        borderRadius: "var(--radius-md)",
-        padding: "16px 16px 14px",
-        marginBottom: 22,
-        textAlign: "center",
-      }}
-    >
-      <div style={{ marginBottom: 12 }}>
-        <CategoryArt category={row?.category ?? null} />
-      </div>
-      <div style={{ fontSize: 13, color: "var(--color-text-muted)" }}>Invitation for</div>
-      <div style={{ fontFamily: "var(--font-heading)", fontSize: 20 }}>{row?.name}</div>
-    </div>
+  // ---- the call-outs under the hero ----------------------------------------
+  const inSummary = replied && !editing;
+  const replyState: ReplyState = !rsvpOpen && !replied ? "closed" : !replied ? "todo" : coming ? "coming" : "declined";
+  const cabAvailable = inSummary && coming && showTravelPane;
+  const onTravel = cabAvailable && pane === "travel";
+  const callContact = onTravel ? cabDesk || familyContact : familyContact;
+
+  function goToReply() {
+    if (pane === "travel") setPane("details");
+    requestAnimationFrame(() => scrollToId("invite-reply"));
+  }
+  function goToCab() {
+    setPane("travel");
+    requestAnimationFrame(() => scrollToId("invite-panes"));
+  }
+
+  const callOuts = (
+    <CallOuts
+      reply={replyState}
+      replyBy={replyBy}
+      rsvpOpen={rsvpOpen}
+      onReply={goToReply}
+      cab={
+        cabAvailable
+          ? {
+              live: liveRide,
+              note: invitation?.transport_note?.trim() || null,
+              active: pane === "travel",
+              onOpen: goToCab,
+            }
+          : null
+      }
+      contact={callContact}
+      guestName={row?.name || null}
+    />
   );
+
+  // The phone's bottom bar carries whichever one thing is most worth a thumb:
+  // replying, for anyone who hasn't; the cab, for a guest who has one coming
+  // or could book one; otherwise just the call button.
+  const barPrimary =
+    replyState === "todo"
+      ? { label: replyBy ? "Reply now" : "Send your reply", icon: "reply" as const, onClick: goToReply }
+      : cabAvailable && !onTravel
+        ? { label: liveRide ? "See your cab" : "Book a cab", icon: "cab" as const, onClick: goToCab }
+        : null;
+  const actionBar = (
+    <ActionBar
+      primary={barPrimary}
+      contact={callContact}
+      guestName={row?.name || null}
+      suppressed={gateOpen}
+      watchKey={`${inSummary}|${pane}|${status}|${rsvpOpen}|${gateOpen}`}
+    />
+  );
+
+  const greeting = <CategoryArt compact category={row?.category ?? null} name={row?.name || null} />;
 
   // Once a guest has replied they get their own details back, not the form
   // again: what they said, where to be and when, and their room if we have
   // given them one. Anything that does not apply to them is simply not here.
-  if (replied && !editing) {
+  if (inSummary) {
     return (
       <InviteRoom className={scriptFont.variable} roomRef={pageRef}>
         {gate}
         {musicButton}
+        {actionBar}
         {celebrate > 0 && <Confetti key={celebrate} fire={celebrate} variant="shower" fixed />}
         <div className="invite-card" style={card}>
           <OfflineBanner
@@ -868,10 +961,11 @@ export default function RsvpForm({ token }: { token: string }) {
             detail="You're offline. This is your last saved reply — anything about your cab may be out of date until you're back."
           />
           {header}
-          {guestCard}
+          {callOuts}
+          {greeting}
 
           {coming && showTravelPane && (
-            <div className="subtab-row">
+            <div className="subtab-row" id="invite-panes" style={{ scrollMarginTop: 12 }}>
               <button
                 type="button"
                 className={`subtab-btn${pane === "details" ? " active" : ""}`}
@@ -921,37 +1015,79 @@ export default function RsvpForm({ token }: { token: string }) {
             />
           ) : (
           <>
-          {coming && (
-            <ArtImage name="scene-thank-you" className="thank-you-art fade-slide-up" sizes="(max-width: 560px) 80vw, 360px" />
-          )}
-          <div
-            className="fade-slide-up"
-            style={{
-              display: "flex",
-              gap: 11,
-              alignItems: "flex-start",
-              background: coming ? "var(--color-success-bg)" : "var(--color-surface-alt)",
-              color: coming ? "var(--color-success-fg)" : "var(--color-text-muted)",
-              border: `1px solid ${coming ? "transparent" : "var(--color-border)"}`,
-              borderRadius: "var(--radius-md)",
-              padding: "14px 16px",
-              marginBottom: 24,
-              fontSize: 14.5,
-              lineHeight: 1.5,
-            }}
-            role="status"
+          {/* One card for the whole reply: what they said, what they told us,
+              when, and the way to change it. */}
+          <section
+            id="invite-reply"
+            className={`invite-summary fade-slide-up${coming ? " is-coming" : ""}`}
             ref={confirmationRef}
           >
-            <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: 1 }} />
-            <span>
-              <strong style={{ fontWeight: 600 }}>
-                {done ? (coming ? "Thank you — you're on the list!" : "Thank you for letting us know.") : coming ? "You're coming." : "You've let us know you can't make it."}
-              </strong>
-              {coming
-                ? " Everything you need for the days themselves is below."
-                : " We'll miss you, and we're grateful you told us."}
-            </span>
-          </div>
+            {coming && (
+              <ArtImage name="scene-thank-you" className="thank-you-art" sizes="(max-width: 560px) 60vw, 240px" />
+            )}
+            <div className="invite-summary-head" role="status">
+              <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden />
+              <span>
+                <strong style={{ fontWeight: 600 }}>
+                  {done ? (coming ? "Thank you — you're on the list!" : "Thank you for letting us know.") : coming ? "You're coming." : "You've let us know you can't make it."}
+                </strong>
+                {coming
+                  ? " Everything you need for the days themselves is below."
+                  : " We'll miss you, and we're grateful you told us."}
+              </span>
+            </div>
+
+            {coming && (row?.rsvp_attending_count || row?.plate_preference) ? (
+              <div className="invite-summary-facts" aria-label="What you told us">
+                {row?.rsvp_attending_count ? (
+                  <span>
+                    <Users size={15} aria-hidden />
+                    {row.rsvp_attending_count} {row.rsvp_attending_count === 1 ? "person" : "people"}
+                  </span>
+                ) : null}
+                {row?.plate_preference ? (
+                  <span>
+                    <Utensils size={15} aria-hidden />
+                    {row.plate_preference.charAt(0).toUpperCase() + row.plate_preference.slice(1)}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="invite-summary-foot">
+              {row?.rsvp_submitted_at && (
+                <span>
+                  You replied on {formatLongDate(row.rsvp_submitted_at)}. Keep this link — we&apos;ll add details
+                  here as they&apos;re confirmed.
+                </span>
+              )}
+              {rsvpOpen ? (
+                <button
+                  type="button"
+                  className="btn-anim"
+                  style={{
+                    ...btnPrimary,
+                    background: "transparent",
+                    color: "var(--color-primary)",
+                    border: "1px solid var(--color-primary)",
+                  }}
+                  onClick={() => {
+                    setDone(false);
+                    setEditing(true);
+                    requestAnimationFrame(() => scrollToId("invite-reply"));
+                  }}
+                >
+                  <Pencil size={15} /> Update my reply
+                </button>
+              ) : (
+                <span className="invite-closed-note">
+                  {familyContact
+                    ? `Replies have closed. To change anything, please call ${familyContact.name}.`
+                    : "Replies have closed. To change anything, please get in touch with the family."}
+                </span>
+              )}
+            </div>
+          </section>
 
           {coming && (
             <>
@@ -963,76 +1099,21 @@ export default function RsvpForm({ token }: { token: string }) {
                 onToggle={toggleEvent}
               />
 
-              {(row?.rsvp_attending_count || row?.plate_preference) && (
-                <div style={{ marginBottom: 24 }}>
-                  <span style={label}>What you told us</span>
-                  <div
-                    style={{
-                      border: "1px solid var(--color-border)",
-                      borderRadius: "var(--radius-md)",
-                      padding: "12px 16px",
-                      display: "flex",
-                      flexWrap: "wrap",
-                      gap: "10px 22px",
-                      fontSize: 14,
-                      color: "var(--color-text-muted)",
-                    }}
-                  >
-                    {row?.rsvp_attending_count ? (
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-                        <Users size={15} style={{ color: "var(--color-accent)" }} />
-                        {row.rsvp_attending_count} {row.rsvp_attending_count === 1 ? "person" : "people"}
-                      </span>
-                    ) : null}
-                    {row?.plate_preference ? (
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-                        <Utensils size={15} style={{ color: "var(--color-accent)" }} />
-                        {row.plate_preference}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-              )}
-
               <StayCard
                 rooms={roomRows}
                 requested={!!row?.accommodation_needed}
                 arrival={row?.arrival_date ?? null}
                 departure={row?.departure_date ?? null}
               />
+
+              {/* Only a guest who is coming has a cab to be told about, so
+                  only they are asked to install anything. */}
+              <InstallPrompt
+                surface="guest"
+                label="Keep this on your phone"
+                hint="Add your invitation to the home screen for travel updates."
+              />
             </>
-          )}
-
-          <button
-            type="button"
-            className="btn-anim"
-            style={{
-              ...btnPrimary,
-              background: "transparent",
-              color: "var(--color-primary)",
-              border: "1px solid var(--color-primary)",
-            }}
-            onClick={() => {
-              setDone(false);
-              setEditing(true);
-            }}
-          >
-            <Pencil size={15} /> Update my reply
-          </button>
-
-          {row?.rsvp_submitted_at && (
-            <p
-              style={{
-                fontSize: 12.5,
-                color: "var(--color-text-faint)",
-                textAlign: "center",
-                marginTop: 14,
-                marginBottom: 0,
-              }}
-            >
-              You replied on {formatLongDate(row.rsvp_submitted_at)}. Keep this link — we&apos;ll add
-              details here as they&apos;re confirmed.
-            </p>
           )}
           </>
           )}
@@ -1043,65 +1124,101 @@ export default function RsvpForm({ token }: { token: string }) {
     );
   }
 
+  // Replies closed before this guest answered: no form to fill in, just who to
+  // tell instead.
+  if (!rsvpOpen && !replied) {
+    return (
+      <InviteRoom className={scriptFont.variable} roomRef={pageRef}>
+        {gate}
+        {musicButton}
+        {actionBar}
+        <div className="invite-card" style={card}>
+          {header}
+          {callOuts}
+          {greeting}
+          <section id="invite-reply" className="invite-summary" style={{ textAlign: "center" }}>
+            <p style={{ margin: 0, fontSize: 15, lineHeight: 1.55 }}>{closedSentence}</p>
+            {familyContact && (
+              <a
+                className="btn-anim"
+                style={{ ...btnPrimary, marginTop: 14, textDecoration: "none" }}
+                href={`tel:${familyContact.phone.replace(/[^\d+]/g, "")}`}
+              >
+                <Phone size={16} /> Call {familyContact.name}
+              </a>
+            )}
+          </section>
+          <EventCards
+            events={eventRows}
+            celebrationName={celebrationName}
+            selectable={false}
+            selected={events}
+            onToggle={toggleEvent}
+          />
+          {extras}
+          <LegalFooter />
+        </div>
+      </InviteRoom>
+    );
+  }
+
+  const showNote = noteOpen || !!message;
+
   return (
     <InviteRoom className={scriptFont.variable} roomRef={pageRef}>
       {gate}
       {musicButton}
+      {actionBar}
       <div className="invite-card" style={card}>
         <OfflineBanner
           online={online}
           detail="You're offline. You can keep filling this in — you just can't send it until you're back on the network."
         />
         {header}
-        {/* Same judgement as the bell above: only a guest who is coming has a
-            cab to be told about, and only they get asked to install anything. */}
-        {row?.rsvp_status === "confirmed" && (
-          <InstallPrompt
-            surface="guest"
-            label="Keep this on your phone"
-            hint="Add your invitation to the home screen for travel updates."
-          />
-        )}
-        {guestCard}
+        {callOuts}
+        {greeting}
+
+        <form onSubmit={submit} id="invite-reply" className="invite-form">
         {row?.rsvp_submitted_at && (
-          <div style={{ fontSize: 13, color: "var(--color-text-faint)", textAlign: "center", marginTop: -12, marginBottom: 20 }}>
+          <div style={{ fontSize: 13, color: "var(--color-text-faint)", textAlign: "center", marginBottom: 16 }}>
             Updating the reply you sent on {formatLongDate(row.rsvp_submitted_at)}.
           </div>
         )}
 
-        <form onSubmit={submit}>
-
-        <EventCards
-          events={eventRows}
-          celebrationName={celebrationName}
-          selectable={status === "confirmed"}
-          selected={events}
-          onToggle={toggleEvent}
-        />
-
+        {/* The question first: everything after it depends on the answer. */}
         <div style={field}>
-          <span style={label}>Will you be joining us?</span>
-          <div style={{ display: "flex", gap: 10 }}>
+          <span style={label} id="rsvp-joining">Will you be joining us?</span>
+          <div style={{ display: "flex", gap: 10 }} role="group" aria-labelledby="rsvp-joining">
             {(["confirmed", "declined"] as const).map((s) => (
               <button
                 key={s}
                 type="button"
                 className="btn-anim"
+                aria-pressed={status === s}
                 onClick={() => setStatus(s)}
                 style={{
                   flex: 1,
-                  padding: "12px",
+                  minHeight: 48,
+                  padding: "12px 10px",
                   borderRadius: "var(--radius-sm)",
                   fontSize: 15,
                   fontWeight: 600,
                   cursor: "pointer",
                   fontFamily: "var(--font-body)",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
                   border: `1px solid ${status === s ? "var(--color-primary)" : "var(--color-border)"}`,
                   background: status === s ? "var(--gradient-primary)" : "var(--color-surface)",
                   color: status === s ? "var(--color-on-primary)" : "var(--color-text)",
                 }}
               >
-                {s === "confirmed" && status === s && <ShankhaPola size={17} />}
+                {s === "confirmed" && status === s && (
+                  <span className="accept-icon">
+                    <ShankhaPola size={17} />
+                  </span>
+                )}
                 {s === "confirmed" ? "Joyfully accept" : "Regretfully decline"}
               </button>
             ))}
@@ -1110,20 +1227,35 @@ export default function RsvpForm({ token }: { token: string }) {
 
         {status === "confirmed" && (
           <>
-            <div style={field}>
-              <label style={label} htmlFor="attending">
-                How many of you are coming? (optional)
-              </label>
-              <select id="attending" style={input} value={attending} onChange={(e) => setAttending(e.target.value)}>
-                <option value="">— I&apos;ll confirm later —</option>
-                {Array.from({ length: MAX_PARTY }, (_, i) => i + 1).map((n) => (
-                  <option key={n} value={n}>
-                    {n} {n === 1 ? "person" : "people"}
-                  </option>
-                ))}
-              </select>
-              <div style={{ fontSize: 12.5, color: "var(--color-text-faint)", marginTop: 6 }}>
-                Up to {MAX_PARTY} people per invitation.
+            <EventCards
+              events={eventRows}
+              celebrationName={celebrationName}
+              selectable
+              selected={events}
+              onToggle={toggleEvent}
+            />
+
+            <div className="invite-form-pair">
+              <div style={field}>
+                <span style={label} id="rsvp-party">
+                  How many of you are coming?
+                </span>
+                <ChoiceChips
+                  labelId="rsvp-party"
+                  options={partyOptions(MAX_PARTY)}
+                  value={attending}
+                  onChange={setAttending}
+                />
+                <div style={{ fontSize: 12.5, color: "var(--color-text-faint)", marginTop: 6 }}>
+                  Up to {MAX_PARTY} per invitation.
+                </div>
+              </div>
+
+              <div style={field}>
+                <span style={label} id="rsvp-plate">
+                  Meal preference
+                </span>
+                <ChoiceChips labelId="rsvp-plate" options={PLATE_CHOICES} value={plate} onChange={setPlate} />
               </div>
             </div>
 
@@ -1159,8 +1291,8 @@ export default function RsvpForm({ token }: { token: string }) {
                 </label>
 
                 {accommodation && (
-                  <div style={{ display: "flex", gap: 12, marginTop: 14 }}>
-                    <div style={{ flex: 1 }}>
+                  <div className="invite-stay-dates">
+                    <div style={{ flex: 1, minWidth: 0 }}>
                       <label style={label} htmlFor="arrival">
                         Arriving on
                       </label>
@@ -1179,7 +1311,7 @@ export default function RsvpForm({ token }: { token: string }) {
                         <FieldError message={arrivalError} />
                       </span>
                     </div>
-                    <div style={{ flex: 1 }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
                       <label style={label} htmlFor="departure">
                         Leaving on
                       </label>
@@ -1202,37 +1334,29 @@ export default function RsvpForm({ token }: { token: string }) {
                 )}
               </div>
             )}
-
-            <div style={field}>
-              <label style={{ ...label, display: "flex", alignItems: "flex-end", gap: 8 }} htmlFor="plate">
-                Meal preference
-                <ArtImage name="obj-mishti" className="mishti-art" sizes="56px" />
-              </label>
-              <select id="plate" style={input} value={plate} onChange={(e) => setPlate(e.target.value)}>
-                <option value="">— select —</option>
-                {PLATE_OPTIONS.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </div>
           </>
         )}
 
-        <div style={field}>
-          <label style={label} htmlFor="message">
-            Anything you&apos;d like us to know? (optional)
-          </label>
-          <textarea
-            id="message"
-            style={{ ...input, minHeight: 84, resize: "vertical" }}
-            maxLength={500}
-            placeholder="Travel plans, dietary needs, a note for the couple…"
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-          />
-        </div>
+        {showNote ? (
+          <div style={field}>
+            <label style={label} htmlFor="message">
+              A note for the family (optional)
+            </label>
+            <textarea
+              id="message"
+              style={{ ...input, minHeight: 84, resize: "vertical" }}
+              maxLength={500}
+              placeholder="Travel plans, dietary needs, a note for the couple…"
+              value={message}
+              autoFocus={noteOpen && !message}
+              onChange={(e) => setMessage(e.target.value)}
+            />
+          </div>
+        ) : (
+          <button type="button" className="invite-add-note" onClick={() => setNoteOpen(true)}>
+            <Plus size={15} aria-hidden /> Add a note for the family
+          </button>
+        )}
 
         {error && (
           <div
@@ -1249,7 +1373,7 @@ export default function RsvpForm({ token }: { token: string }) {
               marginBottom: 14,
             }}
           >
-            <AlertCircle size={16} /> {error}
+            <AlertCircle size={16} style={{ flexShrink: 0 }} /> {error}
           </div>
         )}
 
@@ -1257,39 +1381,29 @@ export default function RsvpForm({ token }: { token: string }) {
             message under the field rather than a bounce after a press. Not
             disabled while offline: the guest should be able to press it and be
             told why, rather than find a dead button and no explanation. */}
-        <button type="submit" className="btn-anim" style={btnPrimary} disabled={saving || stayInvalid}>
-          {saving ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />}
-          {saving ? "Sending…" : row?.rsvp_submitted_at ? "Update my RSVP" : "Send my RSVP"}
-        </button>
-
-        {editing && (
-          <button
-            type="button"
-            className="btn-anim"
-            style={{
-              ...btnPrimary,
-              marginTop: 10,
-              background: "transparent",
-              color: "var(--color-text-muted)",
-              border: "1px solid var(--color-border)",
-            }}
-            onClick={() => setEditing(false)}
-          >
-            Back without changing anything
+        <div data-actionbar-hide>
+          <button type="submit" className="btn-anim" style={{ ...btnPrimary, minHeight: 48 }} disabled={saving || stayInvalid}>
+            {saving ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />}
+            {saving ? "Sending…" : row?.rsvp_submitted_at ? "Update my reply" : "Send my reply"}
           </button>
-        )}
 
-        <p
-          style={{
-            fontSize: 12.5,
-            color: "var(--color-text-faint)",
-            textAlign: "center",
-            marginTop: 14,
-            marginBottom: 0,
-          }}
-        >
-          This link is personal to you. Please don&apos;t forward it — anyone with it can change your reply.
-        </p>
+          {editing && (
+            <button
+              type="button"
+              className="btn-anim"
+              style={{
+                ...btnPrimary,
+                marginTop: 10,
+                background: "transparent",
+                color: "var(--color-text-muted)",
+                border: "1px solid var(--color-border)",
+              }}
+              onClick={() => setEditing(false)}
+            >
+              Back without changing anything
+            </button>
+          )}
+        </div>
         </form>
         {extras}
         <LegalFooter />

@@ -6106,6 +6106,9 @@ export default function Home() {
               const g = guests.find((x) => x.rsvp_token);
               return g ? rsvpLink(g) : null;
             })()}
+            cabBookingOn={cabBookingOn}
+            onSetCabBooking={setCabBooking}
+            savingCabBooking={savingFeature}
           />
         )}
 

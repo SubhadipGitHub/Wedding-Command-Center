@@ -824,6 +824,28 @@ The page is an invitation first and a form second, and it is dressed for a Benga
 
 All of it is set per wedding under **Invitation** in the deck: names, date line, tagline, hero photo (plus an optional different photo per guest category), the scroll on/off, the music, the gallery and the quiz. Every piece is optional and each section simply isn't shown until it has something in it. Media is **pasted links only** — no uploads. Drive and Dropbox share links are converted to direct ones as you paste; Google Photos album links can't be (they're a page of photos, not a picture) and the field says so.
 
+### Reply, book a cab, call: the call-outs
+
+Straight under the hero sit up to three tiles for the things a guest actually comes to do (`CallOuts.tsx`):
+
+- **Reply.** This tile carries the brand fill until the guest has answered, along with *Please reply by …* when a date is set. Afterwards it reads *You're coming* or *You can't make it* and jumps to their summary.
+- **Book a cab.** For a guest who is coming, while cab booking is on (or while they already have a ride). It opens the Travel & cab pane and shows the ride's status once a car is moving.
+- **Call {name}.** A `tel:` link, with WhatsApp beside it. On the Travel & cab pane a separate cab-desk number takes its place, when one is set.
+
+On a phone (≤640px), the most useful of these also follows the guest down the page as a bar at the bottom of the screen. It hides while the tiles or the form's own Send button are on screen. The music button steps up out of its way.
+
+The settings for all of this live under **Invitation → What guests can do** (`GuestCallOutsCard.tsx`):
+
+- the contact's name, phone and WhatsApp
+- an **Accepting replies** switch and a *reply by* date
+- the cab switch (the same one as on Events)
+- a one-line cab note
+- an optional cab-desk phone
+
+**Closing replies is enforced in the database.** With the switch off, `rsvp_submit` refuses every reply, and the guest page shows what the guest told you plus who to call, with no form. The *reply by* date is only a reminder, and the switch is the one gate. A database without `20261004_invitation_callouts.sql` shows the page exactly as before, minus the call tile.
+
+The form itself asks *Will you be joining us?* first. The ceremonies, headcount and meal only appear after a yes. Headcount and meal are tap-to-choose chips rather than dropdowns, and the note for the family sits behind *Add a note* until it's wanted.
+
 ### Invitation art
 
 The paintings and line art are the family's own, generated from the brief in [`scripts/invite-art/BRIEF.md`](scripts/invite-art/BRIEF.md). That file has the style, the delivery rules and a prompt for every piece. **Every piece is optional:** each slot draws an SVG until its painting exists, so the page never looks half-built and never requests a file that isn't there.
@@ -1012,6 +1034,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261001_unaccepted_trip_escalation.sql` | 2026-09-26 |
 | `20261002_hotel_arrivals.sql` | 2026-09-26 |
 | `20261003_shared_rooms_by_night.sql` | 2026-10-28 |
+| `20261004_invitation_callouts.sql` | not yet applied |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 

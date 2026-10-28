@@ -117,9 +117,40 @@ const ART: Record<string, () => React.ReactElement> = {
   others: OthersArt,
 };
 
-export default function CategoryArt({ category }: { category: string | null }) {
+// `compact` is the greeting line under the call-outs: the vignette shrunk to a
+// medallion beside the guest's name, rather than a card of its own.
+export default function CategoryArt({
+  category,
+  compact,
+  name,
+}: {
+  category: string | null;
+  compact?: boolean;
+  name?: string | null;
+}) {
   const key = (category || "others").toLowerCase();
   const Art = ART[key] || OthersArt;
+  const greeting = CATEGORY_GREETING[key] || CATEGORY_GREETING.others;
+  if (compact) {
+    return (
+      <div className="invite-greeting">
+        {/* Sized by its wrapper, so the painted vignette and the SVG drawn
+            until it exists shrink to the same medallion. */}
+        <span className="invite-greeting-art" aria-hidden>
+          <ArtImage
+            name={VIGNETTE[key] || "vignette-others"}
+            className="category-vignette"
+            sizes="96px"
+            fallback={<Art />}
+          />
+        </span>
+        <div style={{ minWidth: 0 }}>
+          {name && <div className="invite-greeting-name">Dear {name},</div>}
+          <div className="invite-greeting-line">{greeting}</div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
       <ArtImage
@@ -129,7 +160,7 @@ export default function CategoryArt({ category }: { category: string | null }) {
         fallback={<Art />}
       />
       <div style={{ fontSize: 13.5, color: "var(--color-text-muted)", fontStyle: "italic" }}>
-        {CATEGORY_GREETING[key] || CATEGORY_GREETING.others}
+        {greeting}
       </div>
     </div>
   );
