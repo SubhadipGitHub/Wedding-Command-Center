@@ -840,10 +840,14 @@ The settings for all of this live under **Invitation → What guests can do** (`
 
 - **who guests can call:** up to four people, in order, each with a name, phone, WhatsApp on/off and *Handles cabs*
 - an **Accepting replies** switch and a *reply by* date
+- **people per invitation, at most** (1–10, default 5), which caps both the headcount chips and the cab form
+- **rooms:** the first night guests can arrive and the last day they can leave. Either can be blank, meaning no limit on that side.
 - the cab switch (the same one as on Events)
 - a one-line cab note
 
 **Closing replies is enforced in the database.** With the switch off, `rsvp_submit` refuses every reply, and the guest page shows what the guest told you plus who to call, with no form. The *reply by* date is only a reminder, and the switch is the one gate. A database without `20261004_invitation_callouts.sql` shows the page exactly as before, minus the call tile. The list of contacts is `events.invite_contacts` from `20261005_invitation_contacts.sql`, which filled it once from 20261004's single contact and cab-desk number. Those older columns are no longer read.
+
+**The headcount ceiling and the room dates are enforced in the database too** (`20261006_invitation_reply_limits.sql`). `rsvp_submit` caps the headcount at the wedding's own limit. It refuses a room whose departure is before its arrival, or whose dates fall outside the window. The page says the same things under the fields first, through one rule in `lib/stay.ts`. On the way in, the migration set each wedding's window from its own ceremonies: two days before the first to three days after the last. For a 10–13 December wedding that's 8–16 December, which is what the page had in code before.
 
 The reply asks one question at a time (`ReplyStep.tsx`), with *Step 2 of 4*, a progress line and Back/Next:
 
@@ -1047,6 +1051,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261003_shared_rooms_by_night.sql` | 2026-10-28 |
 | `20261004_invitation_callouts.sql` | 2026-10-28 |
 | `20261005_invitation_contacts.sql` | 2026-10-28 |
+| `20261006_invitation_reply_limits.sql` | not yet applied |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 

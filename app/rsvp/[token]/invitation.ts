@@ -26,6 +26,10 @@ export type InvitationRow = {
   reply_by?: string | null;
   // Migration 20261005: everyone a guest can ring, in order. See contactsFrom.
   contacts?: unknown;
+  // Migration 20261006: the headcount ceiling and the room-date window.
+  max_party?: number | null;
+  stay_from?: string | null;
+  stay_to?: string | null;
 };
 
 export type GalleryRow = {

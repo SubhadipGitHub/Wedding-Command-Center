@@ -36,6 +36,7 @@ import {
   type PushBinding,
 } from "../../components/Notifications";
 import { formatLongDate, PLATE_OPTIONS } from "../../../lib/format";
+import { stayDateErrors, stayWindowLine } from "../../../lib/stay";
 import { useOnline } from "../../../lib/useOnline";
 import { slowAfter, withTimeout } from "../../../lib/request";
 import { OfflineBanner, SlowHint, FieldError } from "../../components/StateViews";
@@ -93,10 +94,10 @@ function eventsFromSlugs(slugs: string[]): EventRow[] {
 }
 
 // We never tell the guest how many seats we set aside — they know who was
-// invited. They may optionally tell us the headcount, up to this ceiling.
-const MAX_PARTY = 5;
-const WINDOW_START = "2026-12-08";
-const WINDOW_END = "2026-12-16";
+// invited. They may optionally tell us the headcount, up to the wedding's own
+// ceiling (events.rsvp_max_party, migration 20261006); this is what an older
+// database without it gets, and what the page always had.
+const DEFAULT_MAX_PARTY = 5;
 
 // `--rsvp-card-pad` is declared here and read back by the hero's negative
 // margin, so the banner reaches the card's edges at every width without the
@@ -663,23 +664,22 @@ export default function RsvpForm({ token }: { token: string }) {
   const music = useInviteMusic(invitation?.music_url?.trim() || null);
   useReveal(pageRef, `${loading}|${row?.rsvp_submitted_at}|${editing}|${pane}|${gallery.length}|${quiz.length}|${moreOpen}`);
 
-  // What's wrong with the stay dates, if anything.
-  //
-  // `min`/`max` on the date inputs cover the wedding window, and `required`
-  // covers a blank field elsewhere on the form. Neither can say "you asked for
-  // a room but didn't tell us when", or catch a departure that has ended up
-  // before an arrival because the arrival was changed afterwards. Both are
-  // quiet mistakes: they submit cleanly and surface days later as a room nobody
-  // can size. Computed rather than held in state so they can never go stale
-  // against the fields they describe.
+  // The wedding's own limits (migration 20261006). Absent, the page is as it
+  // always was for the headcount, and leaves the room dates open.
+  const maxParty = Math.min(10, Math.max(1, invitation?.max_party || DEFAULT_MAX_PARTY));
+  const stayFrom = invitation?.stay_from || null;
+  const stayTo = invitation?.stay_to || null;
+
+  // What's wrong with the stay dates, if anything — see lib/stay.ts. Computed
+  // rather than held in state so it can never go stale against the fields.
   const wantsRoom = status === "confirmed" && outOfStation && accommodation;
-  const arrivalError = wantsRoom && !arrival ? "Tell us when you arrive so we can hold the room from the right night." : null;
-  const departureError =
-    wantsRoom && departure && arrival && departure < arrival
-      ? "That's before the day you arrive."
-      : wantsRoom && !departure
-        ? "Tell us when you leave, so the room isn't held past the night you need it."
-        : null;
+  const { arrival: arrivalError, departure: departureError } = stayDateErrors({
+    wantsRoom,
+    arrival,
+    departure,
+    from: stayFrom,
+    to: stayTo,
+  });
   const stayInvalid = !!(arrivalError || departureError);
 
   // The reply, one question at a time, from the answers so far: a decline is
@@ -752,6 +752,16 @@ export default function RsvpForm({ token }: { token: string }) {
         setError(closedSentence);
         setEditing(false);
         load();
+        return;
+      }
+      // The server's own checks on the room dates, should the page's ever be
+      // skipped: said the way the fields say them.
+      if (/outside the stay window/i.test(rpcError.message || "")) {
+        setError(stayWindowLine(stayFrom, stayTo) || "Please check your arrival and departure dates.");
+        return;
+      }
+      if (/leaving before arriving/i.test(rpcError.message || "")) {
+        setError("Your leaving date is before the day you arrive — please check them.");
         return;
       }
       setError(rpcError.message || "Something went wrong saving your RSVP.");
@@ -1051,7 +1061,7 @@ export default function RsvpForm({ token }: { token: string }) {
           {coming && showTravelPane && pane === "travel" ? (
             <TravelTab
               token={token}
-              maxParty={MAX_PARTY}
+              maxParty={maxParty}
               bookingOpen={cabBookingOpen}
               bookingWindow={bookingWindow}
               rides={rides}
@@ -1262,7 +1272,9 @@ export default function RsvpForm({ token }: { token: string }) {
             currentStep === "ceremonies"
               ? "Tick the ones you'll be at."
               : currentStep === "stay"
-                ? "We'll book it and show you the hotel and room number on this page once it's confirmed."
+                ? [stayWindowLine(stayFrom, stayTo), "We'll book it and show you the hotel and room number on this page once it's confirmed."]
+                    .filter(Boolean)
+                    .join(" ")
                 : undefined
           }
           onBack={stepIndex > 0 ? () => setStep(stepIndex - 1) : null}
@@ -1342,12 +1354,12 @@ export default function RsvpForm({ token }: { token: string }) {
                 </span>
                 <ChoiceChips
                   labelId="rsvp-party"
-                  options={partyOptions(MAX_PARTY)}
+                  options={partyOptions(maxParty)}
                   value={attending}
                   onChange={setAttending}
                 />
                 <div style={{ fontSize: 12.5, color: "var(--color-text-faint)", marginTop: 6 }}>
-                  Up to {MAX_PARTY} per invitation.
+                  Up to {maxParty} per invitation.
                 </div>
               </div>
 
@@ -1393,8 +1405,8 @@ export default function RsvpForm({ token }: { token: string }) {
                       id="arrival"
                       type="date"
                       style={{ ...input, borderColor: arrivalError ? "var(--color-danger-fg)" : undefined }}
-                      min={WINDOW_START}
-                      max={WINDOW_END}
+                      min={stayFrom || undefined}
+                      max={stayTo || undefined}
                       value={arrival}
                       aria-invalid={!!arrivalError}
                       aria-describedby={arrivalError ? "arrival-error" : undefined}
@@ -1412,8 +1424,8 @@ export default function RsvpForm({ token }: { token: string }) {
                       id="departure"
                       type="date"
                       style={{ ...input, borderColor: departureError ? "var(--color-danger-fg)" : undefined }}
-                      min={arrival || WINDOW_START}
-                      max={WINDOW_END}
+                      min={arrival || stayFrom || undefined}
+                      max={stayTo || undefined}
                       value={departure}
                       aria-invalid={!!departureError}
                       aria-describedby={departureError ? "departure-error" : undefined}
