@@ -20,6 +20,7 @@ export default function ReplyStep({
   children,
   onBack,
   last,
+  hideNext,
   nextDisabled,
   saving,
   submitLabel,
@@ -39,6 +40,8 @@ export default function ReplyStep({
    * onSubmit tells the two apart.
    */
   last: boolean;
+  /** For a question whose answers move on by themselves — the first one. */
+  hideNext?: boolean;
   nextDisabled?: boolean;
   saving: boolean;
   submitLabel: string;
@@ -65,7 +68,9 @@ export default function ReplyStep({
   const pct = Math.round(((index + 1) / total) * 100);
 
   return (
-    <div className="reply-step">
+    // The whole step, not just its buttons, keeps the phone's bottom bar away:
+    // while any of the form is on screen, the form is the thing to press.
+    <div className="reply-step" data-actionbar-hide>
       <div className="reply-step-progress">
         <span>
           Step {index + 1} of {total}
@@ -83,7 +88,8 @@ export default function ReplyStep({
         {children}
       </div>
 
-      <div className="reply-step-actions" data-actionbar-hide>
+      {!(hideNext && !onBack) && (
+      <div className="reply-step-actions">
         {onBack && (
           <button type="button" className="reply-step-back btn-anim" onClick={onBack}>
             <ArrowLeft size={16} aria-hidden /> Back
@@ -94,12 +100,13 @@ export default function ReplyStep({
             {saving ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />}
             {saving ? "Sending…" : submitLabel}
           </button>
-        ) : (
+        ) : hideNext ? null : (
           <button type="submit" className="reply-step-next btn-anim" disabled={nextDisabled}>
             Next <ArrowRight size={16} aria-hidden />
           </button>
         )}
       </div>
+      )}
       {footer}
     </div>
   );
