@@ -1,11 +1,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { AlertCircle, Car, CheckCircle2, Loader2, Megaphone, Phone, Save } from "lucide-react";
+import { AlertCircle, ArrowDown, ArrowUp, Car, CheckCircle2, Loader2, Megaphone, Phone, Plus, Save, Trash2 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import { btn, btnGhost, card, input } from "../lib/ui";
 import { EventRole, canAdmin, canWrite, describeAccessError } from "../lib/eventAccess";
-import type { GuestCallOutSettings } from "../lib/types";
+import type { GuestCallOutSettings, InviteContact } from "../lib/types";
 import { toWhatsAppDigits } from "../lib/format";
 import { SectionHeader } from "./components/ui";
 
@@ -13,21 +13,24 @@ import { SectionHeader } from "./components/ui";
 // a cab, Call — and the settings behind them. Lives on the Invitation tab
 // beside the wording, because it is part of what every guest reads.
 //
-// The contact and reply settings are columns on the event's own row (migration
-// 20261004), which only admins and the owner can change. The cab switch is
+// The contacts and reply settings are columns on the event's own row
+// (migrations 20261004 and 20261005), which only admins and the owner can
+// change. The cab switch is
 // the same one as on the Events tab (`admin_set_transport_booking`, any
 // editor): it is handed in from the page so `my_events` stays the one place
 // the deck reads it from, rather than this card keeping a second copy.
 
 const EMPTY: GuestCallOutSettings = {
-  invite_contact_name: null,
-  invite_contact_phone: null,
-  invite_contact_whatsapp: true,
-  transport_contact_phone: null,
+  invite_contacts: [],
   transport_guest_note: null,
   rsvp_open: true,
   rsvp_reply_by: null,
 };
+
+// The database holds the list to four: enough for a parent, the couple and
+// whoever runs the cars, short enough to read at a glance on a phone.
+const MAX_CONTACTS = 4;
+const NEW_CONTACT: InviteContact = { name: "", phone: "", whatsapp: true, cabs: false };
 
 // The same shape the database checks, so a bad number is caught here with a
 // sentence rather than there with a constraint name.
@@ -101,7 +104,7 @@ export default function GuestCallOutsCard({
     const { data, error: err } = await supabase
       .from("events")
       .select(
-        "invite_contact_name, invite_contact_phone, invite_contact_whatsapp, transport_contact_phone, transport_guest_note, rsvp_open, rsvp_reply_by"
+        "invite_contacts, transport_guest_note, rsvp_open, rsvp_reply_by"
       )
       .eq("id", eventId)
       .single();
@@ -115,7 +118,12 @@ export default function GuestCallOutsCard({
       setLoading(false);
       return;
     }
-    const s = { ...EMPTY, ...(data as Partial<GuestCallOutSettings>) } as GuestCallOutSettings;
+    const row = data as Partial<GuestCallOutSettings>;
+    const s: GuestCallOutSettings = {
+      ...EMPTY,
+      ...row,
+      invite_contacts: Array.isArray(row.invite_contacts) ? row.invite_contacts : [],
+    };
     setSettings(s);
     setSaved(s);
     setMissing(false);
@@ -131,27 +139,45 @@ export default function GuestCallOutsCard({
   }
 
   const dirty = JSON.stringify(settings) !== JSON.stringify(saved);
-  const contactProblem = phoneProblem(settings.invite_contact_phone);
-  const cabPhoneProblem = phoneProblem(settings.transport_contact_phone);
-  const noWhatsApp =
-    settings.invite_contact_whatsapp &&
-    !!settings.invite_contact_phone?.trim() &&
-    !contactProblem &&
-    !toWhatsAppDigits(settings.invite_contact_phone);
+  const contacts = settings.invite_contacts;
+  // Per row: what's wrong with it, if anything. A row with neither a name
+  // nor a number is simply dropped on save, so it isn't an error.
+  const rowProblems = contacts.map((c) => {
+    if (!c.name.trim() && !c.phone.trim()) return null;
+    if (!c.phone.trim()) return "Add their number.";
+    if (!c.name.trim()) return "Add a name — guests see “Call …”.";
+    return phoneProblem(c.phone);
+  });
+  const anyProblem = rowProblems.some(Boolean);
+
+  function setContact(i: number, patch: Partial<InviteContact>) {
+    setSettings((s) => ({
+      ...s,
+      invite_contacts: s.invite_contacts.map((c, j) => (j === i ? { ...c, ...patch } : c)),
+    }));
+  }
+  function moveContact(i: number, by: -1 | 1) {
+    setSettings((s) => {
+      const next = [...s.invite_contacts];
+      const j = i + by;
+      if (j < 0 || j >= next.length) return s;
+      [next[i], next[j]] = [next[j], next[i]];
+      return { ...s, invite_contacts: next };
+    });
+  }
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (contactProblem || cabPhoneProblem) {
-      setError("Please check the phone numbers before saving.");
+    if (anyProblem) {
+      setError("Please check the people guests can call before saving.");
       return;
     }
     setError(null);
     const clean = (v: string | null) => (v && v.trim() ? v.trim() : null);
     const payload: GuestCallOutSettings = {
-      invite_contact_name: clean(settings.invite_contact_name),
-      invite_contact_phone: clean(settings.invite_contact_phone),
-      invite_contact_whatsapp: settings.invite_contact_whatsapp,
-      transport_contact_phone: clean(settings.transport_contact_phone),
+      invite_contacts: contacts
+        .map((c) => ({ name: c.name.trim(), phone: c.phone.trim(), whatsapp: c.whatsapp, cabs: c.cabs }))
+        .filter((c) => c.name && c.phone),
       transport_guest_note: clean(settings.transport_guest_note),
       rsvp_open: settings.rsvp_open,
       rsvp_reply_by: settings.rsvp_reply_by || null,
@@ -207,7 +233,8 @@ export default function GuestCallOutsCard({
       <div style={card}>
         <SectionHeader icon={Megaphone} title="What guests can do" />
         <p style={{ fontSize: 14, color: "var(--color-text-muted)", lineHeight: 1.6, margin: "8px 0 14px" }}>
-          A contact number and closing replies need the database update <code>20261004_invitation_callouts.sql</code>.
+          The people guests can call and closing replies need the database updates{" "}
+          <code>20261004_invitation_callouts.sql</code> and <code>20261005_invitation_contacts.sql</code>.
           Run it in the Supabase SQL editor (see <em>Migrations</em> in the README), then reload this tab.
         </p>
         {cabSwitch}
@@ -273,49 +300,123 @@ export default function GuestCallOutsCard({
         <h3 style={subhead}>
           <Phone size={16} /> Who guests can call
         </h3>
-        <div className="form-grid" style={{ alignItems: "start" }}>
-          <Labeled label="Name" note={<span style={hint}>Shown as “Call Rina”. Left blank, it reads “Call us”.</span>}>
-            <input
-              style={{ ...input, width: "100%" }}
-              value={settings.invite_contact_name || ""}
-              placeholder="Rina"
-              maxLength={60}
-              onChange={(e) => set("invite_contact_name", e.target.value)}
-            />
-          </Labeled>
-          <Labeled
-            label="Phone"
-            note={
-              contactProblem ? (
-                <span style={warn}>{contactProblem}</span>
-              ) : noWhatsApp ? (
-                <span style={warn}>This won&apos;t open on WhatsApp — use a full mobile number with its country code.</span>
-              ) : (
-                <span style={hint}>Left blank, guests get no call button.</span>
-              )
-            }
-          >
-            <input
-              type="tel"
-              inputMode="tel"
-              autoComplete="off"
-              style={{ ...input, width: "100%", borderColor: contactProblem ? "var(--color-danger-fg)" : undefined }}
-              value={settings.invite_contact_phone || ""}
-              placeholder="+91 98300 12345"
-              aria-invalid={!!contactProblem}
-              onChange={(e) => set("invite_contact_phone", e.target.value)}
-            />
-          </Labeled>
+        <p style={{ ...hint, margin: "0 0 10px" }}>
+          In the order shown. One person, and the call tile is their number; more than one, and it reads “Call the
+          family” and opens the list. Whoever handles cabs is who the Travel &amp; cab tab offers.
+        </p>
+        {contacts.length === 0 && (
+          <p style={{ ...hint, margin: "0 0 10px" }}>Nobody yet — guests get no call button until you add someone.</p>
+        )}
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {contacts.map((c, i) => {
+            const problem = rowProblems[i];
+            const noWhatsApp = c.whatsapp && !!c.phone.trim() && !problem && !toWhatsAppDigits(c.phone);
+            return (
+              <div
+                key={i}
+                style={{
+                  border: "1px solid var(--color-border)",
+                  borderRadius: "var(--radius-md)",
+                  padding: "12px 12px 10px",
+                  background: "var(--color-surface-alt)",
+                }}
+              >
+                <div className="form-grid" style={{ alignItems: "start" }}>
+                  <Labeled label="Name">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      value={c.name}
+                      placeholder="Sadananda Dutta"
+                      maxLength={60}
+                      onChange={(e) => setContact(i, { name: e.target.value })}
+                    />
+                  </Labeled>
+                  <Labeled label="Phone">
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="off"
+                      style={{ ...input, width: "100%", borderColor: problem ? "var(--color-danger-fg)" : undefined }}
+                      value={c.phone}
+                      placeholder="+91 98300 12345"
+                      aria-invalid={!!problem}
+                      onChange={(e) => setContact(i, { phone: e.target.value })}
+                    />
+                  </Labeled>
+                </div>
+                {problem ? (
+                  <div style={{ ...warn, marginTop: 6 }}>{problem}</div>
+                ) : noWhatsApp ? (
+                  <div style={{ ...warn, marginTop: 6 }}>
+                    This won&apos;t open on WhatsApp — use a full mobile number with its country code.
+                  </div>
+                ) : null}
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 18px", alignItems: "center", marginTop: 10 }}>
+                  <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 14, cursor: "pointer" }}>
+                    <input
+                      className="checkbox-input"
+                      type="checkbox"
+                      checked={c.whatsapp}
+                      onChange={(e) => setContact(i, { whatsapp: e.target.checked })}
+                    />
+                    WhatsApp
+                  </label>
+                  <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 14, cursor: "pointer" }}>
+                    <input
+                      className="checkbox-input"
+                      type="checkbox"
+                      checked={c.cabs}
+                      onChange={(e) => setContact(i, { cabs: e.target.checked })}
+                    />
+                    Handles cabs
+                  </label>
+                  <span style={{ flex: 1 }} />
+                  <button
+                    type="button"
+                    className="btn-anim"
+                    style={btnGhost}
+                    disabled={i === 0}
+                    onClick={() => moveContact(i, -1)}
+                    aria-label={`Move ${c.name || "this person"} up`}
+                  >
+                    <ArrowUp size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-anim"
+                    style={btnGhost}
+                    disabled={i === contacts.length - 1}
+                    onClick={() => moveContact(i, 1)}
+                    aria-label={`Move ${c.name || "this person"} down`}
+                  >
+                    <ArrowDown size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-anim"
+                    style={{ ...btnGhost, color: "var(--color-danger-fg)" }}
+                    onClick={() =>
+                      setSettings((s) => ({ ...s, invite_contacts: s.invite_contacts.filter((_, j) => j !== i) }))
+                    }
+                    aria-label={`Remove ${c.name || "this person"}`}
+                  >
+                    <Trash2 size={14} /> Remove
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
-        <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 14, marginTop: 12, cursor: "pointer" }}>
-          <input
-            className="checkbox-input"
-            type="checkbox"
-            checked={settings.invite_contact_whatsapp}
-            onChange={(e) => set("invite_contact_whatsapp", e.target.checked)}
-          />
-          Offer WhatsApp beside the call button
-        </label>
+        {contacts.length < MAX_CONTACTS && (
+          <button
+            type="button"
+            className="btn-anim"
+            style={{ ...btnGhost, marginTop: 10 }}
+            onClick={() => setSettings((s) => ({ ...s, invite_contacts: [...s.invite_contacts, { ...NEW_CONTACT }] }))}
+          >
+            <Plus size={14} /> Add a person
+          </button>
+        )}
       </fieldset>
 
       <h3 style={subhead}>
@@ -334,27 +435,6 @@ export default function GuestCallOutsCard({
               placeholder="Airport and Howrah pickups, 10–13 Dec"
               maxLength={160}
               onChange={(e) => set("transport_guest_note", e.target.value)}
-            />
-          </Labeled>
-          <Labeled
-            label="Cab desk phone (optional)"
-            note={
-              cabPhoneProblem ? (
-                <span style={warn}>{cabPhoneProblem}</span>
-              ) : (
-                <span style={hint}>Replaces the call button while a guest is on their Travel &amp; cab tab.</span>
-              )
-            }
-          >
-            <input
-              type="tel"
-              inputMode="tel"
-              autoComplete="off"
-              style={{ ...input, width: "100%", borderColor: cabPhoneProblem ? "var(--color-danger-fg)" : undefined }}
-              value={settings.transport_contact_phone || ""}
-              placeholder="Same as above"
-              aria-invalid={!!cabPhoneProblem}
-              onChange={(e) => set("transport_contact_phone", e.target.value)}
             />
           </Labeled>
         </div>

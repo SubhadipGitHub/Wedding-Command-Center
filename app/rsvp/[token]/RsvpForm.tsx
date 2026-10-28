@@ -17,7 +17,7 @@ import { useReveal } from "./useReveal";
 import { scriptFont } from "./fonts";
 import InviteRoom from "./InviteRoom";
 import Confetti from "./Confetti";
-import CallOuts, { ActionBar, type Contact, type ReplyState } from "./CallOuts";
+import CallOuts, { ActionBar, contactsFrom, namesLine, type ReplyState } from "./CallOuts";
 import ChoiceChips from "./ChoiceChips";
 import { ArtImage, hasArt } from "./InviteArt";
 import { Diya, Prajapati, ShankhaPola } from "./Ornaments";
@@ -34,7 +34,7 @@ import {
   useNotificationFeed,
   type PushBinding,
 } from "../../components/Notifications";
-import { formatLongDate, PLATE_OPTIONS, toWhatsAppDigits } from "../../../lib/format";
+import { formatLongDate, PLATE_OPTIONS } from "../../../lib/format";
 import { useOnline } from "../../../lib/useOnline";
 import { slowAfter, withTimeout } from "../../../lib/request";
 import { OfflineBanner, SlowHint, FieldError } from "../../components/StateViews";
@@ -333,6 +333,8 @@ export default function RsvpForm({ token }: { token: string }) {
   const [message, setMessage] = useState("");
   // The note is folded behind a link unless there's already one to show.
   const [noteOpen, setNoteOpen] = useState(false);
+  // The list under the call tile, when there is more than one person to ring.
+  const [contactsOpen, setContactsOpen] = useState(false);
 
   // Also re-run after a submit: the server narrows the events to what the guest
   // picked and decides the accommodation outcome itself, so re-reading is the
@@ -678,24 +680,21 @@ export default function RsvpForm({ token }: { token: string }) {
   const stayInvalid = !!(arrivalError || departureError);
 
   // ---- the call-outs: who to ring, whether replies are open ------------------
-  // All optional (migration 20261004). Absent reads as: replies open, nobody
-  // to call — exactly the page as it was before.
+  // All optional (migrations 20261004 and 20261005). Absent reads as:
+  // replies open, nobody to call — exactly the page as it was before.
   const rsvpOpen = invitation?.rsvp_open !== false;
   const replyBy = invitation?.reply_by || null;
-  const familyContact: Contact | null =
-    invitation?.contact_phone?.trim()
-      ? {
-          name: invitation.contact_name?.trim() || "us",
-          phone: invitation.contact_phone.trim(),
-          whatsapp: invitation.contact_whatsapp !== false,
-        }
-      : null;
-  // On the travel pane, a separate cab desk number wins when there is one.
-  const cabDesk: Contact | null = invitation?.transport_phone?.trim()
-    ? { name: "the cab desk", phone: invitation.transport_phone.trim(), whatsapp: !!toWhatsAppDigits(invitation.transport_phone) }
-    : null;
-  const closedSentence = familyContact
-    ? `Replies have closed. If anything has changed, please call ${familyContact.name} on ${familyContact.phone}.`
+  const contacts = contactsFrom(invitation);
+  // On the travel pane, whoever handles cabs; everyone, if nobody is marked.
+  const cabContacts = contacts.filter((c) => c.cabs);
+  const whoToCall =
+    contacts.length === 1
+      ? `${contacts[0].name} on ${contacts[0].phone}`
+      : contacts.length > 1
+        ? namesLine(contacts)
+        : null;
+  const closedSentence = whoToCall
+    ? `Replies have closed. If anything has changed, please call ${whoToCall}.`
     : "Replies have closed. If anything has changed, please get in touch with the family directly.";
 
   function toggleEvent(e: string) {
@@ -892,7 +891,13 @@ export default function RsvpForm({ token }: { token: string }) {
   const replyState: ReplyState = !rsvpOpen && !replied ? "closed" : !replied ? "todo" : coming ? "coming" : "declined";
   const cabAvailable = inSummary && coming && showTravelPane;
   const onTravel = cabAvailable && pane === "travel";
-  const callContact = onTravel ? cabDesk || familyContact : familyContact;
+  const aboutCabs = onTravel && cabContacts.length > 0;
+  const callContacts = aboutCabs ? cabContacts : contacts;
+
+  function showContacts() {
+    setContactsOpen(true);
+    requestAnimationFrame(() => scrollToId("invite-contacts"));
+  }
 
   function goToReply() {
     if (pane === "travel") setPane("details");
@@ -919,7 +924,10 @@ export default function RsvpForm({ token }: { token: string }) {
             }
           : null
       }
-      contact={callContact}
+      contacts={callContacts}
+      aboutCabs={aboutCabs}
+      contactsOpen={contactsOpen}
+      onToggleContacts={() => setContactsOpen((o) => !o)}
       guestName={row?.name || null}
     />
   );
@@ -936,10 +944,11 @@ export default function RsvpForm({ token }: { token: string }) {
   const actionBar = (
     <ActionBar
       primary={barPrimary}
-      contact={callContact}
+      contacts={callContacts}
+      onShowContacts={showContacts}
       guestName={row?.name || null}
       suppressed={gateOpen}
-      watchKey={`${inSummary}|${pane}|${status}|${rsvpOpen}|${gateOpen}`}
+      watchKey={`${inSummary}|${pane}|${status}|${rsvpOpen}|${gateOpen}|${contactsOpen}`}
     />
   );
 
@@ -1081,8 +1090,8 @@ export default function RsvpForm({ token }: { token: string }) {
                 </button>
               ) : (
                 <span className="invite-closed-note">
-                  {familyContact
-                    ? `Replies have closed. To change anything, please call ${familyContact.name}.`
+                  {contacts.length
+                    ? `Replies have closed. To change anything, please call ${namesLine(contacts)}.`
                     : "Replies have closed. To change anything, please get in touch with the family."}
                 </span>
               )}
@@ -1138,15 +1147,16 @@ export default function RsvpForm({ token }: { token: string }) {
           {greeting}
           <section id="invite-reply" className="invite-summary" style={{ textAlign: "center" }}>
             <p style={{ margin: 0, fontSize: 15, lineHeight: 1.55 }}>{closedSentence}</p>
-            {familyContact && (
+            {contacts.map((c) => (
               <a
+                key={`${c.name}|${c.phone}`}
                 className="btn-anim"
-                style={{ ...btnPrimary, marginTop: 14, textDecoration: "none" }}
-                href={`tel:${familyContact.phone.replace(/[^\d+]/g, "")}`}
+                style={{ ...btnPrimary, marginTop: 10, textDecoration: "none" }}
+                href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}
               >
-                <Phone size={16} /> Call {familyContact.name}
+                <Phone size={16} /> Call {c.name}
               </a>
-            )}
+            ))}
           </section>
           <EventCards
             events={eventRows}

@@ -18,11 +18,59 @@ import { RIDE_STATUS_LABELS, type GuestRide } from "../../../lib/transport";
 export type ReplyState = "todo" | "coming" | "declined" | "closed";
 
 export type Contact = {
-  /** Who the guest will be talking to — "Rina", "the cab desk". */
+  /** Who the guest will be talking to — "Sadananda Dutta". */
   name: string;
   phone: string;
   whatsapp: boolean;
+  /** Answers about cars: the one the Travel & cab tab offers. */
+  cabs: boolean;
 };
+
+/**
+ * The people a guest can ring, from the invitation row. `contacts` is the
+ * list from migration 20261005; on a database that only has 20261004 the
+ * single contact and the cab-desk number stand in for it. An empty list is a
+ * real answer (the family removed everyone) and never falls back.
+ */
+export function contactsFrom(inv: {
+  contacts?: unknown;
+  contact_name?: string | null;
+  contact_phone?: string | null;
+  contact_whatsapp?: boolean | null;
+  transport_phone?: string | null;
+} | null): Contact[] {
+  if (!inv) return [];
+  if (Array.isArray(inv.contacts)) {
+    return inv.contacts
+      .filter((c): c is Record<string, unknown> => !!c && typeof c === "object")
+      .map((c) => ({
+        name: String(c.name || "").trim(),
+        phone: String(c.phone || "").trim(),
+        whatsapp: c.whatsapp !== false,
+        cabs: c.cabs === true,
+      }))
+      .filter((c) => c.name && c.phone);
+  }
+  const out: Contact[] = [];
+  const main = inv.contact_phone?.trim();
+  const cab = inv.transport_phone?.trim();
+  if (main) {
+    out.push({ name: inv.contact_name?.trim() || "us", phone: main, whatsapp: inv.contact_whatsapp !== false, cabs: !cab });
+  }
+  if (cab && cab !== main) out.push({ name: "the cab desk", phone: cab, whatsapp: true, cabs: true });
+  return out;
+}
+
+function firstName(name: string) {
+  return name.split(/\s+/)[0] || name;
+}
+
+/** "Sadananda, Subhadip or Uma". */
+export function namesLine(contacts: Contact[]) {
+  const names = contacts.map((c) => firstName(c.name));
+  if (names.length <= 1) return names[0] || "";
+  return `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
+}
 
 export type CabCallOut = {
   live: GuestRide | null;
@@ -47,6 +95,15 @@ function replyByPassed(iso: string | null): boolean {
 
 function telHref(phone: string) {
   return `tel:${phone.replace(/[^\d+]/g, "")}`;
+}
+
+export function hasWhatsApp(c: Contact) {
+  return c.whatsapp && !!toWhatsAppDigits(c.phone);
+}
+
+/** A number laid out so it never splits across two lines. */
+function phoneText(phone: string) {
+  return phone.replace(/ /g, "\u00a0");
 }
 
 function waHref(phone: string, guestName: string | null) {
@@ -77,7 +134,10 @@ export default function CallOuts({
   rsvpOpen,
   onReply,
   cab,
-  contact,
+  contacts,
+  aboutCabs,
+  contactsOpen,
+  onToggleContacts,
   guestName,
 }: {
   reply: ReplyState;
@@ -85,7 +145,11 @@ export default function CallOuts({
   rsvpOpen: boolean;
   onReply: () => void;
   cab: CabCallOut | null;
-  contact: Contact | null;
+  /** Who to offer on this pane: everyone, or the cab people on Travel & cab. */
+  contacts: Contact[];
+  aboutCabs: boolean;
+  contactsOpen: boolean;
+  onToggleContacts: () => void;
   guestName: string | null;
 }) {
   const r = replyCopy(reply, replyBy, rsvpOpen);
@@ -125,29 +189,77 @@ export default function CallOuts({
         </button>
       )}
 
-      {contact && (
+      {contacts.length === 1 && (
+        // One person: the tile is their number, with WhatsApp beside it.
         <div className="invite-callout invite-callout--split">
-          <a className="invite-callout-main" href={telHref(contact.phone)}>
+          <a className="invite-callout-main" href={telHref(contacts[0].phone)}>
             <Phone size={20} aria-hidden className="invite-callout-icon" />
             <span className="invite-callout-text">
-              <span className="invite-callout-title">Call {contact.name}</span>
-              {/* Non-breaking, so a number never splits across two lines. */}
-              <span className="invite-callout-sub">{contact.phone.replace(/ /g, "\u00a0")}</span>
+              <span className="invite-callout-title">Call {contacts[0].name}</span>
+              <span className="invite-callout-sub">{phoneText(contacts[0].phone)}</span>
             </span>
           </a>
-          {contact.whatsapp && toWhatsAppDigits(contact.phone) && (
+          {hasWhatsApp(contacts[0]) && (
             <a
               className="invite-callout-wa"
-              href={waHref(contact.phone, guestName)}
+              href={waHref(contacts[0].phone, guestName)}
               target="_blank"
               rel="noreferrer"
-              aria-label={`Message ${contact.name} on WhatsApp`}
+              aria-label={`Message ${contacts[0].name} on WhatsApp`}
               title="WhatsApp"
             >
               <MessageCircle size={20} aria-hidden />
             </a>
           )}
         </div>
+      )}
+
+      {contacts.length > 1 && (
+        // Several: the tile names them and opens the list beneath the row.
+        <button
+          type="button"
+          className={`invite-callout${contactsOpen ? " is-active" : ""}`}
+          onClick={onToggleContacts}
+          aria-expanded={contactsOpen}
+          aria-controls="invite-contacts"
+        >
+          <Phone size={20} aria-hidden className="invite-callout-icon" />
+          <span className="invite-callout-text">
+            <span className="invite-callout-title">{aboutCabs ? "Call about your cab" : "Call the family"}</span>
+            <span className="invite-callout-sub">{namesLine(contacts)}</span>
+          </span>
+        </button>
+      )}
+
+      {contacts.length > 1 && contactsOpen && (
+        <ul className="invite-contacts" id="invite-contacts" aria-label="Who you can call">
+          {contacts.map((c) => (
+            <li key={`${c.name}|${c.phone}`} className="invite-contact">
+              <span className="invite-contact-who">
+                <span className="invite-contact-name">{c.name}</span>
+                <span className="invite-contact-phone">
+                  {phoneText(c.phone)}
+                  {c.cabs && !aboutCabs && <span className="invite-contact-tag">Cabs &amp; travel</span>}
+                </span>
+              </span>
+              <a className="invite-contact-call" href={telHref(c.phone)} aria-label={`Call ${c.name}`}>
+                <Phone size={17} aria-hidden /> Call
+              </a>
+              {hasWhatsApp(c) && (
+                <a
+                  className="invite-contact-wa"
+                  href={waHref(c.phone, guestName)}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`Message ${c.name} on WhatsApp`}
+                  title="WhatsApp"
+                >
+                  <MessageCircle size={18} aria-hidden />
+                </a>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
     </nav>
   );
@@ -159,13 +271,16 @@ export default function CallOuts({
 // can already see. CSS keeps it off anything wider than a phone.
 export function ActionBar({
   primary,
-  contact,
+  contacts,
+  onShowContacts,
   guestName,
   suppressed,
   watchKey,
 }: {
   primary: { label: string; icon: "reply" | "cab"; onClick: () => void } | null;
-  contact: Contact | null;
+  contacts: Contact[];
+  /** Several people to call: the phone button opens their list instead. */
+  onShowContacts: () => void;
   guestName: string | null;
   /** The scroll gate is up, or anything else that should own the screen. */
   suppressed: boolean;
@@ -196,7 +311,8 @@ export function ActionBar({
     return () => io.disconnect();
   }, [watchKey]);
 
-  if (!primary && !contact) return null;
+  const contact = contacts.length === 1 ? contacts[0] : null;
+  if (!primary && contacts.length === 0) return null;
   const shown = !covered && !suppressed;
   const Icon = primary?.icon === "cab" ? Car : PenLine;
 
@@ -207,29 +323,42 @@ export function ActionBar({
           <Icon size={18} aria-hidden /> {primary.label}
         </button>
       )}
-      {contact && (
-        <a
+      {contact ? (
+        <>
+          <a
+            className="invite-actionbar-icon"
+            href={telHref(contact.phone)}
+            aria-label={`Call ${contact.name}`}
+            tabIndex={shown ? 0 : -1}
+          >
+            <Phone size={19} aria-hidden />
+            {!primary && <span>Call {contact.name}</span>}
+          </a>
+          {hasWhatsApp(contact) && (
+            <a
+              className="invite-actionbar-icon"
+              href={waHref(contact.phone, guestName)}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`Message ${contact.name} on WhatsApp`}
+              tabIndex={shown ? 0 : -1}
+            >
+              <MessageCircle size={19} aria-hidden />
+            </a>
+          )}
+        </>
+      ) : contacts.length > 1 ? (
+        <button
+          type="button"
           className="invite-actionbar-icon"
-          href={telHref(contact.phone)}
-          aria-label={`Call ${contact.name}`}
+          onClick={onShowContacts}
+          aria-label={`Call ${namesLine(contacts)}`}
           tabIndex={shown ? 0 : -1}
         >
           <Phone size={19} aria-hidden />
-          {!primary && <span>Call {contact.name}</span>}
-        </a>
-      )}
-      {contact?.whatsapp && toWhatsAppDigits(contact.phone) && (
-        <a
-          className="invite-actionbar-icon"
-          href={waHref(contact.phone, guestName)}
-          target="_blank"
-          rel="noreferrer"
-          aria-label={`Message ${contact.name} on WhatsApp`}
-          tabIndex={shown ? 0 : -1}
-        >
-          <MessageCircle size={19} aria-hidden />
-        </a>
-      )}
+          {!primary && <span>Call the family</span>}
+        </button>
+      ) : null}
     </div>
   );
 }
