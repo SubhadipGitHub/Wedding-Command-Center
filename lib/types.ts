@@ -139,6 +139,9 @@ export type Assignment = {
   // room's capacity spans several rooms, each with its own share. null on
   // rows written before rooms had a capacity — those held a whole party.
   headcount: number | null;
+  // A room held for the bride or the groom (migration 20261003): no guest, no
+  // party, one bed. Optional because a database without it doesn't return it.
+  reserved_for?: "bride" | "groom" | null;
 };
 
 export const EVENTS = ["sangeet", "haldi", "wedding", "reception"] as const;

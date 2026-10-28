@@ -13,6 +13,7 @@ import {
   paymentFg,
   siteOrigin,
   toWhatsAppDigits,
+  mapsUrl,
   whatsappUrl,
 } from "../lib/format";
 import {
@@ -47,6 +48,24 @@ import VendorEditor, { type VendorPayload } from "./components/VendorEditor";
 import TemplateEditor, { type TemplatePayload } from "./components/TemplateEditor";
 import ReminderQueue from "./components/ReminderQueue";
 import ArrivalsPanel from "./components/ArrivalsPanel";
+import RoomBoard, { RoomDialog, type NeedingBed, type OccupantOption } from "./components/RoomBoard";
+import {
+  RESERVED_FOR,
+  RESERVED_LABEL,
+  assignmentCovers,
+  bedsTaken,
+  bookingCovers,
+  buildOccupancy,
+  describeNights,
+  nightsHeld,
+  occupantKey,
+  occupantOf,
+  placedOnNight,
+  rowsInRoom,
+  roomNightTotals,
+  weekdayNight,
+  type OccupantRef,
+} from "../lib/rooms";
 import { describeReminders, reminderMessage, reminderState } from "../lib/reminders";
 import {
   NotificationBell,
@@ -137,6 +156,8 @@ import {
   LayoutDashboard,
   CalendarDays,
   BedDouble,
+  ChevronLeft,
+  ChevronRight,
   Users,
   Store,
   LogOut,
@@ -165,7 +186,6 @@ import {
   ChevronDown,
   DoorClosed,
   DoorOpen,
-  Crown,
   MapPin,
   Map as MapIcon,
   Navigation,
@@ -175,7 +195,6 @@ import {
   Phone,
   Copy,
   Link2,
-  Hash,
   CalendarRange,
   UserCircle,
   LifeBuoy,
@@ -580,15 +599,6 @@ function md5(input: string): string {
 function gravatarEmailUrl(email: string, size = 96) {
   const hash = md5((email || "").trim().toLowerCase());
   return `https://www.gravatar.com/avatar/${hash}?d=retro&s=${size * 2}`;
-}
-
-// A hotel/vendor "location" is free text — sometimes already a map URL that
-// someone pasted, more often an address. Either way this turns it into
-// something clickable.
-function mapsUrl(location: string) {
-  const t = location.trim();
-  if (/^https?:\/\//i.test(t)) return t;
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(t)}`;
 }
 
 
@@ -1114,11 +1124,13 @@ export default function Home() {
   const [eSortOrder, setESortOrder] = useState("");
   const [syncingInvited, setSyncingInvited] = useState(false);
 
-  // room-slots modal (assign parties to numbered rooms within one booking)
-  const [slotsModalBookingId, setSlotsModalBookingId] = useState<string | null>(null);
-  const [slotPickerOpenFor, setSlotPickerOpenFor] = useState<number | null>(null); // slot_number currently choosing a party
-  const [slotPickerPartyId, setSlotPickerPartyId] = useState("");
-  const [savingSlot, setSavingSlot] = useState(false);
+  // One room open in RoomDialog: which booking and room, the night it was
+  // opened for (null = all nights), and who to preselect in its form.
+  const [roomDialog, setRoomDialog] = useState<{ bookingId: string; slot: number; night: string | null; preselect?: string } | null>(null);
+  // Rooms tab: which night the room map shows (null = every night).
+  const [roomNight, setRoomNight] = useState<string | null>(null);
+  // Calendar tab: the night clicked open below the grid.
+  const [calendarNight, setCalendarNight] = useState<string | null>(null);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -1374,7 +1386,7 @@ export default function Home() {
     (editingVendorId && `vendor:${editingVendorId}`) ||
     (partyModalId && `party:${partyModalId}`) ||
     (editingTemplateId && `template:${editingTemplateId}`) ||
-    (slotsModalBookingId && `slots:${slotsModalBookingId}`) ||
+    (roomDialog && `room:${roomDialog.bookingId}:${roomDialog.slot}`) ||
     (bookingModalOpen ? "booking" : "") ||
     "";
 
@@ -1474,17 +1486,10 @@ export default function Home() {
     return m;
   }, [guests]);
 
-  // One slot assignment per room, keyed by slot_number — the numbered
-  // "Room 1..N" grid a booking is managed through.
-  const slotsByBooking = useMemo(() => {
-    const m: Record<string, Record<number, Assignment>> = {};
-    assignments.forEach((a) => {
-      if (a.slot_number === null || a.slot_number === undefined) return;
-      m[a.room_booking_id] = m[a.room_booking_id] || {};
-      m[a.room_booking_id][a.slot_number] = a;
-    });
-    return m;
-  }, [assignments]);
+  // Who is in each numbered room on each night — lib/rooms.ts. A room may
+  // hold several rows on one night (a shared room), and a row may hold one
+  // night or the whole booking.
+  const occupancy = useMemo(() => buildOccupancy(bookings, assignments), [bookings, assignments]);
 
   const accommodationVendors = useMemo(() => vendors.filter((v) => v.category === "accommodation"), [vendors]);
 
@@ -1498,17 +1503,37 @@ export default function Home() {
   // assign dialog, the tiles and the Overview can never disagree about who
   // already has a room.
   const placement = useMemo(
-    () => makeRoomPlacement({ assignments, membersByParty, assignmentsByGuest }),
-    [assignments, membersByParty, assignmentsByGuest]
+    () => makeRoomPlacement({ assignments, membersByParty, assignmentsByGuest, bookingById }),
+    [assignments, membersByParty, assignmentsByGuest, bookingById]
   );
-  const { partyHeadcount, assignmentHeadcount, partyPlaced, partyRoomDemand, roomPlacementOf } = placement;
+  const { partyHeadcount, assignmentHeadcount, partyPlaced } = placement;
 
-  function slotsFilledCount(bookingId: string) {
-    return Object.keys(slotsByBooking[bookingId] || {}).length;
+  // Beds one row takes. The per-guest path wrote no headcount, so that guest's
+  // own invited count is it; a party row from before capacity held the party.
+  function headcountOf(a: Assignment): number {
+    if (a.headcount !== null && a.headcount !== undefined) return a.headcount;
+    if (a.reserved_for) return 1;
+    if (a.party_id) return assignmentHeadcount(a);
+    if (a.guest_id) return seatsOf(guestById[a.guest_id] || ({ invited_count: 1 } as Guest));
+    return 1;
+  }
+
+  // What a room tile and the room dialog call an occupant.
+  function occupantName(a: Assignment): string {
+    const who = occupantOf(a);
+    if (!who) return "Removed guest";
+    if (who.kind === "reserved") return `${RESERVED_LABEL[who.id]}'s room`;
+    if (who.kind === "party") return partyById[who.id]?.name || "Party";
+    return guestById[who.id]?.name || "Guest";
+  }
+
+  // Rooms one booking has someone in, on any night — its "filled" count.
+  function roomsInUse(bookingId: string): number {
+    return Object.values(occupancy[bookingId] || {}).filter((byNight) => Object.values(byNight).some((rows) => rows.length > 0)).length;
   }
 
   // Rooms tab search: matches a hotel, its address, the booking dates, or the
-  // name of any party staying in one of its rooms.
+  // name of anyone staying in one of its rooms.
   const filteredRoomBookings = useMemo(
     () =>
       filterRows(bookings, roomQuery, (b) => [
@@ -1516,9 +1541,11 @@ export default function Home() {
         hotelById[b.hotel_id]?.location,
         b.start_date,
         b.end_date,
-        ...Object.values(slotsByBooking[b.id] || {}).map((a) => partyById[a.party_id || ""]?.name ?? null),
+        ...(assignmentsByBooking[b.id] || []).map((a) => occupantName(a)),
       ]),
-    [bookings, roomQuery, hotelById, slotsByBooking, partyById]
+    // occupantName reads the party and guest maps listed here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bookings, roomQuery, hotelById, assignmentsByBooking, partyById, guestById]
   );
   const pagedRoomBookings = usePagedList(filteredRoomBookings, PAGE_SIZE);
 
@@ -1727,21 +1754,150 @@ export default function Home() {
     return whatsappUrl(digits, message);
   }
 
-  function assignedCountForBookingOnDate(bookingId: string, date: string) {
-    return (assignmentsByBooking[bookingId] || []).filter(
-      (a) => a.assignment_date === date || a.assignment_date === null
-    ).length;
+  // "Hotel — Room 2 (10–12 Dec)": one row of a guest's or party's stay.
+  function roomStayLabel(a: Assignment): string {
+    const b = bookingById[a.room_booking_id];
+    const hotel = hotelById[b?.hotel_id || ""]?.name || "?";
+    const room = a.slot_number != null ? ` — Room ${a.slot_number}` : a.room_label ? ` — ${a.room_label}` : "";
+    return `${hotel}${room} (${describeNights(nightsHeld(a, b))})`;
   }
+
+  function roomWhatsAppUrl(a: Assignment): string | null {
+    if (a.party_id) return partyWhatsAppUrl(a);
+    if (a.guest_id) return assignmentWhatsAppUrl(a);
+    return null;
+  }
+
+  // Rooms in use on one night of one booking: numbered rooms with anyone in
+  // them, plus any older per-guest row (no room number) covering the night.
+  function assignedCountForBookingOnDate(bookingId: string, date: string) {
+    const b = bookingById[bookingId];
+    if (!b) return 0;
+    let n = 0;
+    for (let s = 1; s <= b.rooms_booked; s++) if (bedsTaken(occupancy, bookingId, s, date, headcountOf) > 0) n++;
+    n += (assignmentsByBooking[bookingId] || []).filter(
+      (a) => (a.slot_number === null || a.slot_number === undefined) && assignmentCovers(a, b, date)
+    ).length;
+    return n;
+  }
+
+  // ---- who can go in a room, and how many beds they still need ----
+
+  // Beds an occupant takes in all: a party's members who haven't declined, a
+  // guest's own seats, one for the bride or the groom.
+  function bedsWanted(ref: OccupantRef): number {
+    if (ref.kind === "reserved") return 1;
+    if (ref.kind === "guest") return seatsOf(guestById[ref.id] || ({ invited_count: 1 } as Guest));
+    return (membersByParty[ref.id] || []).filter((m) => rsvpStatus(m) !== "declined").reduce((n, m) => n + seatsOf(m), 0);
+  }
+
+  // Beds an occupant still needs on one night, wherever they already are. A
+  // party's members housed on their own count against the party, and a guest
+  // whose party is housed that night needs nothing more.
+  function needOn(ref: OccupantRef, night: string): number {
+    const placed = placedOnNight(assignments, bookingById, ref, night, headcountOf);
+    if (ref.kind === "party") {
+      const ownBeds = (membersByParty[ref.id] || []).reduce(
+        (n, m) => n + placedOnNight(assignments, bookingById, { kind: "guest", id: m.id }, night, headcountOf),
+        0
+      );
+      return Math.max(bedsWanted(ref) - placed - ownBeds, 0);
+    }
+    if (ref.kind === "guest") {
+      const g = guestById[ref.id];
+      if (g?.party_id) {
+        const partyRef: OccupantRef = { kind: "party", id: g.party_id };
+        if (placedOnNight(assignments, bookingById, partyRef, night, headcountOf) >= bedsWanted(partyRef)) return 0;
+      }
+    }
+    return Math.max(bedsWanted(ref) - placed, 0);
+  }
+
+  // Everyone the room dialog offers: the couple, every party, every guest who
+  // hasn't declined.
+  const occupantOptions = useMemo<OccupantOption[]>(() => {
+    const out: OccupantOption[] = RESERVED_FOR.map((r) => ({
+      key: occupantKey({ kind: "reserved", id: r }),
+      ref: { kind: "reserved", id: r } as OccupantRef,
+      label: RESERVED_LABEL[r],
+      detail: "hold a room for the " + r,
+      group: "The couple" as const,
+    }));
+    [...parties]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .forEach((p) => {
+        const ref: OccupantRef = { kind: "party", id: p.id };
+        const n = bedsWanted(ref);
+        out.push({ key: occupantKey(ref), ref, label: p.name, detail: `${n} ${n === 1 ? "person" : "people"}`, group: "Parties" });
+      });
+    [...guests]
+      .filter((g) => rsvpStatus(g) !== "declined")
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .forEach((g) => {
+        const ref: OccupantRef = { kind: "guest", id: g.id };
+        const party = g.party_id ? partyById[g.party_id] : undefined;
+        const n = seatsOf(g);
+        out.push({
+          key: occupantKey(ref),
+          ref,
+          label: g.name,
+          detail: [`${n} ${n === 1 ? "person" : "people"}`, g.side ? `${g.side}'s side` : null, party ? `in ${party.name}` : null]
+            .filter(Boolean)
+            .join(" · "),
+          group: "Guests",
+        });
+      });
+    return out;
+    // bedsWanted reads membersByParty and guestById.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parties, guests, partyById, membersByParty, guestById]);
+
+  // Who asked for a room and is still without a bed on one night — confirmed,
+  // wants a room, and the night falls inside their ceremonies. A party is
+  // listed once, for the members who want that night.
+  function needingOnNight(night: string): NeedingBed[] {
+    const out: NeedingBed[] = [];
+    const wantByParty: Record<string, number> = {};
+    guests.forEach((g) => {
+      if (rsvpStatus(g) !== "confirmed" || g.accommodation_needed !== true || !neededDatesForGuest(g).includes(night)) return;
+      const own = placedOnNight(assignments, bookingById, { kind: "guest", id: g.id }, night, headcountOf);
+      const short = Math.max(seatsOf(g) - own, 0);
+      if (short === 0) return;
+      if (g.party_id) wantByParty[g.party_id] = (wantByParty[g.party_id] || 0) + short;
+      else out.push({ key: occupantKey({ kind: "guest", id: g.id }), label: g.name, people: short });
+    });
+    Object.entries(wantByParty).forEach(([partyId, want]) => {
+      const placed = placedOnNight(assignments, bookingById, { kind: "party", id: partyId }, night, headcountOf);
+      const short = Math.max(want - placed, 0);
+      if (short > 0) out.push({ key: occupantKey({ kind: "party", id: partyId }), label: partyById[partyId]?.name || "Party", people: short });
+    });
+    return out.sort((a, b) => b.people - a.people || a.label.localeCompare(b.label));
+  }
+
+  // Every night any booking covers, for the Rooms tab's night filter.
+  const bookedNights = useMemo(() => {
+    const s = new Set<string>();
+    bookings.forEach((b) => dateRangeISO(b.start_date, b.end_date).forEach((d) => s.add(d)));
+    return Array.from(s).sort();
+  }, [bookings]);
+
+  // Counted in room-nights: a room booked for three nights is three things to
+  // fill, and a room with someone in it on one of them is not a full room.
+  const roomTotals = useMemo(
+    () => roomNightTotals(bookings, occupancy, headcountOf, roomNight),
+    // headcountOf reads the party and guest maps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bookings, occupancy, roomNight, membersByParty, guestById]
+  );
 
   const totals = useMemo(() => {
     const roomsBooked = bookings.reduce((s, b) => s + (b.rooms_booked || 0), 0);
-    const assigned = assignments.length;
-    const unassigned = bookings.reduce((s, b) => {
-      const used = (assignmentsByBooking[b.id] || []).length;
-      return s + Math.max((b.rooms_booked || 0) - used, 0);
-    }, 0);
-    return { roomsBooked, assigned, unassigned, bookings: bookings.length };
-  }, [bookings, assignments, assignmentsByBooking]);
+    const all = roomNightTotals(bookings, occupancy, headcountOf);
+    // "Unassigned" for the Overview and its insight: rooms with nobody in them
+    // on any night of their booking.
+    return { roomsBooked, assigned: all.filled, unassigned: all.emptyRooms, bookings: bookings.length };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookings, occupancy, membersByParty, guestById]);
 
   // Money is tracked on vendors only. Every room booking is linked to an
   // accommodation vendor, so its cost is counted once there rather than on
@@ -2050,7 +2206,7 @@ export default function Home() {
           if (a.slot_number === null || a.slot_number === undefined) return;
           assigned += assignmentHeadcount(a);
         } else if (a.guest_id) {
-          assigned += guestById[a.guest_id]?.invited_count || 1;
+          assigned += headcountOf(a);
         }
       });
       return {
@@ -2554,122 +2710,20 @@ export default function Home() {
     await loadAll();
   }
 
-  // ---- room slots: assign a party to one numbered room within a booking ----
-  function openRoomSlots(bookingId: string) {
-    setSlotsModalBookingId(bookingId);
-    setSlotPickerOpenFor(null);
-    setSlotPickerPartyId("");
-  }
-
-  // Places a party starting at one room and spilling into the next free rooms
-  // of the same booking until everyone has a bed. A party of 5 against rooms
-  // of 3 takes this room fully and 2 beds in the next free one.
-  async function assignPartyToSlot(bookingId: string, slotNumber: number, partyId: string) {
-    if (!partyId) return;
-    const booking = bookingById[bookingId];
-    if (!booking) return;
-    setSavingSlot(true);
-    setLoadError(null);
-
-    const capacity = bookingCapacity(booking);
-    const slotMap = slotsByBooking[bookingId] || {};
-    const existing = slotMap[slotNumber];
-    const total = partyHeadcount(partyId);
-    let remaining = total - partyPlaced(partyId, existing?.id);
-
-    if (remaining <= 0) {
-      setSavingSlot(false);
-      setLoadError(`${partyById[partyId]?.name || "That party"} already has a bed for everyone.`);
-      return;
-    }
-
-    // this room first, then every other free room in ascending order
-    const take = Math.min(capacity, remaining);
-    remaining -= take;
-    const inserts: any[] = [];
-    if (existing) {
-      const { error } = await supabase
-        .from("room_assignments")
-        .update({ party_id: partyId, headcount: take })
-        .eq("id", existing.id);
-      if (error) {
-        setSavingSlot(false);
-        setLoadError(error.message);
-        return;
-      }
-    } else {
-      inserts.push({
-        room_booking_id: bookingId,
-        party_id: partyId,
-        slot_number: slotNumber,
-        assignment_date: null,
-        guest_id: null,
-        room_label: `Room ${slotNumber}`,
-        headcount: take,
-      });
-    }
-
-    for (let n = 1; n <= booking.rooms_booked && remaining > 0; n++) {
-      if (n === slotNumber || slotMap[n]) continue;
-      const spill = Math.min(capacity, remaining);
-      remaining -= spill;
-      inserts.push({
-        room_booking_id: bookingId,
-        party_id: partyId,
-        slot_number: n,
-        assignment_date: null,
-        guest_id: null,
-        room_label: `Room ${n}`,
-        headcount: spill,
-      });
-    }
-
-    if (inserts.length > 0) {
-      const { error } = await supabase.from("room_assignments").insert(inserts);
-      if (error) {
-        setSavingSlot(false);
-        setLoadError(error.message);
-        return;
-      }
-    }
-
-    setSavingSlot(false);
-    setSlotPickerOpenFor(null);
-    setSlotPickerPartyId("");
-    const name = partyById[partyId]?.name || "Party";
-    const roomsUsed = inserts.length + (existing ? 1 : 0);
-    if (remaining > 0) {
-      toast(
-        `${name}: ${total - remaining} of ${total} placed across ${roomsUsed} room${roomsUsed === 1 ? "" : "s"} — ${remaining} still need a bed, and this booking has no free rooms left.`
-      );
-    } else if (roomsUsed > 1) {
-      toast(`${name} (${total} people) placed across ${roomsUsed} rooms.`);
-    }
-    await loadAll();
+  // ---- rooms: one room open in RoomDialog ----
+  function openRoom(bookingId: string, slot: number, night: string | null, preselect?: string) {
+    setRoomDialog({ bookingId, slot, night, preselect });
   }
 
   // Who a room_assignments row is actually holding a bed for, for the
   // confirmation prompts below. A row points at either a guest or a whole party.
-  function occupantOf(assignmentId: string): string {
+  function occupantLabelOf(assignmentId: string): string {
     const a = assignments.find((row) => row.id === assignmentId);
     if (!a) return "this booking";
     const guest = a.guest_id ? guestById[a.guest_id] : null;
     if (guest) return guest.name;
     const party = a.party_id ? parties.find((p) => p.id === a.party_id) : null;
     return party ? `the ${party.name}` : "this booking";
-  }
-
-  async function clearSlot(assignmentId: string) {
-    // Freeing a bed is one click next to a row of other one-click actions, and
-    // nothing here is undoable — re-placing someone means finding the room and
-    // the guest again, and on a shared plan the next person to look may not know
-    // it happened at all.
-    if (!window.confirm(`Free this bed? ${occupantOf(assignmentId)} loses this room and goes back to needing one.`)) return;
-    setSavingSlot(true);
-    const { error } = await supabase.from("room_assignments").delete().eq("id", assignmentId);
-    setSavingSlot(false);
-    if (error) setLoadError(error.message);
-    else await loadAll();
   }
 
   // Creates an accommodation vendor named after the booking's hotel (reusing
@@ -2881,7 +2935,7 @@ export default function Home() {
   }
 
   async function removeAssignment(id: string) {
-    if (!window.confirm(`Remove ${occupantOf(id)} from this room? The bed is freed and they go back to needing one.`)) return;
+    if (!window.confirm(`Remove ${occupantLabelOf(id)} from this room? The bed is freed and they go back to needing one.`)) return;
     const { error } = await supabase.from("room_assignments").delete().eq("id", id);
     if (error) setLoadError(error.message);
     else await loadAll();
@@ -2908,14 +2962,11 @@ export default function Home() {
     });
   }
   function exportBookingsCSV() {
-    const header = ["Hotel", "Location", "Start", "End", "Nights", "Rooms booked", "Rooms filled", "Vendor", "Parties assigned"];
+    const header = ["Hotel", "Location", "Start", "End", "Nights", "Rooms booked", "Rooms with someone in", "Vendor", "Who's staying"];
     const rows = bookings.map((b) => {
       const hotel = hotelById[b.hotel_id];
-      const filled = slotsFilledCount(b.id);
-      const partyNames = Object.values(slotsByBooking[b.id] || {})
-        .map((a) => partyById[a.party_id || ""]?.name)
-        .filter(Boolean)
-        .join("; ");
+      const filled = roomsInUse(b.id);
+      const partyNames = Array.from(new Set((assignmentsByBooking[b.id] || []).map(occupantName))).join("; ");
       return [
         hotel?.name || "",
         hotel?.location || "",
@@ -3010,11 +3061,8 @@ export default function Home() {
     const rows = focusedGuests.map((g) => {
       const needed = neededDatesForGuest(g);
       const party = g.party_id ? partyById[g.party_id] : undefined;
-      const partySlot = party ? Object.values(slotsByBooking).flatMap((s) => Object.entries(s)).find(([, a]) => a.party_id === party.id) : undefined;
-      const ownAssignments = assignmentsByGuest[g.id] || [];
-      const roomLabel = partySlot
-        ? `${hotelById[bookingById[partySlot[1].room_booking_id]?.hotel_id || ""]?.name || "?"} — Room ${partySlot[0]}`
-        : ownAssignments.map((a) => `${hotelById[bookingById[a.room_booking_id]?.hotel_id || ""]?.name || "?"}${a.assignment_date ? " (" + a.assignment_date + ")" : ""}`).join("; ");
+      const partyRows = party ? assignments.filter((a) => a.party_id === party.id && a.slot_number != null) : [];
+      const roomLabel = [...partyRows, ...(assignmentsByGuest[g.id] || [])].map(roomStayLabel).join("; ");
       return [
         g.name,
         party?.name || "",
@@ -3589,10 +3637,21 @@ export default function Home() {
         {dataLoaded && tab === "rooms" && (
           <div key="rooms" className="fade-slide-up">
             <div className="stat-grid stat-grid-4">
-              <Tile label="Bookings" value={totals.bookings} />
-              <Tile label="Rooms booked" value={totals.roomsBooked} />
-              <Tile label="Rooms assigned" value={totals.assigned} />
-              <Tile label="Rooms unassigned" value={totals.unassigned} />
+              <Tile
+                label={roomNight ? `Rooms booked, ${weekdayNight(roomNight)}` : "Room-nights booked"}
+                value={roomTotals.roomNights}
+                icon={BedDouble}
+                title="Every room × every night it's booked for"
+              />
+              <Tile label="With someone in" value={roomTotals.filled} tone="success" icon={Users2} />
+              <Tile label="Empty" value={roomTotals.empty} tone={roomTotals.empty > 0 ? "warning" : "muted"} icon={DoorOpen} />
+              <Tile
+                label="Spare beds"
+                value={roomTotals.spareBeds}
+                tone="muted"
+                icon={UserPlus}
+                title="Free beds in rooms that already have someone — space to share"
+              />
             </div>
 
             <div style={{ ...card, marginBottom: 20 }}>
@@ -3600,10 +3659,10 @@ export default function Home() {
                 <SectionHeader
                   icon={MapIcon}
                   title="Room map"
-                  help="Every booked room drawn as a tile, hotel by hotel. Filled tiles show the party staying there — click one to assign, change or clear it."
+                  help="Every booked room, hotel by hotel. Pick a night to see exactly who sleeps where that night, or All nights for the whole picture — the bar under each room is its nights, filled or not. Click a room to put a party, a guest, or the bride or groom in it, for that night or the whole booking. A room with beds to spare can be shared."
                 />
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                  <SearchInput value={roomQuery} onChange={setRoomQuery} placeholder="Search hotel or party…" width={210} />
+                  <SearchInput value={roomQuery} onChange={setRoomQuery} placeholder="Search hotel or guest…" width={210} />
                   <div className="view-toggle">
                     <button
                       type="button"
@@ -3623,6 +3682,29 @@ export default function Home() {
                 </div>
               </div>
 
+              {bookedNights.length > 0 && (
+                <div className="night-chips" role="group" aria-label="Show rooms for">
+                  <button type="button" className={"chip-toggle" + (roomNight === null ? " active" : "")} aria-pressed={roomNight === null} onClick={() => setRoomNight(null)}>
+                    All nights
+                  </button>
+                  {bookedNights.map((n) => {
+                    const evs = timelineEvents.filter((e) => e.event_date === n).map((e) => e.name);
+                    return (
+                      <button
+                        key={n}
+                        type="button"
+                        className={"chip-toggle" + (roomNight === n ? " active" : "")}
+                        aria-pressed={roomNight === n}
+                        onClick={() => setRoomNight(n)}
+                        title={evs.length ? evs.join(", ") : undefined}
+                      >
+                        {weekdayNight(n)}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {bookings.length === 0 ? (
                 <p style={{ margin: "14px 0 0", fontSize: 13, color: "var(--color-text-muted)", display: "flex", gap: 8, alignItems: "flex-start" }}>
                   <Info size={15} style={{ marginTop: 1, flexShrink: 0 }} />
@@ -3631,119 +3713,21 @@ export default function Home() {
               ) : filteredRoomBookings.length === 0 ? (
                 <p style={{ margin: "14px 0 0", fontSize: 13, color: "var(--color-text-muted)", display: "flex", gap: 8, alignItems: "center" }}>
                   <Search size={15} />
-                  No hotel or party matches “{roomQuery}”.
+                  No hotel or guest matches “{roomQuery}”.
                 </p>
               ) : roomView === "map" ? (
-                <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 16 }}>
-                  {filteredRoomBookings.map((b) => {
-                    const hotel = hotelById[b.hotel_id];
-                    const slotMap = slotsByBooking[b.id] || {};
-                    const filled = Object.keys(slotMap).length;
-                    const isFull = b.rooms_booked > 0 && filled >= b.rooms_booked;
-                    const slotNumbers = Array.from({ length: b.rooms_booked }, (_, i) => i + 1);
-                    const cap = bookingCapacity(b);
-                    const link = hotel?.location ? mapsUrl(hotel.location) : null;
-                    return (
-                      <div key={b.id} className="floor-panel">
-                        <div className="floor-head">
-                          <HotelIcon size={17} color="var(--color-primary)" style={{ flexShrink: 0 }} />
-                          <div style={{ minWidth: 0, flex: 1 }}>
-                            <div style={{ fontWeight: 600, fontSize: 14, fontFamily: "var(--font-heading)" }}>{hotel?.name || "Hotel"}</div>
-                            <div style={{ fontSize: 11.5, color: "var(--color-text-faint)", display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", marginTop: 2 }}>
-                              <CalendarRange size={11} />
-                              {b.start_date} → {b.end_date}
-                              <span>·</span>
-                              <BedDouble size={11} />
-                              {cap} per room
-                              {hotel?.location && (
-                                <>
-                                  <span>·</span>
-                                  <MapPin size={11} />
-                                  <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{hotel.location}</span>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                          <span
-                            style={{
-                              padding: "3px 9px",
-                              borderRadius: 12,
-                              fontSize: 12,
-                              fontWeight: isFull ? 700 : 500,
-                              whiteSpace: "nowrap",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 4,
-                              background: isFull ? "var(--color-success-bg)" : b.rooms_booked > 0 ? "var(--color-warning-bg)" : "var(--color-surface-alt)",
-                              color: isFull ? "var(--color-success-fg)" : b.rooms_booked > 0 ? "var(--color-warning-fg)" : "var(--color-text-faint)",
-                            }}
-                          >
-                            {isFull ? <BadgeCheck size={12} /> : <BedDouble size={12} />}
-                            {filled}/{b.rooms_booked}
-                          </span>
-                          {link && (
-                            <a
-                              href={link}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="btn-anim"
-                              style={{ ...btnGhost, padding: "5px 10px", fontSize: 12, textDecoration: "none" }}
-                              title="Open this hotel on Google Maps"
-                            >
-                              <Navigation size={12} /> Map
-                            </a>
-                          )}
-                          <button type="button" className="btn-anim" style={{ ...btn, padding: "5px 10px", fontSize: 12 }} onClick={() => openRoomSlots(b.id)}>
-                            <DoorOpen size={12} /> Manage
-                          </button>
-                        </div>
-
-                        {b.rooms_booked === 0 ? (
-                          <p style={{ margin: "12px 0 0", fontSize: 12.5, color: "var(--color-text-faint)" }}>No rooms on this booking yet.</p>
-                        ) : (
-                          <div className="room-map-grid">
-                            {slotNumbers.map((n) => {
-                              const a = slotMap[n];
-                              const party = a ? partyById[a.party_id || ""] : undefined;
-                              const head = party ? partyContactGuest(party) : undefined;
-                              const inRoom = a ? assignmentHeadcount(a) : 0;
-                              return (
-                                <button
-                                  key={n}
-                                  type="button"
-                                  className={"room-map-tile btn-anim" + (party ? " filled" : "")}
-                                  onClick={() => openRoomSlots(b.id)}
-                                  title={party ? `Room ${n} — ${party.name}, ${inRoom} of ${cap} bed${cap === 1 ? "" : "s"} used` : `Room ${n} — empty, ${cap} bed${cap === 1 ? "" : "s"}, click to assign a party`}
-                                >
-                                  <span className="room-map-num">
-                                    <Hash size={9} />
-                                    {n}
-                                  </span>
-                                  {party ? (
-                                    <>
-                                      <Avatar name={party.name} seed={party.name + (head?.contact || "")} size={34} />
-                                      <span className="room-map-name">{party.name}</span>
-                                      <span className="room-map-sub">
-                                        <Users2 size={10} /> {inRoom}/{cap}
-                                        {head && <Crown size={10} />}
-                                      </span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <DoorOpen size={26} color="var(--color-text-faint)" />
-                                      <span className="room-map-sub">
-                                        <BedDouble size={10} /> {cap} free
-                                      </span>
-                                    </>
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                <div style={{ marginTop: 16 }}>
+                  <RoomBoard
+                    bookings={filteredRoomBookings}
+                    hotelById={hotelById}
+                    occ={occupancy}
+                    headcountOf={headcountOf}
+                    night={roomNight}
+                    occupantName={occupantName}
+                    onOpenRoom={(bookingId, slot, preselect) => openRoom(bookingId, slot, roomNight, preselect)}
+                    needing={roomNight ? needingOnNight(roomNight) : undefined}
+                    canEdit={canEdit}
+                  />
                 </div>
               ) : (
                 <>
@@ -3755,87 +3739,91 @@ export default function Home() {
                           <th style={th}>Where</th>
                           <th style={th}>Nights</th>
                           <th style={th}>Rooms</th>
-                          <th style={th}>Rooms filled</th>
+                          <th style={th}>{roomNight ? "In use that night" : "Room-nights filled"}</th>
                           <th style={th}>Who&rsquo;s staying</th>
                           <th style={th}></th>
                         </tr>
                       </thead>
                       <tbody>
-                        {pagedRoomBookings.pageItems.map((b) => {
-                          const hotel = hotelById[b.hotel_id];
-                          const slotMap = slotsByBooking[b.id] || {};
-                          const filled = Object.keys(slotMap).length;
-                          const isFull = b.rooms_booked > 0 && filled >= b.rooms_booked;
-                          const nights = dateRangeISO(b.start_date, b.end_date);
-                          const partyNames = Object.values(slotMap)
-                            .map((a) => partyById[a.party_id || ""]?.name)
-                            .filter(Boolean);
-                          return (
-                            <tr key={b.id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                              <td style={td}>
-                                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                                  <HotelIcon size={14} color="var(--color-primary)" />
-                                  {hotel?.name || "—"}
-                                </span>
-                              </td>
-                              <td style={td}>
-                                {hotel?.location ? (
-                                  <a
-                                    href={mapsUrl(hotel.location)}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 4 }}
-                                  >
-                                    <MapPin size={12} />
-                                    {hotel.location}
-                                  </a>
-                                ) : (
-                                  <span style={{ color: "var(--color-text-faint)" }}>no address set</span>
-                                )}
-                              </td>
-                              <td style={td}>
-                                <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                                  <CalendarRange size={13} color="var(--color-text-faint)" />
-                                  {b.start_date === b.end_date ? b.start_date : `${b.start_date} → ${b.end_date} (${nights.length})`}
-                                </span>
-                              </td>
-                              <td style={td}>{b.rooms_booked}</td>
-                              <td style={td}>
-                                <span
-                                  style={{
-                                    padding: "2px 8px",
-                                    borderRadius: 12,
-                                    fontSize: 12,
-                                    fontWeight: isFull ? 700 : 400,
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    gap: 4,
-                                    background: isFull ? "var(--color-success-bg)" : b.rooms_booked > 0 ? "var(--color-warning-bg)" : "var(--color-surface-alt)",
-                                    color: isFull ? "var(--color-success-fg)" : b.rooms_booked > 0 ? "var(--color-warning-fg)" : "var(--color-text-faint)",
-                                  }}
-                                >
-                                  {isFull && <CheckCircle2 size={12} />}
-                                  {filled}/{b.rooms_booked} {isFull ? "· Full" : ""}
-                                </span>
-                              </td>
-                              <td style={td}>
-                                {partyNames.length > 0 ? (
-                                  <span style={{ display: "inline-flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
-                                    <Users2 size={12} color="var(--color-text-faint)" />
-                                    {partyNames.join(", ")}
+                        {pagedRoomBookings.pageItems
+                          .filter((b) => !roomNight || bookingCovers(b, roomNight))
+                          .map((b) => {
+                            const hotel = hotelById[b.hotel_id];
+                            const nights = dateRangeISO(b.start_date, b.end_date);
+                            const t = roomNightTotals([b], occupancy, headcountOf, roomNight);
+                            const isFull = t.roomNights > 0 && t.empty === 0;
+                            const names = Array.from(
+                              new Set(
+                                Array.from({ length: b.rooms_booked }, (_, i) => i + 1).flatMap((slot) =>
+                                  rowsInRoom(occupancy, b.id, slot)
+                                    .filter((a) => !roomNight || assignmentCovers(a, b, roomNight))
+                                    .map(occupantName)
+                                )
+                              )
+                            );
+                            return (
+                              <tr key={b.id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
+                                <td style={td}>
+                                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                    <HotelIcon size={14} color="var(--color-primary)" />
+                                    {hotel?.name || "—"}
                                   </span>
-                                ) : (
-                                  <span style={{ color: "var(--color-text-faint)" }}>nobody yet</span>
-                                )}
-                              </td>
-                              <td style={td}>
-                                <button className="btn-anim" style={btn} onClick={() => openRoomSlots(b.id)}>
-                                  <DoorOpen size={13} /> Rooms
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
+                                </td>
+                                <td style={td}>
+                                  {hotel?.location ? (
+                                    <a
+                                      href={mapsUrl(hotel.location)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 4 }}
+                                    >
+                                      <MapPin size={12} />
+                                      {hotel.location}
+                                    </a>
+                                  ) : (
+                                    <span style={{ color: "var(--color-text-faint)" }}>no address set</span>
+                                  )}
+                                </td>
+                                <td style={td}>
+                                  <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                                    <CalendarRange size={13} color="var(--color-text-faint)" />
+                                    {describeNights(nights)} ({nights.length})
+                                  </span>
+                                </td>
+                                <td style={td}>
+                                  {b.rooms_booked} × {bookingCapacity(b)} beds
+                                </td>
+                                <td style={td}>
+                                  <span className="room-fill-badge" data-state={isFull ? "full" : t.filled > 0 ? "part" : "empty"}>
+                                    {isFull && <CheckCircle2 size={12} />}
+                                    {t.filled}/{t.roomNights}
+                                  </span>
+                                </td>
+                                <td style={td}>
+                                  {names.length > 0 ? (
+                                    <span style={{ display: "inline-flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+                                      <Users2 size={12} color="var(--color-text-faint)" />
+                                      {names.join(", ")}
+                                    </span>
+                                  ) : (
+                                    <span style={{ color: "var(--color-text-faint)" }}>nobody yet</span>
+                                  )}
+                                </td>
+                                <td style={td}>
+                                  <button
+                                    className="btn-anim"
+                                    style={btn}
+                                    onClick={() => {
+                                      setRoomView("map");
+                                      setRoomQuery(hotel?.name || "");
+                                    }}
+                                  >
+                                    <DoorOpen size={13} /> Rooms
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
                       </tbody>
                     </table>
                   </div>
@@ -3844,154 +3832,6 @@ export default function Home() {
               )}
             </div>
 
-            {(() => {
-              const slotsBooking = slotsModalBookingId ? bookingById[slotsModalBookingId] : undefined;
-              if (!slotsBooking) return null;
-              const hotel = hotelById[slotsBooking.hotel_id];
-              const slotMap = slotsByBooking[slotsBooking.id] || {};
-              const filled = Object.keys(slotMap).length;
-              const isFull = slotsBooking.rooms_booked > 0 && filled >= slotsBooking.rooms_booked;
-              const slotNumbers = Array.from({ length: slotsBooking.rooms_booked }, (_, i) => i + 1);
-              const capacity = bookingCapacity(slotsBooking);
-              return (
-                <Modal
-                  open={!!slotsModalBookingId}
-                  onClose={() => setSlotsModalBookingId(null)}
-                  title={`Rooms — ${hotel?.name || "Hotel"}`}
-                  icon={DoorOpen}
-                  maxWidth={720}
-                >
-                  <FormError message={formError} />
-                  <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", marginTop: 0, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    {slotsBooking.start_date} → {slotsBooking.end_date} · {capacity} bed{capacity === 1 ? "" : "s"} per room, for the whole stay. A party bigger than one room spills into the next free rooms.
-                    <span
-                      style={{
-                        padding: "2px 8px",
-                        borderRadius: 12,
-                        fontSize: 12,
-                        fontWeight: isFull ? 700 : 400,
-                        background: isFull ? "var(--color-success-bg)" : "var(--color-warning-bg)",
-                        color: isFull ? "var(--color-success-fg)" : "var(--color-warning-fg)",
-                      }}
-                    >
-                      {filled}/{slotsBooking.rooms_booked} {isFull ? "· Full" : "filled"}
-                    </span>
-                  </p>
-                  {parties.length === 0 && (
-                    <div style={{ ...card, background: "var(--color-accent-light)", border: "none", fontSize: 13, marginBottom: 14 }}>
-                      No parties yet — group guests into a party from the Guests tab first, then come back here to assign one to a room.
-                    </div>
-                  )}
-                  <div className="room-slot-grid">
-                    {slotNumbers.map((slotNumber) => {
-                      const a = slotMap[slotNumber];
-                      const party = a ? partyById[a.party_id || ""] : undefined;
-                      const waUrl = a ? partyWhatsAppUrl(a) : null;
-                      const picking = slotPickerOpenFor === slotNumber;
-                      return (
-                        <div key={slotNumber} className={"room-slot" + (party ? " filled" : " empty")}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                            {party ? <DoorClosed size={15} /> : <DoorOpen size={15} />}
-                            <strong style={{ fontSize: 13 }}>Room {slotNumber}</strong>
-                          </div>
-                          {party ? (
-                            <>
-                              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
-                                <Avatar name={party.name} seed={party.name + (partyContactGuest(party)?.contact || "")} size={28} />
-                                <div style={{ minWidth: 0 }}>
-                                  <div style={{ fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis" }}>{party.name}</div>
-                                  <div style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>
-                                    {assignmentHeadcount(a!)} of {partyHeadcount(party.id)} in this room · {capacity} bed{capacity === 1 ? "" : "s"}
-                                  </div>
-                                </div>
-                              </div>
-                              <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
-                                {waUrl && (
-                                  <a href={waUrl} target="_blank" rel="noreferrer" className="btn-anim" style={{ ...btnGhost, padding: "4px 8px", fontSize: 12, color: "var(--color-success-fg)", borderColor: "var(--color-success-fg)" }} title="Share room details on WhatsApp">
-                                    <MessageCircle size={12} /> WhatsApp
-                                  </a>
-                                )}
-                                {canEdit && (
-                                  <>
-                                    <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "4px 8px", fontSize: 12 }} onClick={() => { setSlotPickerOpenFor(slotNumber); setSlotPickerPartyId(a!.party_id || ""); }}>
-                                      Change
-                                    </button>
-                                    <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "4px 8px", fontSize: 12, color: "var(--color-danger-fg)", borderColor: "var(--color-danger-fg)" }} onClick={() => clearSlot(a!.id)} disabled={savingSlot}>
-                                      <Trash2 size={12} /> Clear
-                                    </button>
-                                  </>
-                                )}
-                              </div>
-                            </>
-                          ) : (
-                            <div style={{ marginTop: 8, fontSize: 12.5, color: "var(--color-text-faint)" }}>
-                              Empty · {capacity} bed{capacity === 1 ? "" : "s"}
-                            </div>
-                          )}
-                          {!canEdit ? null : picking ? (
-                            <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
-                              <select style={{ ...input, fontSize: 12, padding: "5px 8px" }} value={slotPickerPartyId} onChange={(e) => setSlotPickerPartyId(e.target.value)}>
-                                <option value="">— choose party —</option>
-                                {parties.map((p) => {
-                                  const size = partyHeadcount(p.id);
-                                  const placed = partyPlaced(p.id, a?.id);
-                                  const left = size - placed;
-                                  return (
-                                    <option key={p.id} value={p.id} disabled={left <= 0}>
-                                      {p.name} — {size} {size === 1 ? "person" : "people"}
-                                      {placed > 0 ? (left > 0 ? ` · ${left} still need a bed` : " · fully placed") : ""}
-                                    </option>
-                                  );
-                                })}
-                              </select>
-                              <button type="button" className="btn-anim" style={{ ...btn, padding: "5px 10px", fontSize: 12 }} disabled={!slotPickerPartyId || savingSlot} onClick={() => assignPartyToSlot(slotsBooking.id, slotNumber, slotPickerPartyId)}>
-                                {savingSlot ? <Loader2 size={12} className="spin" /> : <CheckCircle2 size={12} />} Save
-                              </button>
-                              <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "5px 10px", fontSize: 12 }} onClick={() => setSlotPickerOpenFor(null)}>
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            !party && (
-                              <button
-                                type="button"
-                                className="btn-anim"
-                                style={{ ...btn, marginTop: 10, padding: "5px 10px", fontSize: 12 }}
-                                onClick={() => {
-                                  setSlotPickerOpenFor(slotNumber);
-                                  setSlotPickerPartyId("");
-                                }}
-                                disabled={parties.length === 0}
-                              >
-                                <UserPlus size={12} /> Assign a party
-                              </button>
-                            )
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {(assignmentsByBooking[slotsBooking.id] || []).filter((a) => a.slot_number === null || a.slot_number === undefined).length > 0 && (
-                    <div style={{ marginTop: 18 }}>
-                      <SectionHeader icon={UserPlus} title="Individual guest assignments (legacy)" help="Made per-guest from the Guests tab, before rooms had numbered slots — still honored, shown here for reference." />
-                      <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 13 }}>
-                        {(assignmentsByBooking[slotsBooking.id] || [])
-                          .filter((a) => a.slot_number === null || a.slot_number === undefined)
-                          .map((a) => (
-                            <li key={a.id}>
-                              {guestById[a.guest_id || ""]?.name || "unknown"} — {a.assignment_date || "whole stay"}
-                              {a.room_label ? ` — ${a.room_label}` : ""}{" "}
-                              <button style={{ border: "none", background: "none", color: "var(--color-danger-fg)", cursor: "pointer", fontSize: 12, display: canEdit ? undefined : "none" }} onClick={() => removeAssignment(a.id)}>
-                                remove
-                              </button>
-                            </li>
-                          ))}
-                      </ul>
-                    </div>
-                  )}
-                </Modal>
-              );
-            })()}
             <ArrivalsPanel
               hotels={hotels}
               hotelIdsWithBookings={hotelIdsWithBookings}
@@ -5098,8 +4938,8 @@ export default function Home() {
                       const guestAssignments = assignmentsByGuest[g.id] || [];
                       const chosenBooking = gaBookingId ? bookingById[gaBookingId] : undefined;
                       const party = g.party_id ? partyById[g.party_id] : undefined;
-                      const partySlotAssignment = party ? assignments.find((a) => a.party_id === party.id && a.slot_number != null) : undefined;
-                      const partySlotBooking = partySlotAssignment ? bookingById[partySlotAssignment.room_booking_id] : undefined;
+                      // Every room the party holds — one per hotel, room and run of nights.
+                      const partySlotAssignments = party ? assignments.filter((a) => a.party_id === party.id && a.slot_number != null) : [];
                       const waUrl = guestWhatsAppUrl(g);
                       return (
                         <React.Fragment key={g.id}>
@@ -5251,28 +5091,26 @@ export default function Home() {
                                 : `${needed[0]} → ${needed[needed.length - 1]} (${needed.length} nights)`}
                             </td>
                             <td style={td}>
-                              {partySlotAssignment && partySlotBooking && (
-                                <div style={{ fontSize: 12, marginBottom: guestAssignments.length ? 4 : 0 }}>
-                                  {hotelById[partySlotBooking.hotel_id]?.name} — Room {partySlotAssignment.slot_number}
-                                  {(() => {
-                                    const pWaUrl = partyWhatsAppUrl(partySlotAssignment);
-                                    return pWaUrl ? (
+                              {partySlotAssignments.map((pa) => {
+                                const pWaUrl = partyWhatsAppUrl(pa);
+                                return (
+                                  <div key={pa.id} style={{ fontSize: 12, marginBottom: 4 }}>
+                                    {roomStayLabel(pa)}
+                                    {pWaUrl && (
                                       <a href={pWaUrl} target="_blank" rel="noreferrer" title="Share room details on WhatsApp" style={{ color: "var(--color-success-fg)", marginLeft: 6, display: "inline-flex", verticalAlign: "middle" }}>
                                         <MessageCircle size={12} />
                                       </a>
-                                    ) : null;
-                                  })()}
-                                </div>
-                              )}
+                                    )}
+                                  </div>
+                                );
+                              })}
                               {guestAssignments.length > 0 && (
                                 <ul style={{ margin: 0, paddingLeft: 14, fontSize: 12 }}>
                                   {guestAssignments.map((a) => {
-                                    const b = bookingById[a.room_booking_id];
-                                    const hotelName = b ? hotelById[b.hotel_id]?.name || "?" : "?";
                                     const legacyWaUrl = assignmentWhatsAppUrl(a);
                                     return (
                                       <li key={a.id}>
-                                        {hotelName} — {a.assignment_date || "whole stay"}{" "}
+                                        {roomStayLabel(a)}{" "}
                                         {legacyWaUrl && (
                                           <a
                                             href={legacyWaUrl}
@@ -5297,7 +5135,7 @@ export default function Home() {
                                   })}
                                 </ul>
                               )}
-                              {!partySlotAssignment && guestAssignments.length === 0 && <span style={{ color: "var(--color-text-faint)" }}>—</span>}
+                              {partySlotAssignments.length === 0 && guestAssignments.length === 0 && <span style={{ color: "var(--color-text-faint)" }}>—</span>}
                             </td>
                             <td style={td}>{g.plate_preference || "—"}</td>
                             <td style={td}>
@@ -5896,7 +5734,7 @@ export default function Home() {
                       const vendor = vendorById[b.vendor_id || ""];
                       const nights = dateRangeISO(b.start_date, b.end_date);
                       const hotel = hotelById[b.hotel_id];
-                      const filled = slotsFilledCount(b.id);
+                      const filled = roomsInUse(b.id);
                       const isFull = b.rooms_booked > 0 && filled >= b.rooms_booked;
                       return (
                         <tr key={b.id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
@@ -6018,7 +5856,9 @@ export default function Home() {
                                 style={btn}
                                 onClick={() => {
                                   setTab("rooms");
-                                  openRoomSlots(b.id);
+                                  setRoomView("map");
+                                  setRoomNight(null);
+                                  setRoomQuery(hotel?.name || "");
                                 }}
                                 title="Open this booking's room map"
                               >
@@ -6396,6 +6236,75 @@ export default function Home() {
             hotelById={hotelById}
             eventDateById={eventDateById}
             assignedCountForBookingOnDate={assignedCountForBookingOnDate}
+            openNight={calendarNight}
+            onOpenNight={(d) => setCalendarNight((cur) => (cur === d ? null : d))}
+          />
+        )}
+
+        {dataLoaded && tab === "calendar" && calendarNight && (() => {
+          const i = calendarDates.indexOf(calendarNight);
+          const prev = i > 0 ? calendarDates[i - 1] : null;
+          const next = i >= 0 && i < calendarDates.length - 1 ? calendarDates[i + 1] : null;
+          const t = roomNightTotals(bookings, occupancy, headcountOf, calendarNight);
+          const evs = timelineEvents.filter((e) => e.event_date === calendarNight).map((e) => e.name);
+          return (
+            <div key={"night-" + calendarNight} className="fade-slide-up" style={{ ...card, marginTop: 16 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
+                <SectionHeader
+                  icon={BedDouble}
+                  title={`Rooms on ${weekdayNight(calendarNight)}`}
+                  help="Every hotel and room booked for this night, and who sleeps in each. Click a room to put someone in it for this night only or for the whole booking."
+                />
+                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "5px 10px", fontSize: 12 }} disabled={!prev} onClick={() => prev && setCalendarNight(prev)} aria-label="Previous night">
+                    <ChevronLeft size={13} />
+                  </button>
+                  <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "5px 10px", fontSize: 12 }} disabled={!next} onClick={() => next && setCalendarNight(next)} aria-label="Next night">
+                    <ChevronRight size={13} />
+                  </button>
+                  <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "5px 10px", fontSize: 12 }} onClick={() => setCalendarNight(null)} aria-label="Close this night">
+                    <X size={13} />
+                  </button>
+                </div>
+              </div>
+              <p style={{ margin: "6px 0 14px", fontSize: 12.5, color: "var(--color-text-muted)" }}>
+                {evs.length > 0 && <strong style={{ color: "var(--color-primary)" }}>{evs.join(", ")} · </strong>}
+                {t.roomNights} room{t.roomNights === 1 ? "" : "s"} booked · {t.filled} in use · {t.empty} empty · {t.spareBeds} spare bed{t.spareBeds === 1 ? "" : "s"} in shared rooms
+              </p>
+              <RoomBoard
+                bookings={bookings}
+                hotelById={hotelById}
+                occ={occupancy}
+                headcountOf={headcountOf}
+                night={calendarNight}
+                occupantName={occupantName}
+                onOpenRoom={(bookingId, slot, preselect) => openRoom(bookingId, slot, calendarNight, preselect)}
+                needing={needingOnNight(calendarNight)}
+                canEdit={canEdit}
+              />
+            </div>
+          );
+        })()}
+
+        {roomDialog && bookingById[roomDialog.bookingId] && (
+          <RoomDialog
+            open
+            onClose={() => setRoomDialog(null)}
+            booking={bookingById[roomDialog.bookingId]}
+            hotel={hotelById[bookingById[roomDialog.bookingId].hotel_id]}
+            slot={roomDialog.slot}
+            night={roomDialog.night}
+            preselect={roomDialog.preselect}
+            occ={occupancy}
+            headcountOf={headcountOf}
+            occupantName={occupantName}
+            options={occupantOptions}
+            needOn={needOn}
+            canEdit={canEdit && online}
+            whatsAppUrlFor={roomWhatsAppUrl}
+            onChanged={loadAll}
+            onToast={toast}
+            describeError={describeSaveError}
           />
         )}
 

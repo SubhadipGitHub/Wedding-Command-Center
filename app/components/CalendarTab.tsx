@@ -1,7 +1,8 @@
 "use client";
 
 // The Calendar tab: the room-booking grid, and beds wanted against beds held,
-// night by night.
+// night by night. Every night is clickable: the page opens that night's rooms,
+// across every hotel, underneath (RoomBoard).
 //
 // Moved out of app/page.tsx as it was. It only draws what the page has
 // already derived — the date axis, the per-night bed counts, the bookings —
@@ -34,6 +35,8 @@ export default function CalendarTab({
   hotelById,
   eventDateById,
   assignedCountForBookingOnDate,
+  openNight,
+  onOpenNight,
 }: {
   view: CalendarView;
   onViewChange: (view: CalendarView) => void;
@@ -45,7 +48,25 @@ export default function CalendarTab({
   /** Ceremony slug → its date. */
   eventDateById: Record<string, string>;
   assignedCountForBookingOnDate: (bookingId: string, date: string) => number;
+  /** The night currently open below the grid, if any. */
+  openNight: string | null;
+  onOpenNight: (date: string) => void;
 }) {
+  // A date heading that opens the night's rooms.
+  const nightHead = (date: string, events: string[]) => (
+    <button
+      key={date}
+      type="button"
+      className={"calendar-night-btn" + (openNight === date ? " active" : "")}
+      aria-pressed={openNight === date}
+      onClick={() => onOpenNight(date)}
+      title={`Open every hotel and room for ${date}`}
+    >
+      {date.slice(5)}
+      {events.length > 0 && <div style={{ fontSize: 10, color: "var(--color-primary)" }}>{events.join(", ")}</div>}
+    </button>
+  );
+
   return (
     <div key="calendar" className="fade-slide-up" style={card}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
@@ -54,8 +75,8 @@ export default function CalendarTab({
           title={view === "bookings" ? "Calendar — room bookings" : "Calendar — beds by night"}
           help={
             view === "bookings"
-              ? "Each row is a booking; shaded cells are the nights it covers. Cell text is rooms assigned / rooms booked. Color follows payment status (green = paid, amber = partial, red = pending)."
-              : "Beds wanted against beds already held, one column per night. Wanted counts confirmed guests who asked for a room, on every night their invited ceremonies span. Held counts the people actually assigned to a room that night — a whole-stay assignment covers every night of its booking."
+              ? "Each row is a booking; shaded cells are the nights it covers. Cell text is rooms in use / rooms booked. Color follows payment status (green = paid, amber = partial, red = pending). Click a date or a cell to open that night's rooms."
+              : "Beds wanted against beds already held, one column per night. Wanted counts confirmed guests who asked for a room, on every night their invited ceremonies span. Held counts the people actually assigned to a room that night — a whole-stay assignment covers every night of its booking. Click a date to open that night's rooms."
           }
         />
         <div className="view-toggle">
@@ -91,12 +112,7 @@ export default function CalendarTab({
               }}
             >
               <div />
-              {bedsByNight.map((d) => (
-                <div key={d.date} style={{ fontSize: 11, color: "var(--color-text-muted)", textAlign: "center", padding: "4px 0" }}>
-                  {d.date.slice(5)}
-                  {d.events.length > 0 && <div style={{ fontSize: 10, color: "var(--color-primary)" }}>{d.events.join(", ")}</div>}
-                </div>
-              ))}
+              {bedsByNight.map((d) => nightHead(d.date, d.events))}
 
               <div style={{ fontSize: 13, padding: "6px 4px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
                 <strong>Beds wanted</strong>
@@ -178,12 +194,7 @@ export default function CalendarTab({
               const evNames = Object.entries(eventDateById)
                 .filter(([, v]) => v === d)
                 .map(([k]) => k);
-              return (
-                <div key={d} style={{ fontSize: 11, color: "var(--color-text-muted)", textAlign: "center", padding: "4px 0" }}>
-                  {d.slice(5)}
-                  {evNames.length > 0 && <div style={{ fontSize: 10, color: "var(--color-primary)" }}>{evNames.join(", ")}</div>}
-                </div>
-              );
+              return nightHead(d, evNames);
             })}
             {bookings.map((b) => (
               <React.Fragment key={b.id}>
@@ -194,21 +205,27 @@ export default function CalendarTab({
                 {calendarDates.map((d) => {
                   const inRange = d >= b.start_date && d <= b.end_date;
                   const assignedCount = inRange ? assignedCountForBookingOnDate(b.id, d) : 0;
+                  const cellStyle: React.CSSProperties = {
+                    background: inRange ? paymentBg(b.payment_status) : "transparent",
+                    color: inRange ? paymentFg(b.payment_status) : "var(--color-text-faint)",
+                    borderRadius: 4,
+                    fontSize: 11,
+                    textAlign: "center",
+                    padding: "8px 0",
+                    transition: "background var(--transition-fast)",
+                  };
+                  if (!inRange) return <div key={d} style={cellStyle} />;
                   return (
-                    <div
+                    <button
                       key={d}
-                      style={{
-                        background: inRange ? paymentBg(b.payment_status) : "transparent",
-                        color: inRange ? paymentFg(b.payment_status) : "var(--color-text-faint)",
-                        borderRadius: 4,
-                        fontSize: 11,
-                        textAlign: "center",
-                        padding: "8px 0",
-                        transition: "background var(--transition-fast)",
-                      }}
+                      type="button"
+                      className="calendar-cell-btn"
+                      style={cellStyle}
+                      onClick={() => onOpenNight(d)}
+                      aria-label={`${hotelById[b.hotel_id]?.name || "Booking"}, ${d}: ${assignedCount} of ${b.rooms_booked} rooms in use. Open this night's rooms.`}
                     >
-                      {inRange ? `${assignedCount}/${b.rooms_booked}` : ""}
-                    </div>
+                      {`${assignedCount}/${b.rooms_booked}`}
+                    </button>
                   );
                 })}
               </React.Fragment>
