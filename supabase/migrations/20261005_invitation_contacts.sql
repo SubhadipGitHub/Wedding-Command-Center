@@ -150,6 +150,6 @@ grant execute on function public.rsvp_invitation(uuid) to anon, authenticated;
 
 -- Used only by the check constraint, which runs as whoever saves the event.
 revoke all on function public.invite_contacts_valid(jsonb) from public, anon;
-grant execute on function public.invite_contacts_valid(jsonb) to authenticated;
+grant execute on function public.invite_contacts_valid(jsonb) to authenticated, service_role;
 
 commit;
