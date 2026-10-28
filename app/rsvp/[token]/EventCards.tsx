@@ -463,3 +463,76 @@ export default function EventCards({
     </div>
   );
 }
+
+/** "Thu 10 Dec" — a ceremony's date in a list, where the year is never in doubt. */
+function shortEventDate(iso: string | null) {
+  const d = parseDate(iso);
+  if (!d) return null;
+  return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+}
+
+// The ceremonies as a plain tick list, for the reply itself. The painted
+// carousel above is lovely to look at and slow to operate — one card per
+// swipe, a "Count me in" on each — so the form asks the question here, with
+// every ceremony on screen at once, and the paintings come back on the
+// guest's summary once they've replied.
+export function CeremonyChecklist({
+  events,
+  selected,
+  onToggle,
+}: {
+  events: EventRow[];
+  selected: string[];
+  onToggle: (eventId: string) => void;
+}) {
+  if (events.length === 0) return null;
+  const chosen = events.filter((e) => selected.includes(e.event_id)).length;
+  const unticked = events.length - chosen;
+
+  return (
+    <div className="ceremony-list">
+      <ul role="list">
+        {events.map((e) => {
+          const on = selected.includes(e.event_id);
+          const when = [shortEventDate(e.event_date), formatTimeRange(e.start_time, e.end_time)].filter(Boolean).join(" · ");
+          return (
+            <li key={e.event_id}>
+              <label className={`ceremony-row${on ? " is-on" : ""}`}>
+                <input
+                  type="checkbox"
+                  className="checkbox-input"
+                  checked={on}
+                  onChange={() => onToggle(e.event_id)}
+                />
+                <span className="ceremony-row-text">
+                  <span className="ceremony-row-name">{e.name}</span>
+                  {(when || e.venue_name) && (
+                    <span className="ceremony-row-meta">{[when, e.venue_name].filter(Boolean).join(" · ")}</span>
+                  )}
+                </span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="ceremony-list-foot" aria-live="polite">
+        <span>
+          {chosen} of {events.length} selected
+        </span>
+        {unticked > 0 && events.length > 1 && (
+          <button
+            type="button"
+            className="ceremony-list-all"
+            onClick={() =>
+              events.forEach((e) => {
+                if (!selected.includes(e.event_id)) onToggle(e.event_id);
+              })
+            }
+          >
+            <CheckCheck size={15} aria-hidden /> I&apos;ll be at all of them
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

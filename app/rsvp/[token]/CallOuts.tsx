@@ -81,10 +81,10 @@ export type CabCallOut = {
 };
 
 /** "2026-11-20" → "Friday 20 November". Midday, so no time zone moves the day. */
-export function formatReplyBy(iso: string): string | null {
+export function formatReplyBy(iso: string, short = false): string | null {
   const d = new Date(`${iso}T12:00:00`);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
+  return d.toLocaleDateString("en-IN", short ? { day: "numeric", month: "long" } : { weekday: "long", day: "numeric", month: "long" });
 }
 
 function replyByPassed(iso: string | null): boolean {
@@ -143,8 +143,24 @@ export function QuickBar({
   hasContacts: boolean;
   onOpenSheet: () => void;
 }) {
-  if (!primary && !hasContacts) return null;
+  if (!primary && !hasContacts && !replyHint) return null;
   const Icon = primary?.icon === "cab" ? Car : PenLine;
+
+  // Nothing to press but "Call us" — the reply form is right below — so the
+  // row is the reply-by line with a small Call us beside it.
+  if (!primary) {
+    return (
+      <div className="invite-quickbar invite-quickbar--line" data-actionbar-hide>
+        {replyHint && <p className="invite-quickbar-hint">{replyHint}</p>}
+        {hasContacts && (
+          <button type="button" className="invite-quick-help is-compact" onClick={onOpenSheet} aria-haspopup="dialog">
+            <Phone size={16} aria-hidden /> Call us
+          </button>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="invite-quickbar" data-actionbar-hide>
       <div className="invite-quickbar-row">
@@ -169,9 +185,13 @@ export function QuickBar({
   );
 }
 
-/** "Please reply by …" for the line under the quick bar, or null. */
+/** "Please reply by 25 November." for the quick bar's line, or null. Without
+ *  the weekday, so it fits beside Call us on a phone; the sheet has it in full. */
 export function replyHintFor(state: ReplyState, replyBy: string | null): string | null {
-  return state === "todo" ? replyCopy(state, replyBy, true).sub : null;
+  if (state !== "todo") return null;
+  const by = replyBy ? formatReplyBy(replyBy, true) : null;
+  if (!by) return "Let us know either way.";
+  return replyByPassed(replyBy) ? "There's still time to reply." : `Please reply by ${by}.`;
 }
 
 // Everything, in one place: the reply, the cab, and the people to ring.

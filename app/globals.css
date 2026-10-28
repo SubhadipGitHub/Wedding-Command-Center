@@ -5696,6 +5696,29 @@ video {
   font-size: 13px;
   color: var(--color-text-muted);
 }
+.invite-quickbar--line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px 10px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+}
+.invite-quickbar--line .invite-quickbar-hint {
+  margin: 0;
+  text-align: left;
+  font-size: 14px;
+  color: var(--color-text);
+}
+.invite-quick-help.is-compact {
+  min-height: 44px;
+  margin-left: auto;
+  padding: 0 14px;
+  font-size: 14.5px;
+  background: var(--color-surface);
+}
 .invite-callout-live {
   display: inline-block;
   width: 8px;
@@ -5975,13 +5998,174 @@ video {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
-.invite-add-note {
+/* ---- the reply, one question at a time (ReplyStep.tsx) ---- */
+.reply-step-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.reply-step-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--color-border);
+  overflow: hidden;
+}
+.reply-step-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--gradient-primary);
+  transition: width var(--transition-base);
+}
+.reply-step-title {
+  margin: 0 0 6px;
+  font-family: var(--font-heading);
+  font-size: clamp(20px, 5.4vw, 24px);
+  line-height: 1.25;
+  outline: none;
+}
+.reply-step-hint {
+  margin: 0 0 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+.reply-step-body {
+  margin-top: 14px;
+}
+.reply-step-summary {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+.reply-step-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+}
+.reply-step-back,
+.reply-step-next {
+  min-height: 50px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  font-size: 15.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.reply-step-back {
+  flex: 0 0 auto;
+  padding: 0 18px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+.reply-step-next {
+  flex: 1;
+  padding: 0 18px;
+  border: none;
+  background: var(--gradient-primary);
+  color: var(--color-on-primary);
+}
+.reply-step-next:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.reply-step-back:focus-visible,
+.reply-step-next:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+/* On a laptop the buttons don't need the whole width of the card. */
+@media (min-width: 861px) {
+  .reply-step-actions {
+    justify-content: flex-end;
+  }
+  .reply-step-next {
+    flex: 0 0 auto;
+    min-width: 220px;
+  }
+  .reply-step-back + .reply-step-next {
+    margin-left: 0;
+  }
+  .reply-step-actions:has(.reply-step-back) {
+    justify-content: space-between;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reply-step-bar > span {
+    transition: none;
+  }
+}
+
+/* ---- the ceremonies as a tick list (CeremonyChecklist) ---- */
+.ceremony-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.ceremony-list li + li {
+  border-top: 1px solid var(--color-border);
+}
+.ceremony-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 14px;
+  cursor: pointer;
+  background: var(--color-surface);
+  transition: background var(--transition-fast);
+}
+.ceremony-row.is-on {
+  background: var(--color-accent-light);
+}
+.ceremony-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ceremony-row-name {
+  font-size: 15.5px;
+  font-weight: 600;
+}
+.ceremony-row-meta {
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+.ceremony-list-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 10px 0 18px;
+  font-size: 13.5px;
+  color: var(--color-text-muted);
+}
+.ceremony-list-all {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-height: 44px;
-  margin: -6px 0 12px;
-  padding: 0 2px;
+  padding: 0 4px;
   border: none;
   background: none;
   color: var(--color-primary);
@@ -5990,6 +6174,101 @@ video {
   font-weight: 600;
   cursor: pointer;
 }
+
+/* ---- "More from us": the gallery and quiz, folded ---- */
+.invite-more {
+  margin-top: 26px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+}
+.invite-more > summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-height: 56px;
+  padding: 16px 44px 16px 16px;
+  position: relative;
+  cursor: pointer;
+  list-style: none;
+}
+.invite-more > summary::-webkit-details-marker {
+  display: none;
+}
+.invite-more > summary::after {
+  content: "";
+  position: absolute;
+  right: 18px;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border-right: 2px solid var(--color-primary);
+  border-bottom: 2px solid var(--color-primary);
+  transform: translateY(-70%) rotate(45deg);
+  transition: transform var(--transition-fast);
+}
+.invite-more[open] > summary::after {
+  transform: translateY(-30%) rotate(-135deg);
+}
+.invite-more > summary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-md);
+}
+.invite-more-title {
+  font-family: var(--font-heading);
+  font-size: 18px;
+}
+.invite-more-sub {
+  font-size: 13.5px;
+  color: var(--color-text-muted);
+}
+.invite-more[open] {
+  background: var(--color-surface);
+}
+.invite-more[open] > :not(summary) {
+  margin-left: 14px;
+  margin-right: 14px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .invite-more > summary::after {
+    transition: none;
+  }
+}
+
+/* ---- a shorter hero on a phone ----
+   Enough of the photo and the names to feel like an invitation, short enough
+   that the Reply button is on the first screen even on a small phone. */
+@media (max-width: 480px) {
+  .invite-hero {
+    min-height: 300px;
+  }
+  .invite-hero-content {
+    padding: 56px 16px 28px;
+  }
+  .invite-hero-names {
+    font-size: clamp(40px, 12vw, 70px);
+  }
+  .invite-hero-tagline {
+    font-size: 13.5px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .invite-countdown {
+    margin-top: 12px;
+  }
+  .invite-countdown-cell {
+    min-width: 52px;
+    padding: 5px 6px 4px;
+  }
+  .invite-countdown-num {
+    font-size: 18px;
+  }
+}
+
 .invite-personal-note {
   margin: 26px 0 0;
   text-align: center;

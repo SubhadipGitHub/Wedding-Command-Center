@@ -815,11 +815,12 @@ The page is an invitation first and a form second, and it is dressed for a Benga
 2. **The hero** — the couple's photo with a slow drift, their names in the script face (`Pinyon Script`, self-hosted via `app/rsvp/[token]/fonts.ts`, loaded only on this page), the date line, a tagline and a live countdown to the first ceremony, over drifting marigold, rose and rajanigandha petals, mango leaves and rice, with Prajapati butterflies crossing it.
    - **Shubho Drishti:** the first time a guest opens their link in a session, two paan leaves cover the photo while the scroll is up, then part to show the couple. This happens straight away when the scroll is switched off, and never under reduced motion (`ShubhoDrishti.tsx`).
    - **No photo:** the hero falls back to the painted Shubho Drishti scene, then to the old gradient.
-3. **The guest's card** (a painted vignette per category, in an oval), then **the ceremonies in one swipeable frame** rather than a vertical list.
+3. **The guest's greeting** (a painted vignette per category, as a small oval beside "Dear {name}"). Once they've replied, **the ceremonies in one swipeable frame** rather than a vertical list.
    - Each card has a painted scene of its ceremony, a laal-paar band along the top and the date on a shola rosette.
    - The art recognises Ashirbad, Aiburobhat, Gaye Holud/Haldi, Mehendi, Sangeet, Biye/Wedding, Bou Bhaat and Reception, by slug or by name.
-   - Native CSS scroll-snap, with arrows, dots and ←/→. The dots are marigolds that bloom on every ceremony the guest has said yes to, and a line counts them, so a ceremony off screen is never silently missed. *I'll be at all of them* ticks the rest.
-4. **The reply.** Sending a yes throws a shower of marigold petals, white petals and rice over the screen, and shows the couple's thank-you painting. Then **Our moments** — a swipeable photo gallery that opens full screen — and **How well do you know us?**, the couple's quiz.
+   - Native CSS scroll-snap, with arrows, dots and ←/→. The dots are marigolds that bloom on every ceremony the guest has said yes to.
+   - The form itself doesn't use the carousel. It asks the same question as a plain tick list (see below).
+4. **The reply.** Sending a yes throws a shower of marigold petals, white petals and rice over the screen, and shows the couple's thank-you painting. After that comes **More from us**, a single folded section. Inside it are **Our moments**, a swipeable photo gallery that opens full screen, and **How well do you know us?**, the couple's quiz. It only appears once the guest has replied, is closed until they open it, and names only what the family has added.
 5. A floating **music** button, when the wedding has a track. Nothing plays until the guest taps the scroll (the gesture browsers require); a guest who turns it off stays off on that browser. It pauses when the tab is hidden.
 
 All of it is set per wedding under **Invitation** in the deck: names, date line, tagline, hero photo (plus an optional different photo per guest category), the scroll on/off, the music, the gallery and the quiz. Every piece is optional and each section simply isn't shown until it has something in it. Media is **pasted links only** — no uploads. Drive and Dropbox share links are converted to direct ones as you paste; Google Photos album links can't be (they're a page of photos, not a picture) and the field says so.
@@ -844,7 +845,17 @@ The settings for all of this live under **Invitation → What guests can do** (`
 
 **Closing replies is enforced in the database.** With the switch off, `rsvp_submit` refuses every reply, and the guest page shows what the guest told you plus who to call, with no form. The *reply by* date is only a reminder, and the switch is the one gate. A database without `20261004_invitation_callouts.sql` shows the page exactly as before, minus the call tile. The list of contacts is `events.invite_contacts` from `20261005_invitation_contacts.sql`, which filled it once from 20261004's single contact and cab-desk number. Those older columns are no longer read.
 
-The form itself asks *Will you be joining us?* first. The ceremonies, headcount and meal only appear after a yes. Headcount and meal are tap-to-choose chips rather than dropdowns, and the note for the family sits behind *Add a note* until it's wanted.
+The reply asks one question at a time (`ReplyStep.tsx`), with *Step 2 of 4*, a progress line and Back/Next:
+
+1. *Will you be joining us?* Picking an answer moves on.
+2. *Which ceremonies can you make?* A tick list of names, dates, times and venues (`CeremonyChecklist`), with *I'll be at all of them*. This step is skipped when there's only one ceremony.
+3. *How many of you, and what would you like to eat?* Tap-to-choose chips.
+4. *Do you need somewhere to stay?* This step appears only for guests marked as travelling in. Next stays disabled while the dates don't make sense.
+5. *Anything else?* A one-line summary of what they're sending, the note for the family, and **Send my reply**.
+
+A decline is just steps 1 and 5. Back keeps every answer. Enter in a field moves to the next step and never sends early. Focus moves to each new question for screen readers.
+
+On a phone (≤480px) the hero is shorter, so the reply starts on the first screen even on an iPhone SE.
 
 ### Invitation art
 
