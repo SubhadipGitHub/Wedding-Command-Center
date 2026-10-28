@@ -965,7 +965,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260930_rsvp_reminders.sql` | 2026-09-26 |
 | `20261001_unaccepted_trip_escalation.sql` | 2026-09-26 |
 | `20261002_hotel_arrivals.sql` | 2026-09-26 |
-| `20261003_shared_rooms_by_night.sql` | not yet applied |
+| `20261003_shared_rooms_by_night.sql` | 2026-10-28 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -1229,8 +1229,11 @@ occupant per room per night. In its place is `room_assignments_check_beds()`, a 
 taking a room over `room_capacity` on any night it covers, a night outside its booking, or a room number
 past `rooms_booked`. It locks the booking row first, so two editors can't both take the last bed. It also
 adds `room_assignments.reserved_for` (`'bride'` | `'groom'`, with no guest or party). Existing rows are
-untouched. Until it is applied the deck still works for one occupant per room per night. A shared room or
-a hold for the couple is refused with a message naming this file.
+untouched. Applied 2026-10-28, with the old index confirmed gone, the trigger and function not executable by
+`anon` or `authenticated`, and all 15 existing assignments intact. The Supabase security and performance
+advisors showed nothing new from it; the new `room_assignments_booking_slot_idx` is reported as unused,
+which is expected until the table grows. Before the migration the deck refused a shared room or a hold for
+the couple with a message naming this file.
 
 **On the time zone.** 20260913 wrote `Asia/Calcutta`. That is a deprecated backward-compatibility link,
 and a trimmed `tzdata` build can omit it entirely — at which point Postgres raises *time zone not
