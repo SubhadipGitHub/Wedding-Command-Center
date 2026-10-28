@@ -123,3 +123,12 @@ export function filterRows<T>(rows: T[], query: string, fields: (row: T) => (str
     return terms.every((t) => hay.includes(t));
   });
 }
+
+// A hotel/vendor "location" is free text — sometimes already a map URL that
+// someone pasted, more often an address. Either way this turns it into
+// something clickable.
+export function mapsUrl(location: string): string {
+  const t = location.trim();
+  if (/^https?:\/\//i.test(t)) return t;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(t)}`;
+}

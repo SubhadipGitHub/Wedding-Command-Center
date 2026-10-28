@@ -76,6 +76,8 @@ Two things the server tells us that the app surfaces:
 - `lib/supabaseClient.ts` — Supabase client setup
 - `lib/types.ts` — the row shapes the deck loads (`Guest`, `Vendor`, `RoomBooking`, `Assignment`, `TimelineEvent`, …) and the vocabularies that come with them, so the counting modules and the components can share them without importing a component
 - `lib/guests.ts` — **one** definition of how guests, beds, rooms and plates are counted: `computeGuestTotals` behind every tile on both the Guests tab and the Overview, `makeRoomPlacement` behind every "does this person have a bed" question, plus `pickRoomCapacity` and `roomsFor`
+- `lib/rooms.ts` — who is in which room on which night (`buildOccupancy`), how many beds an occupant already has on a night anywhere (`placedOnNight`), and where someone new goes (`planPlacement`) — see "Rooms by night"
+- `app/components/RoomBoard.tsx` — the room map (all nights or one night), shared by the Rooms tab and the Calendar's night view, and `RoomDialog`, where a room is filled
 - `lib/insights.ts` — the Overview's standing checks (`buildInsights`), the readiness score derived from them, the per-ceremony breakdown, the reply-rate projection and the per-unit money figures. Pure functions: no React, no network, no writes
 - `lib/dates.ts` — ISO date arithmetic on `YYYY-MM-DD` strings, in UTC so a stay never shifts a night because the laptop is in another zone. `dateRangeISO` caps at 60 days on purpose: it feeds the Calendar grid, and a booking typed in with the wrong year would otherwise draw thousands of columns
 - `lib/vendors.ts` — the vendor category labels and their icons, shared by the vendors table, the vendor form and the Overview's payments breakdown
@@ -122,7 +124,7 @@ Three rules are built into all of them. Check the branch isn't behind `origin/ma
 
 - `hotels`, `room_bookings` (one row per accommodation booking, date-range based), `room_assignments` (guest ↔ booking, whole-stay or per-night), `guests`, `vendors`, `timeline_events`
 - `timeline_events` is one row per ceremony, keyed by the same slug stored in `guests.events_invited`. Alongside the venue/date/dress-code detail it carries `hero_image_url` — a link to a hosted photo that becomes the banner for that ceremony on the guest's RSVP page. Leave it blank and the page draws its own illustration for the ceremony instead.
-- A guest is linked to a room through their **party**: the Rooms tab assigns `parties` to numbered slots in `room_assignments`, and `guests.party_id` is what ties a person to that. (An older per-guest path sets `room_assignments.guest_id` directly; both are honoured.) `hotels.location` is free text — either an address or a pasted map link — and both the admin and the guest page turn it into a Maps URL at render time.
+- A `room_assignments` row puts one occupant in one numbered room (`slot_number`) of a booking, for the whole stay (`assignment_date` null) or one night. The occupant is a **party** (`party_id`, with `headcount` beds), a **guest** on their own (`guest_id`), or a hold for the **bride or groom** (`reserved_for`, one bed). Several rows may share a room on the same night as long as their beds fit `room_capacity` — see "Rooms by night". `guests.party_id` is what ties a person to their party's rooms. (An older per-guest path sets `room_assignments.guest_id` with no room number; it is still honoured.) `hotels.location` is free text — either an address or a pasted map link — and both the admin and the guest page turn it into a Maps URL at render time.
 - Transport adds `authorized_locations` (geofenced pickup/drop-off points), `fleet_vehicles` (a hired car and what it costs), `drivers` (including `photo_url`, the driver's own photograph — see "The driver's photo"), `driver_shifts` (one driver's hours on one day), `driver_locations` (one row per driver, upserted), `driver_sessions`, `rides`, `ride_guests` (a guest on a ride, and their PIN) and `ride_route_points` (the breadcrumb trail). All nine carry `event_id` and sit behind the same per-role policies as everything else. `events` also carries `transport_window_start` / `transport_window_end` / `transport_buffer_days`, which decide the dates a guest may book within.
 - `room_blocks_archived_20260901` is a leftover archive table from an earlier per-date booking model — safe to drop once the range-booking model has been in use a while
 
@@ -355,7 +357,7 @@ which key:
 | Surface | What | Key |
 | --- | --- | --- |
 | Deck | the sidebar tab | `wcd.tab.<account id>` |
-| Deck | Rooms: floor-plan map vs. list | `wcd.rooms.view.<account id>` |
+| Deck | Rooms: floor-plan map vs. list (the night filter is not remembered) | `wcd.rooms.view.<account id>` |
 | Deck | Transport: live / rides / drivers / fleet / shifts / places | `wcd.transport.sub.<event id>` |
 | Invitation | Your details vs. Travel & cab | `wcd.rsvp.pane.<rsvp token>` |
 | Driver console | Your trips vs. Profile | `wcd.driver.view.<driver token>` |
@@ -530,6 +532,39 @@ select vault.create_secret('<the same value as PUSH_SHARED_SECRET>', 'push_share
 Use the **public** production origin. The `*-subhadipgithubs-projects.vercel.app` alias sits behind
 Vercel deployment protection and would swallow every push without saying so. After the first ride
 change, `select * from net._http_response order by created desc limit 5;` should show a 2xx.
+
+## Rooms by night
+
+A room is filled **night by night**, not booking by booking. That is what makes three things possible
+that the old one-party-per-room grid couldn't:
+
+- **Common rooms.** A room with beds to spare takes a second party, or a guest on their own — the cousins'
+  room, a bed next to an aunt. The database refuses only when a night would go over the booking's
+  `room_capacity`.
+- **People housed elsewhere on some nights.** A party at one hotel on the 10th is offered another room only
+  for the nights it still needs. "Whole booking" fills just those nights; the 10th is skipped and the
+  dialog says so.
+- **The couple.** *Bride* and *Groom* sit at the top of the picker. A hold takes one bed; the rest of the
+  room can be shared as usual. Holds don't go to a guest's RSVP page or a hotel's arrivals list.
+
+**Where.** The Rooms tab's map has a night filter — *All nights*, or one night. On one night each tile is
+who sleeps there and how many beds are taken, with a band at the top of who is still without a bed that
+night (*confirmed, asked for a room, and the night is inside their ceremonies*). Click a name in that band
+to open a room with space for them. On *All nights* each tile has a bar with one cell per night: empty,
+partly full, or full. A room used on only some nights is amber, not green. The **Calendar** opens the same
+board for any night: click a date heading or a booking cell, then step through nights with the arrows.
+
+**The room dialog** lists the room night by night with everyone in it. Each name can be freed for that
+night only (a whole-stay row is narrowed and keeps its other nights), or removed outright. *Put someone in
+this room* takes a party, a guest, or the bride or groom, and a scope: *only this night*, *whole booking*,
+or *choose nights*. Before saving, it shows exactly which rows it will write. People who don't fit in the
+chosen room spill only into rooms that are **empty** that night, never into one where someone already is.
+Sharing is a choice you make by picking a room, never a side effect.
+
+**Counting.** The Rooms tiles count room-nights: booked, with someone in, empty, and spare beds in rooms
+that already have someone. A party's "placed" figure is its busiest night, so a party moved from room 1
+to room 4 between nights is three people, not six. The logic is in `lib/rooms.ts`
+(`buildOccupancy`, `placedOnNight`, `planPlacement`) and is tested in `lib/rooms.test.ts`.
 
 ## Hotel arrivals
 
@@ -930,6 +965,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20260930_rsvp_reminders.sql` | 2026-09-26 |
 | `20261001_unaccepted_trip_escalation.sql` | 2026-09-26 |
 | `20261002_hotel_arrivals.sql` | 2026-09-26 |
+| `20261003_shared_rooms_by_night.sql` | not yet applied |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -1187,6 +1223,14 @@ isn't in use. Audited after applying: `anon` can execute exactly one more functi
 (`hotel_arrivals`); signed out, it returns only the hotel's list and no phone number, while the list
 builder and the deck's function refuse; a signed-in non-member is refused; opening the link reads as
 *seen* until a room changes; and a new link makes the old one return nothing.
+
+`20261003_shared_rooms_by_night.sql` drops `room_assignments_slot_unique`, the index that allowed one
+occupant per room per night. In its place is `room_assignments_check_beds()`, a trigger that refuses a row
+taking a room over `room_capacity` on any night it covers, a night outside its booking, or a room number
+past `rooms_booked`. It locks the booking row first, so two editors can't both take the last bed. It also
+adds `room_assignments.reserved_for` (`'bride'` | `'groom'`, with no guest or party). Existing rows are
+untouched. Until it is applied the deck still works for one occupant per room per night. A shared room or
+a hold for the couple is refused with a message naming this file.
 
 **On the time zone.** 20260913 wrote `Asia/Calcutta`. That is a deprecated backward-compatibility link,
 and a trimmed `tzdata` build can omit it entirely — at which point Postgres raises *time zone not

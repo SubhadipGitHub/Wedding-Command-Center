@@ -10,6 +10,7 @@
 // Nothing here touches React or Supabase: given the rows, the answer is a
 // pure function of them.
 
+import { dateRangeISO } from "./dates";
 import { normalizePlate, PLATE_OPTIONS } from "./format";
 import {
   Assignment,
@@ -121,6 +122,7 @@ export type RoomPlacement = {
   partyHeadcount(partyId: string | null | undefined): number;
   assignmentHeadcount(a: Assignment): number;
   partyPlaced(partyId: string, exceptId?: string): number;
+  partyRoomsHeld(partyId: string): number;
   partyRoomDemand(partyId: string): number;
   roomPlacementOf(g: Guest): "placed" | "partial" | "none";
 };
@@ -137,8 +139,10 @@ export function makeRoomPlacement(ctx: {
   assignments: Assignment[];
   membersByParty: Record<string, Guest[]>;
   assignmentsByGuest: Record<string, Assignment[]>;
+  /** With the bookings, a party is measured night by night (see partyPlaced). */
+  bookingById?: Record<string, RoomBooking>;
 }): RoomPlacement {
-  const { assignments, membersByParty, assignmentsByGuest } = ctx;
+  const { assignments, membersByParty, assignmentsByGuest, bookingById } = ctx;
 
   // A party's size in people — the sum of its members' invited_count, since
   // one guest row can stand for a couple or a family.
@@ -156,10 +160,36 @@ export function makeRoomPlacement(ctx: {
 
   // People of a party already placed in a room, anywhere. `exceptId` skips the
   // assignment about to be overwritten so a re-assign doesn't count itself.
+  //
+  // Rooms are held night by night, so with the bookings known this is the
+  // busiest night's count — a party in room 1 on the 10th and room 4 on the
+  // 11th is three people placed, not six. Without them (older callers) every
+  // row is added up, which is the same answer when every row is whole-stay.
   function partyPlaced(partyId: string, exceptId?: string): number {
-    return assignments
-      .filter((a) => a.party_id === partyId && a.slot_number !== null && a.slot_number !== undefined && a.id !== exceptId)
-      .reduce((n, a) => n + assignmentHeadcount(a), 0);
+    return peakNight(partyRows(partyId, exceptId), assignmentHeadcount);
+  }
+
+  // Rooms a party holds, on the same busiest-night reading: one row is one room.
+  function partyRoomsHeld(partyId: string): number {
+    return peakNight(partyRows(partyId), () => 1);
+  }
+
+  function partyRows(partyId: string, exceptId?: string): Assignment[] {
+    return assignments.filter(
+      (a) => a.party_id === partyId && a.slot_number !== null && a.slot_number !== undefined && a.id !== exceptId
+    );
+  }
+
+  function peakNight(rows: Assignment[], weight: (a: Assignment) => number): number {
+    if (!bookingById) return rows.reduce((n, a) => n + weight(a), 0);
+    const perNight: Record<string, number> = {};
+    rows.forEach((a) => {
+      const b = bookingById[a.room_booking_id];
+      if (!b) return;
+      const nights = a.assignment_date ? [a.assignment_date] : dateRangeISO(b.start_date, b.end_date);
+      nights.forEach((d) => (perNight[d] = (perNight[d] || 0) + weight(a)));
+    });
+    return Object.values(perNight).reduce((m, n) => Math.max(m, n), 0);
   }
 
   // Beds a party still owes, counted only against members who have confirmed
@@ -189,7 +219,7 @@ export function makeRoomPlacement(ctx: {
     return placed >= partyRoomDemand(g.party_id) ? "placed" : "partial";
   }
 
-  return { partyHeadcount, assignmentHeadcount, partyPlaced, partyRoomDemand, roomPlacementOf };
+  return { partyHeadcount, assignmentHeadcount, partyPlaced, partyRoomsHeld, partyRoomDemand, roomPlacementOf };
 }
 
 // ---- the one pass over the guest list -------------------------------------
@@ -305,10 +335,8 @@ export function computeGuestTotals(
     seatsPlaced += placed;
     roomsNeeded += rooms(want);
     // The rooms this party actually holds are countable rather than
-    // estimated: each slot assignment is one room.
-    roomsPlaced += assignments.filter(
-      (a) => a.party_id === partyId && a.slot_number !== null && a.slot_number !== undefined
-    ).length;
+    // estimated: on its busiest night, each slot assignment is one room.
+    roomsPlaced += placement.partyRoomsHeld(partyId);
     roomsPending += rooms(want - placed);
   });
 

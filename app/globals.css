@@ -1293,6 +1293,205 @@ video {
   color: var(--color-text-faint);
 }
 
+/* A room full on its night(s): a heavier border, so "has someone" and "no beds
+   left" read apart at a glance. A room held for the couple gets the accent. */
+.room-map-tile.partial {
+  border-style: solid;
+  border-color: var(--color-warning-fg);
+  background: var(--color-warning-bg);
+}
+.room-map-tile.full {
+  border-width: 2px;
+}
+.room-map-tile.reserved {
+  border-color: var(--color-primary);
+  background: var(--color-accent-light);
+}
+/* One cell per night of the booking along the foot of a tile (all-nights view). */
+.room-nights {
+  display: flex;
+  gap: 3px;
+  margin-top: 2px;
+}
+.room-night {
+  width: 12px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+}
+.room-night[data-state="part"] {
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning-fg);
+}
+.room-night[data-state="full"] {
+  background: var(--color-success-fg);
+  border-color: var(--color-success-fg);
+}
+.room-fill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  background: var(--color-surface-alt);
+  color: var(--color-text-muted);
+}
+.room-fill-badge[data-state="part"] {
+  background: var(--color-warning-bg);
+  color: var(--color-warning-fg);
+}
+.room-fill-badge[data-state="full"] {
+  background: var(--color-success-bg);
+  color: var(--color-success-fg);
+  font-weight: 700;
+}
+/* Who is still without a bed on the night being looked at. */
+.room-needing {
+  border: 1px solid var(--color-warning-fg);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-fg);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+}
+.room-needing .party-chip {
+  color: var(--color-text);
+}
+.room-needing .party-chip:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+/* Night filter above the room map, and the Calendar's clickable nights. */
+.night-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.calendar-night-btn {
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--color-text-muted);
+  font-family: var(--font-body);
+  font-size: 11px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.calendar-night-btn:hover,
+.calendar-night-btn.active {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+.calendar-night-btn.active {
+  background: var(--color-accent-light);
+  font-weight: 600;
+}
+.calendar-cell-btn {
+  border: none;
+  font-family: var(--font-body);
+  cursor: pointer;
+  width: 100%;
+}
+.calendar-cell-btn:hover {
+  outline: 1px solid var(--color-primary);
+}
+/* The room dialog: the room night by night, then who is in it, then the form. */
+.room-night-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.room-night-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-alt);
+}
+.room-night-row.focus {
+  border-color: var(--color-primary);
+}
+.room-occupant {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 4px 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  font-size: 12px;
+}
+.room-occupant-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--color-danger-fg);
+  cursor: pointer;
+}
+.room-occupant-x:hover {
+  background: var(--color-danger-bg);
+}
+.room-occupant-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+.room-add {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--color-border);
+}
+.room-scope {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  border: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+.room-scope .chip-toggle:focus-within {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.room-plan {
+  margin-top: 12px;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+  background: var(--color-surface-alt);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+}
+.room-dialog-error {
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--color-danger-bg);
+  color: var(--color-danger-fg);
+  font-size: 13px;
+}
+@media (max-width: 640px) {
+  .room-occupant-x {
+    width: 32px;
+    height: 32px;
+  }
+}
+
 /* ---- segmented map/list switch ---- */
 .view-toggle {
   display: inline-flex;
