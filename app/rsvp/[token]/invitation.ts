@@ -24,6 +24,8 @@ export type InvitationRow = {
   transport_note?: string | null;
   rsvp_open?: boolean | null;
   reply_by?: string | null;
+  // Migration 20261005: everyone a guest can ring, in order. See contactsFrom.
+  contacts?: unknown;
 };
 
 export type GalleryRow = {

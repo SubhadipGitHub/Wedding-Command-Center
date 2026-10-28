@@ -830,19 +830,18 @@ Straight under the hero sit up to three tiles for the things a guest actually co
 
 - **Reply.** This tile carries the brand fill until the guest has answered, along with *Please reply by …* when a date is set. Afterwards it reads *You're coming* or *You can't make it* and jumps to their summary.
 - **Book a cab.** For a guest who is coming, while cab booking is on (or while they already have a ride). It opens the Travel & cab pane and shows the ride's status once a car is moving.
-- **Call {name}.** A `tel:` link, with WhatsApp beside it. On the Travel & cab pane a separate cab-desk number takes its place, when one is set.
+- **Call.** With one contact, the tile is their `tel:` link, with WhatsApp beside it. With several, it reads *Call the family · Sadananda, Subhadip or Uma* and opens a list of everyone, each with Call and WhatsApp buttons. On the Travel & cab pane it offers only the people marked *Handles cabs*, or everyone if nobody is marked.
 
 On a phone (≤640px), the most useful of these also follows the guest down the page as a bar at the bottom of the screen. It hides while the tiles or the form's own Send button are on screen. The music button steps up out of its way.
 
 The settings for all of this live under **Invitation → What guests can do** (`GuestCallOutsCard.tsx`):
 
-- the contact's name, phone and WhatsApp
+- **who guests can call:** up to four people, in order, each with a name, phone, WhatsApp on/off and *Handles cabs*
 - an **Accepting replies** switch and a *reply by* date
 - the cab switch (the same one as on Events)
 - a one-line cab note
-- an optional cab-desk phone
 
-**Closing replies is enforced in the database.** With the switch off, `rsvp_submit` refuses every reply, and the guest page shows what the guest told you plus who to call, with no form. The *reply by* date is only a reminder, and the switch is the one gate. A database without `20261004_invitation_callouts.sql` shows the page exactly as before, minus the call tile.
+**Closing replies is enforced in the database.** With the switch off, `rsvp_submit` refuses every reply, and the guest page shows what the guest told you plus who to call, with no form. The *reply by* date is only a reminder, and the switch is the one gate. A database without `20261004_invitation_callouts.sql` shows the page exactly as before, minus the call tile. The list of contacts is `events.invite_contacts` from `20261005_invitation_contacts.sql`, which filled it once from 20261004's single contact and cab-desk number. Those older columns are no longer read.
 
 The form itself asks *Will you be joining us?* first. The ceremonies, headcount and meal only appear after a yes. Headcount and meal are tap-to-choose chips rather than dropdowns, and the note for the family sits behind *Add a note* until it's wanted.
 
@@ -1035,6 +1034,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261002_hotel_arrivals.sql` | 2026-09-26 |
 | `20261003_shared_rooms_by_night.sql` | 2026-10-28 |
 | `20261004_invitation_callouts.sql` | 2026-10-28 |
+| `20261005_invitation_contacts.sql` | not yet applied |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
