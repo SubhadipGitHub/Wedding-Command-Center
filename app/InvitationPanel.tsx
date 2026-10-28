@@ -35,6 +35,7 @@ import {
 } from "../lib/types";
 import { looksLikeHttps, normaliseMediaUrl, type MediaKind } from "../lib/mediaUrl";
 import { SectionHeader } from "./components/ui";
+import GuestCallOutsCard from "./GuestCallOutsCard";
 import ScrollGate from "./rsvp/[token]/ScrollGate";
 import { scriptFont } from "./rsvp/[token]/fonts";
 
@@ -203,11 +204,18 @@ export default function InvitationPanel({
   event,
   role,
   guestLink,
+  cabBookingOn,
+  onSetCabBooking,
+  savingCabBooking,
 }: {
   event: EventSummary;
   role: EventRole;
   /** Any one guest's invitation link, for "Open a guest's invitation". */
   guestLink: string | null;
+  /** The guest cab switch, owned by the page (it rides on my_events). */
+  cabBookingOn: boolean;
+  onSetCabBooking: (enabled: boolean) => void;
+  savingCabBooking: boolean;
 }) {
   const admin = canAdmin(role);
   const writer = canWrite(role);
@@ -743,6 +751,15 @@ export default function InvitationPanel({
           </div>
         )}
       </form>
+
+      {/* ---- reply, cab and call: the call-outs under the hero ---- */}
+      <GuestCallOutsCard
+        eventId={event.id}
+        role={role}
+        cabBookingOn={cabBookingOn}
+        onSetCabBooking={onSetCabBooking}
+        savingCabBooking={savingCabBooking}
+      />
 
       {/* ---- gallery ---- */}
       <div style={card}>

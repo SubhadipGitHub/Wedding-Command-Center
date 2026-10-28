@@ -15,6 +15,15 @@ export type InvitationRow = {
   gate_enabled: boolean | null;
   wedding_date: string | null;
   location: string | null;
+  // The call-outs under the hero (migration 20261004). Absent on an older
+  // database, which reads as: no one to call, replies open, no deadline.
+  contact_name?: string | null;
+  contact_phone?: string | null;
+  contact_whatsapp?: boolean | null;
+  transport_phone?: string | null;
+  transport_note?: string | null;
+  rsvp_open?: boolean | null;
+  reply_by?: string | null;
 };
 
 export type GalleryRow = {

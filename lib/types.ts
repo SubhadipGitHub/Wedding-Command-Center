@@ -173,6 +173,19 @@ export type InvitationSettings = {
   invite_gate_enabled: boolean;
 };
 
+// What a guest can do from their invitation (migration 20261004): who to
+// call, whether replies are still open, and the cab call-out's wording. The
+// cab switch itself is `transport_booking_enabled`, read from my_events.
+export type GuestCallOutSettings = {
+  invite_contact_name: string | null;
+  invite_contact_phone: string | null;
+  invite_contact_whatsapp: boolean;
+  transport_contact_phone: string | null;
+  transport_guest_note: string | null;
+  rsvp_open: boolean;
+  rsvp_reply_by: string | null;
+};
+
 export type GalleryItem = {
   id: string;
   event_id: string;
