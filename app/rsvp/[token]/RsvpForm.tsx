@@ -2,11 +2,11 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
-import { CheckCircle2, Loader2, AlertCircle, Pencil, RefreshCw, Users, Utensils, Car, Phone, Plus } from "lucide-react";
+import { CheckCircle2, AlertCircle, Pencil, RefreshCw, Users, Utensils, Car, Phone } from "lucide-react";
 import ThemeToggle from "../../ThemeToggle";
 import CategoryArt from "./CategoryArt";
 import TravelTab from "./TravelTab";
-import EventCards, { type EventRow } from "./EventCards";
+import EventCards, { CeremonyChecklist, type EventRow } from "./EventCards";
 import StayCard, { type RoomRow } from "./StayCard";
 import InviteHero from "./InviteHero";
 import ScrollGate from "./ScrollGate";
@@ -19,6 +19,7 @@ import InviteRoom from "./InviteRoom";
 import Confetti from "./Confetti";
 import { ActionBar, ActionsSheet, QuickBar, contactsFrom, namesLine, replyHintFor, type PrimaryAction, type ReplyState } from "./CallOuts";
 import ChoiceChips from "./ChoiceChips";
+import ReplyStep from "./ReplyStep";
 import { ArtImage, hasArt } from "./InviteArt";
 import { Diya, Prajapati, ShankhaPola } from "./Ornaments";
 import type { DrishtiPhase } from "./ShubhoDrishti";
@@ -331,8 +332,10 @@ export default function RsvpForm({ token }: { token: string }) {
   const [departure, setDeparture] = useState("");
   const [plate, setPlate] = useState("");
   const [message, setMessage] = useState("");
-  // The note is folded behind a link unless there's already one to show.
-  const [noteOpen, setNoteOpen] = useState(false);
+  // Which question of the reply the guest is on (see `steps` below).
+  const [step, setStep] = useState(0);
+  // "More from us" — the gallery and quiz, folded until the guest opens it.
+  const [moreOpen, setMoreOpen] = useState(false);
   // The sheet behind "Call us": reply, cab and everyone to ring.
   const [sheetOpen, setSheetOpen] = useState(false);
 
@@ -658,7 +661,7 @@ export default function RsvpForm({ token }: { token: string }) {
   }, [eventRows, invitation]);
 
   const music = useInviteMusic(invitation?.music_url?.trim() || null);
-  useReveal(pageRef, `${loading}|${row?.rsvp_submitted_at}|${editing}|${pane}|${gallery.length}|${quiz.length}`);
+  useReveal(pageRef, `${loading}|${row?.rsvp_submitted_at}|${editing}|${pane}|${gallery.length}|${quiz.length}|${moreOpen}`);
 
   // What's wrong with the stay dates, if anything.
   //
@@ -678,6 +681,17 @@ export default function RsvpForm({ token }: { token: string }) {
         ? "Tell us when you leave, so the room isn't held past the night you need it."
         : null;
   const stayInvalid = !!(arrivalError || departureError);
+
+  // The reply, one question at a time, from the answers so far: a decline is
+  // the question and a note; a yes adds the ceremonies (when there's a choice
+  // to make), the headcount and meal, and a room for anyone travelling in.
+  type StepId = "joining" | "ceremonies" | "party" | "stay" | "note";
+  const steps: StepId[] =
+    status === "confirmed"
+      ? ["joining", ...(eventRows.length > 1 ? (["ceremonies"] as const) : []), "party", ...(outOfStation ? (["stay"] as const) : []), "note"]
+      : ["joining", "note"];
+  const stepIndex = Math.min(step, steps.length - 1);
+  const currentStep = steps[stepIndex];
 
   // ---- the call-outs: who to ring, whether replies are open ------------------
   // All optional (migrations 20261004 and 20261005). Absent reads as:
@@ -703,6 +717,11 @@ export default function RsvpForm({ token }: { token: string }) {
 
   async function submit(ev: React.FormEvent) {
     ev.preventDefault();
+    // Enter in a field on an earlier step means "next", not "send".
+    if (currentStep !== "note") {
+      if (!(currentStep === "stay" && stayInvalid)) setStep(stepIndex + 1);
+      return;
+    }
     // The messages are already under the fields; this is what stops the send.
     if (stayInvalid) {
       setError("Please check your arrival and departure dates before sending.");
@@ -746,6 +765,7 @@ export default function RsvpForm({ token }: { token: string }) {
     await load();
     setSaving(false);
     setEditing(false);
+    setStep(0);
     setDone(true);
     // Cleared again once it has fallen, so opening the form to change
     // something and coming back doesn't throw it all over again.
@@ -878,12 +898,25 @@ export default function RsvpForm({ token }: { token: string }) {
       }}
     />
   ) : null;
-  const extras = (
-    <>
-      <Gallery items={gallery} />
-      <Quiz token={token} initial={quiz} />
-    </>
-  );
+  // The gallery and the quiz, folded into one "More from us" once the guest
+  // has replied — before that, nothing should compete with the reply. Named
+  // for what is actually in it, and absent when the family has added neither.
+  const moreParts = [gallery.length > 0 ? "photos" : null, quiz.length > 0 ? "a little quiz" : null].filter(Boolean);
+  const extras =
+    moreParts.length > 0 ? (
+      <details
+        className="invite-more"
+        open={moreOpen}
+        onToggle={(e) => setMoreOpen((e.currentTarget as HTMLDetailsElement).open)}
+      >
+        <summary>
+          <span className="invite-more-title">More from us</span>
+          <span className="invite-more-sub">{moreParts.join(" and ")}</span>
+        </summary>
+        <Gallery items={gallery} />
+        <Quiz token={token} initial={quiz} />
+      </details>
+    ) : null;
   const musicButton = <MusicToggle music={music} title={invitation?.music_title?.trim() || null} />;
 
   // ---- the call-outs under the hero ----------------------------------------
@@ -915,7 +948,8 @@ export default function RsvpForm({ token }: { token: string }) {
 
   const quickBar = (
     <QuickBar
-      primary={primary}
+      // Not while the reply form is the page: it starts just below.
+      primary={replyState === "todo" ? null : primary}
       replyHint={replyHintFor(replyState, replyBy)}
       hasContacts={callContacts.length > 0}
       onOpenSheet={() => setSheetOpen(true)}
@@ -1086,6 +1120,7 @@ export default function RsvpForm({ token }: { token: string }) {
                   }}
                   onClick={() => {
                     setDone(false);
+                    setStep(0);
                     setEditing(true);
                     requestAnimationFrame(() => scrollToId("invite-reply"));
                   }}
@@ -1176,7 +1211,27 @@ export default function RsvpForm({ token }: { token: string }) {
     );
   }
 
-  const showNote = noteOpen || !!message;
+  // What they're about to send, in a line, above the Send button.
+  const sendingLine =
+    status === "declined"
+      ? "You're letting us know you can't make it."
+      : [
+          "You're coming",
+          eventRows.length > 1 ? `${eventRows.filter((e) => events.includes(e.event_id)).length} of ${eventRows.length} ceremonies` : null,
+          attending ? `${attending} ${attending === "1" ? "person" : "people"}` : null,
+          plate ? PLATE_CHOICES.find((p) => p.value === plate)?.label : null,
+          outOfStation && accommodation ? "a room, please" : null,
+        ]
+          .filter(Boolean)
+          .join(" · ") + ".";
+
+  const stepTitle: Record<StepId, string> = {
+    joining: "Will you be joining us?",
+    ceremonies: "Which ceremonies can you make?",
+    party: "How many of you, and what would you like to eat?",
+    stay: "Do you need somewhere to stay?",
+    note: status === "declined" ? "Anything you'd like to tell us?" : "Anything else?",
+  };
 
   return (
     <InviteRoom className={scriptFont.variable} roomRef={pageRef}>
@@ -1193,62 +1248,93 @@ export default function RsvpForm({ token }: { token: string }) {
         {greeting}
 
         <form onSubmit={submit} id="invite-reply" className="invite-form">
-        {row?.rsvp_submitted_at && (
-          <div style={{ fontSize: 13, color: "var(--color-text-faint)", textAlign: "center", marginBottom: 16 }}>
+        {row?.rsvp_submitted_at && stepIndex === 0 && (
+          <div style={{ fontSize: 13, color: "var(--color-text-faint)", textAlign: "center", marginBottom: 12 }}>
             Updating the reply you sent on {formatLongDate(row.rsvp_submitted_at)}.
           </div>
         )}
 
-        {/* The question first: everything after it depends on the answer. */}
-        <div style={field}>
-          <span style={label} id="rsvp-joining">Will you be joining us?</span>
-          <div style={{ display: "flex", gap: 10 }} role="group" aria-labelledby="rsvp-joining">
-            {(["confirmed", "declined"] as const).map((s) => (
+        <ReplyStep
+          index={stepIndex}
+          total={steps.length}
+          title={stepTitle[currentStep]}
+          hint={
+            currentStep === "ceremonies"
+              ? "Tick the ones you'll be at."
+              : currentStep === "stay"
+                ? "We'll book it and show you the hotel and room number on this page once it's confirmed."
+                : undefined
+          }
+          onBack={stepIndex > 0 ? () => setStep(stepIndex - 1) : null}
+          last={currentStep === "note"}
+          nextDisabled={currentStep === "stay" && stayInvalid}
+          saving={saving}
+          submitLabel={row?.rsvp_submitted_at ? "Update my reply" : "Send my reply"}
+          footer={
+            editing && stepIndex === 0 ? (
               <button
-                key={s}
                 type="button"
                 className="btn-anim"
-                aria-pressed={status === s}
-                onClick={() => setStatus(s)}
                 style={{
-                  flex: 1,
-                  minHeight: 48,
-                  padding: "12px 10px",
-                  borderRadius: "var(--radius-sm)",
-                  fontSize: 15,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  fontFamily: "var(--font-body)",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 6,
-                  border: `1px solid ${status === s ? "var(--color-primary)" : "var(--color-border)"}`,
-                  background: status === s ? "var(--gradient-primary)" : "var(--color-surface)",
-                  color: status === s ? "var(--color-on-primary)" : "var(--color-text)",
+                  ...btnPrimary,
+                  marginTop: 10,
+                  background: "transparent",
+                  color: "var(--color-text-muted)",
+                  border: "1px solid var(--color-border)",
                 }}
+                onClick={() => setEditing(false)}
               >
-                {s === "confirmed" && status === s && (
-                  <span className="accept-icon">
-                    <ShankhaPola size={17} />
-                  </span>
-                )}
-                {s === "confirmed" ? "Joyfully accept" : "Regretfully decline"}
+                Back without changing anything
               </button>
-            ))}
-          </div>
-        </div>
+            ) : null
+          }
+        >
+          {currentStep === "joining" && (
+            <div style={{ display: "flex", gap: 10 }} role="group" aria-label="Will you be joining us?">
+              {(["confirmed", "declined"] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  className="btn-anim"
+                  aria-pressed={status === s}
+                  onClick={() => {
+                    setStatus(s);
+                    setStep(1);
+                  }}
+                  style={{
+                    flex: 1,
+                    minHeight: 56,
+                    padding: "12px 10px",
+                    borderRadius: "var(--radius-sm)",
+                    fontSize: 15.5,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    fontFamily: "var(--font-body)",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 6,
+                    border: `1px solid ${status === s ? "var(--color-primary)" : "var(--color-border)"}`,
+                    background: status === s ? "var(--gradient-primary)" : "var(--color-surface)",
+                    color: status === s ? "var(--color-on-primary)" : "var(--color-text)",
+                  }}
+                >
+                  {s === "confirmed" && status === s && (
+                    <span className="accept-icon">
+                      <ShankhaPola size={17} />
+                    </span>
+                  )}
+                  {s === "confirmed" ? "Joyfully accept" : "Regretfully decline"}
+                </button>
+              ))}
+            </div>
+          )}
 
-        {status === "confirmed" && (
-          <>
-            <EventCards
-              events={eventRows}
-              celebrationName={celebrationName}
-              selectable
-              selected={events}
-              onToggle={toggleEvent}
-            />
+          {currentStep === "ceremonies" && (
+            <CeremonyChecklist events={eventRows} selected={events} onToggle={toggleEvent} />
+          )}
 
+          {currentStep === "party" && (
             <div className="invite-form-pair">
               <div style={field}>
                 <span style={label} id="rsvp-party">
@@ -1272,154 +1358,115 @@ export default function RsvpForm({ token }: { token: string }) {
                 <ChoiceChips labelId="rsvp-plate" options={PLATE_CHOICES} value={plate} onChange={setPlate} />
               </div>
             </div>
-
-            {/* Only guests we know are travelling in are offered a room. Given
-                its own block so it reads as a real question rather than a
-                stray tickbox halfway down the form. */}
-            {outOfStation && (
-              <div
-                style={{
-                  ...field,
-                  border: `1px solid ${accommodation ? "var(--color-primary)" : "var(--color-border)"}`,
-                  background: accommodation ? "var(--color-accent-light)" : "var(--color-surface-alt)",
-                  borderRadius: "var(--radius-md)",
-                  padding: "14px 16px",
-                  transition: "background var(--transition-base), border-color var(--transition-base)",
-                }}
-              >
-                <span style={label}>Somewhere to stay</span>
-                <label style={{ display: "flex", alignItems: "flex-start", gap: 10, fontSize: 15, cursor: "pointer" }}>
-                  <input
-                    className="checkbox-input"
-                    type="checkbox"
-                    checked={accommodation}
-                    onChange={(e) => setAccommodation(e.target.checked)}
-                    style={{ marginTop: 3 }}
-                  />
-                  <span>
-                    Yes, please arrange a room for me
-                    <span style={{ display: "block", fontSize: 13, color: "var(--color-text-muted)", marginTop: 3 }}>
-                      We&apos;ll book it and show you the hotel and room number on this page once it&apos;s confirmed.
-                    </span>
-                  </span>
-                </label>
-
-                {accommodation && (
-                  <div className="invite-stay-dates">
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <label style={label} htmlFor="arrival">
-                        Arriving on
-                      </label>
-                      <input
-                        id="arrival"
-                        type="date"
-                        style={{ ...input, borderColor: arrivalError ? "var(--color-danger-fg)" : undefined }}
-                        min={WINDOW_START}
-                        max={WINDOW_END}
-                        value={arrival}
-                        aria-invalid={!!arrivalError}
-                        aria-describedby={arrivalError ? "arrival-error" : undefined}
-                        onChange={(e) => setArrival(e.target.value)}
-                      />
-                      <span id="arrival-error" style={{ display: "block", marginTop: 5 }}>
-                        <FieldError message={arrivalError} />
-                      </span>
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <label style={label} htmlFor="departure">
-                        Leaving on
-                      </label>
-                      <input
-                        id="departure"
-                        type="date"
-                        style={{ ...input, borderColor: departureError ? "var(--color-danger-fg)" : undefined }}
-                        min={arrival || WINDOW_START}
-                        max={WINDOW_END}
-                        value={departure}
-                        aria-invalid={!!departureError}
-                        aria-describedby={departureError ? "departure-error" : undefined}
-                        onChange={(e) => setDeparture(e.target.value)}
-                      />
-                      <span id="departure-error" style={{ display: "block", marginTop: 5 }}>
-                        <FieldError message={departureError} />
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </>
-        )}
-
-        {showNote ? (
-          <div style={field}>
-            <label style={label} htmlFor="message">
-              A note for the family (optional)
-            </label>
-            <textarea
-              id="message"
-              style={{ ...input, minHeight: 84, resize: "vertical" }}
-              maxLength={500}
-              placeholder="Travel plans, dietary needs, a note for the couple…"
-              value={message}
-              autoFocus={noteOpen && !message}
-              onChange={(e) => setMessage(e.target.value)}
-            />
-          </div>
-        ) : (
-          <button type="button" className="invite-add-note" onClick={() => setNoteOpen(true)}>
-            <Plus size={15} aria-hidden /> Add a note for the family
-          </button>
-        )}
-
-        {error && (
-          <div
-            role="alert"
-            style={{
-              display: "flex",
-              gap: 8,
-              alignItems: "center",
-              background: "var(--color-danger-bg)",
-              color: "var(--color-danger-fg)",
-              padding: "10px 12px",
-              borderRadius: "var(--radius-sm)",
-              fontSize: 14,
-              marginBottom: 14,
-            }}
-          >
-            <AlertCircle size={16} style={{ flexShrink: 0 }} /> {error}
-          </div>
-        )}
-
-        {/* Disabled while the dates don't make sense, so the reason is the
-            message under the field rather than a bounce after a press. Not
-            disabled while offline: the guest should be able to press it and be
-            told why, rather than find a dead button and no explanation. */}
-        <div data-actionbar-hide>
-          <button type="submit" className="btn-anim" style={{ ...btnPrimary, minHeight: 48 }} disabled={saving || stayInvalid}>
-            {saving ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />}
-            {saving ? "Sending…" : row?.rsvp_submitted_at ? "Update my reply" : "Send my reply"}
-          </button>
-
-          {editing && (
-            <button
-              type="button"
-              className="btn-anim"
-              style={{
-                ...btnPrimary,
-                marginTop: 10,
-                background: "transparent",
-                color: "var(--color-text-muted)",
-                border: "1px solid var(--color-border)",
-              }}
-              onClick={() => setEditing(false)}
-            >
-              Back without changing anything
-            </button>
           )}
-        </div>
+
+          {/* Only guests we know are travelling in are offered a room. */}
+          {currentStep === "stay" && (
+            <div
+              style={{
+                ...field,
+                border: `1px solid ${accommodation ? "var(--color-primary)" : "var(--color-border)"}`,
+                background: accommodation ? "var(--color-accent-light)" : "var(--color-surface-alt)",
+                borderRadius: "var(--radius-md)",
+                padding: "14px 16px",
+                transition: "background var(--transition-base), border-color var(--transition-base)",
+              }}
+            >
+              <label style={{ display: "flex", alignItems: "flex-start", gap: 10, fontSize: 15, cursor: "pointer" }}>
+                <input
+                  className="checkbox-input"
+                  type="checkbox"
+                  checked={accommodation}
+                  onChange={(e) => setAccommodation(e.target.checked)}
+                  style={{ marginTop: 3 }}
+                />
+                <span>Yes, please arrange a room for me</span>
+              </label>
+
+              {accommodation && (
+                <div className="invite-stay-dates">
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <label style={label} htmlFor="arrival">
+                      Arriving on
+                    </label>
+                    <input
+                      id="arrival"
+                      type="date"
+                      style={{ ...input, borderColor: arrivalError ? "var(--color-danger-fg)" : undefined }}
+                      min={WINDOW_START}
+                      max={WINDOW_END}
+                      value={arrival}
+                      aria-invalid={!!arrivalError}
+                      aria-describedby={arrivalError ? "arrival-error" : undefined}
+                      onChange={(e) => setArrival(e.target.value)}
+                    />
+                    <span id="arrival-error" style={{ display: "block", marginTop: 5 }}>
+                      <FieldError message={arrivalError} />
+                    </span>
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <label style={label} htmlFor="departure">
+                      Leaving on
+                    </label>
+                    <input
+                      id="departure"
+                      type="date"
+                      style={{ ...input, borderColor: departureError ? "var(--color-danger-fg)" : undefined }}
+                      min={arrival || WINDOW_START}
+                      max={WINDOW_END}
+                      value={departure}
+                      aria-invalid={!!departureError}
+                      aria-describedby={departureError ? "departure-error" : undefined}
+                      onChange={(e) => setDeparture(e.target.value)}
+                    />
+                    <span id="departure-error" style={{ display: "block", marginTop: 5 }}>
+                      <FieldError message={departureError} />
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {currentStep === "note" && (
+            <>
+              <p className="reply-step-summary">{sendingLine}</p>
+              <div style={field}>
+                <label style={label} htmlFor="message">
+                  A note for the family (optional)
+                </label>
+                <textarea
+                  id="message"
+                  style={{ ...input, minHeight: 84, resize: "vertical" }}
+                  maxLength={500}
+                  placeholder="Travel plans, dietary needs, a note for the couple…"
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                />
+              </div>
+
+              {error && (
+                <div
+                  role="alert"
+                  style={{
+                    display: "flex",
+                    gap: 8,
+                    alignItems: "center",
+                    background: "var(--color-danger-bg)",
+                    color: "var(--color-danger-fg)",
+                    padding: "10px 12px",
+                    borderRadius: "var(--radius-sm)",
+                    fontSize: 14,
+                    marginBottom: 14,
+                  }}
+                >
+                  <AlertCircle size={16} style={{ flexShrink: 0 }} /> {error}
+                </div>
+              )}
+            </>
+          )}
+        </ReplyStep>
         </form>
-        {extras}
         <LegalFooter />
       </div>
     </InviteRoom>
