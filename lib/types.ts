@@ -182,8 +182,7 @@ export type InviteContact = {
   cabs: boolean;
 };
 
-// What a guest can do from their invitation (migrations 20261004 and
-// 20261005): who to call, whether replies are still open, and the cab
+// What a guest can do from their invitation (migrations 20261004–20261006): who to call, whether replies are still open, and the cab
 // call-out's wording. The cab switch itself is `transport_booking_enabled`,
 // read from my_events.
 export type GuestCallOutSettings = {
@@ -191,6 +190,11 @@ export type GuestCallOutSettings = {
   transport_guest_note: string | null;
   rsvp_open: boolean;
   rsvp_reply_by: string | null;
+  // Migration 20261006: the headcount ceiling, and when guests may stay
+  // (either end null means no limit that side).
+  rsvp_max_party: number;
+  stay_window_start: string | null;
+  stay_window_end: string | null;
 };
 
 export type GalleryItem = {

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { AlertCircle, ArrowDown, ArrowUp, Car, CheckCircle2, Loader2, Megaphone, Phone, Plus, Save, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowDown, ArrowUp, BedDouble, Car, CheckCircle2, Loader2, Megaphone, Phone, Plus, Save, Trash2 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import { btn, btnGhost, card, input } from "../lib/ui";
 import { EventRole, canAdmin, canWrite, describeAccessError } from "../lib/eventAccess";
@@ -25,6 +25,9 @@ const EMPTY: GuestCallOutSettings = {
   transport_guest_note: null,
   rsvp_open: true,
   rsvp_reply_by: null,
+  rsvp_max_party: 5,
+  stay_window_start: null,
+  stay_window_end: null,
 };
 
 // The database holds the list to four: enough for a parent, the couple and
@@ -92,6 +95,9 @@ export default function GuestCallOutsCard({
 
   const [loading, setLoading] = useState(true);
   const [missing, setMissing] = useState(false);
+  // 20261004/5 are there but 20261006 isn't: everything but the headcount
+  // ceiling and the room dates still works, so only those are held back.
+  const [limitsMissing, setLimitsMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [settings, setSettings] = useState<GuestCallOutSettings>(EMPTY);
@@ -101,13 +107,19 @@ export default function GuestCallOutsCard({
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const { data, error: err } = await supabase
+    const base = "invite_contacts, transport_guest_note, rsvp_open, rsvp_reply_by";
+    const isMissing = (m: string) => /does not exist|could not find|schema cache/i.test(m);
+    let { data, error: err } = await supabase
       .from("events")
-      .select(
-        "invite_contacts, transport_guest_note, rsvp_open, rsvp_reply_by"
-      )
+      .select(`${base}, rsvp_max_party, stay_window_start, stay_window_end`)
       .eq("id", eventId)
       .single();
+    let noLimits = false;
+    if (err && isMissing(err.message)) {
+      ({ data, error: err } = await supabase.from("events").select(base).eq("id", eventId).single());
+      noLimits = !err;
+    }
+    setLimitsMissing(noLimits);
     if (err) {
       const m = err.message.toLowerCase();
       if (m.includes("does not exist") || m.includes("could not find") || m.includes("schema cache")) {
@@ -149,6 +161,8 @@ export default function GuestCallOutsCard({
     return phoneProblem(c.phone);
   });
   const anyProblem = rowProblems.some(Boolean);
+  const windowBackwards =
+    !!settings.stay_window_start && !!settings.stay_window_end && settings.stay_window_end < settings.stay_window_start;
 
   function setContact(i: number, patch: Partial<InviteContact>) {
     setSettings((s) => ({
@@ -172,6 +186,10 @@ export default function GuestCallOutsCard({
       setError("Please check the people guests can call before saving.");
       return;
     }
+    if (windowBackwards) {
+      setError("The last day guests can stay is before the first — please check the room dates.");
+      return;
+    }
     setError(null);
     const clean = (v: string | null) => (v && v.trim() ? v.trim() : null);
     const payload: GuestCallOutSettings = {
@@ -181,11 +199,19 @@ export default function GuestCallOutsCard({
       transport_guest_note: clean(settings.transport_guest_note),
       rsvp_open: settings.rsvp_open,
       rsvp_reply_by: settings.rsvp_reply_by || null,
+      rsvp_max_party: Math.min(10, Math.max(1, Number(settings.rsvp_max_party) || 5)),
+      stay_window_start: settings.stay_window_start || null,
+      stay_window_end: settings.stay_window_end || null,
     };
     setSaving(true);
+    // Without 20261006 those three columns don't exist to be written.
+    const { rsvp_max_party, stay_window_start, stay_window_end, ...older } = payload;
     const { error: err } = await supabase
       .from("events")
-      .update({ ...payload, updated_at: new Date().toISOString() })
+      .update({
+        ...(limitsMissing ? older : { ...older, rsvp_max_party, stay_window_start, stay_window_end }),
+        updated_at: new Date().toISOString(),
+      })
       .eq("id", eventId);
     setSaving(false);
     if (err) {
@@ -233,9 +259,10 @@ export default function GuestCallOutsCard({
       <div style={card}>
         <SectionHeader icon={Megaphone} title="What guests can do" />
         <p style={{ fontSize: 14, color: "var(--color-text-muted)", lineHeight: 1.6, margin: "8px 0 14px" }}>
-          The people guests can call and closing replies need the database updates{" "}
-          <code>20261004_invitation_callouts.sql</code> and <code>20261005_invitation_contacts.sql</code>.
-          Run it in the Supabase SQL editor (see <em>Migrations</em> in the README), then reload this tab.
+          These settings need the database updates <code>20261004_invitation_callouts.sql</code>,{" "}
+          <code>20261005_invitation_contacts.sql</code> and <code>20261006_invitation_reply_limits.sql</code>.
+          Run whichever haven&apos;t been yet in the Supabase SQL editor (see <em>Migrations</em> in the README), then
+          reload this tab.
         </p>
         {cabSwitch}
       </div>
@@ -295,7 +322,66 @@ export default function GuestCallOutsCard({
               onChange={(e) => set("rsvp_reply_by", e.target.value || null)}
             />
           </Labeled>
+          {!limitsMissing && (
+          <Labeled
+            label="People per invitation, at most"
+            note={<span style={hint}>Guests choose how many are coming, up to this. It also caps the cab form.</span>}
+          >
+            <select
+              style={{ ...input, width: "100%" }}
+              value={settings.rsvp_max_party}
+              onChange={(e) => set("rsvp_max_party", Number(e.target.value))}
+            >
+              {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+                <option key={n} value={n}>
+                  {n} {n === 1 ? "person" : "people"}
+                </option>
+              ))}
+            </select>
+          </Labeled>
+          )}
         </div>
+
+        {limitsMissing ? (
+          <p style={{ ...hint, margin: "12px 0 0" }}>
+            Setting how many people per invitation and the room dates needs the database update{" "}
+            <code>20261006_invitation_reply_limits.sql</code>.
+          </p>
+        ) : (
+        <>
+        <h3 style={subhead}>
+          <BedDouble size={16} /> Rooms
+        </h3>
+        <p style={{ ...hint, margin: "0 0 10px" }}>
+          The dates a guest who needs a room can pick between. Left blank, guests can pick any dates.
+        </p>
+        <div className="form-grid" style={{ alignItems: "start" }}>
+          <Labeled label="First night guests can arrive">
+            <input
+              type="date"
+              style={{ ...input, width: "100%" }}
+              value={settings.stay_window_start || ""}
+              onChange={(e) => set("stay_window_start", e.target.value || null)}
+            />
+          </Labeled>
+          <Labeled
+            label="Last day guests can leave"
+            note={
+              windowBackwards ? <span style={warn}>That&apos;s before the first night above.</span> : undefined
+            }
+          >
+            <input
+              type="date"
+              style={{ ...input, width: "100%", borderColor: windowBackwards ? "var(--color-danger-fg)" : undefined }}
+              value={settings.stay_window_end || ""}
+              min={settings.stay_window_start || undefined}
+              aria-invalid={windowBackwards}
+              onChange={(e) => set("stay_window_end", e.target.value || null)}
+            />
+          </Labeled>
+        </div>
+        </>
+        )}
 
         <h3 style={subhead}>
           <Phone size={16} /> Who guests can call
@@ -442,7 +528,7 @@ export default function GuestCallOutsCard({
 
       {admin && (
         <div style={{ display: "flex", gap: 10, marginTop: 18, alignItems: "center", flexWrap: "wrap" }}>
-          <button className="btn-anim" style={btn} type="submit" disabled={saving || !dirty}>
+          <button className="btn-anim" style={btn} type="submit" disabled={saving || !dirty || windowBackwards}>
             {saving ? <Loader2 size={14} className="spin" /> : <Save size={14} />} Save
           </button>
           {dirty && (
