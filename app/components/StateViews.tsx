@@ -40,7 +40,9 @@ export function OfflineBanner({ online, detail }: { online: boolean; detail?: st
       className="fade-slide-down"
       style={{
         position: "sticky",
-        top: 0,
+        // Below the deck's own sticky top bar, which sets the offset; 0 on
+        // the pages that have none.
+        top: "var(--sticky-offset, 0px)",
         zIndex: 90, // under .modal-overlay (1000); a modal is the more urgent thing
         display: "flex",
         alignItems: "center",

@@ -60,6 +60,7 @@ Two things the server tells us that the app surfaces:
 - `app/arrivals/[token]/` — a hotel's own live arrivals list (no sign-in; see "Hotel arrivals")
 - `app/rsvp/[token]/` — the public, per-guest RSVP form (no sign-in; see "Guest RSVP portal" below)
 - `app/drive/[token]/` — the public driver console: trips, history and profile (no sign-in, PIN-gated; see "Transport" below)
+- `app/components/CommandPalette.tsx` — "Jump to…" (⌘K): every tab, guest and vendor behind one box (see "On a phone, a tablet and a laptop")
 - `app/components/OverviewTab.tsx` — the Overview tab: the four stat bands, the suggestions card, demand vs supply, the ceremony breakdown and the reply-rate chart (see "The Overview")
 - `app/components/TransportTab.tsx` — the Transport tab: live map, dispatch queue, rides, drivers, fleet, shifts, places
 - `app/components/LiveMap.tsx` — the Leaflet map, imported with `ssr: false` because Leaflet reaches for `window`
@@ -244,9 +245,30 @@ Only colour tokens are redefined for dark, so a newly added token is never silen
 
 `--color-on-primary` is text sitting on a primary-coloured fill. It exists because "white on the brand colour" stops being true once the brand colour lightens for dark mode. For the same reason, every fill that carries on-primary text uses `--gradient-primary` (which stays deep in both themes) rather than flat `--color-primary` (which does not).
 
+### The deck's own palette
+
+The organisers' deck is a working dashboard, not an invitation, so it has a palette of its own, set out
+in the same three layers but keyed on `:root:has(.deck-scope)`. The surfaces are neutral charcoal in dark
+and neutral paper in light. Saffron gold is the one accent, used for the primary action, the selected
+state and focus, and the maroon stays for the brand mark and for danger. The guest invitation, the driver
+console, the arrivals board and the help pages keep the warm palette above, untouched.
+
+- **Why `:has()` and not a class on a wrapper:** the deck portals things onto `<body>` (dropdown menus,
+  the notification panel, toasts), and those have to pick up the same tokens. The class `deck-scope` sits
+  on `.app-shell`, the sign-in screen and the event picker.
+- **Gold takes dark text.** In the deck, `--color-on-primary` is ink rather than white. Every fill that
+  carries it is `--gradient-primary`, so the pair flips together and nothing needed changing per
+  component. Text on the hero gradient, which stays dark, uses `--color-on-hero`, as do an avatar's
+  initials.
+- **The rest is tokens too.** The shape of a button (`--radius-control`, a pill in the deck) and the
+  secondary button's colours (`--ghost-*`, a neutral chip in the deck and the brand outline elsewhere)
+  are tokens, so `lib/ui.ts` serves every surface unchanged.
+- **Fonts:** Inter carries the deck's headings (`--font-heading`). Fraunces is kept for the page title and
+  the wordmark (`--font-display`).
+
 ### Choosing a theme
 
-`ThemeToggle` is a three-way control — light / match my device / dark — in the sign-in card, the RSVP banner, the reset-password card and the deck sidebar. "Match my device" is the default and stores nothing; an explicit choice goes to `localStorage` under `wcd.theme`, per browser rather than per account, since a guest opening an RSVP link has no account.
+`ThemeToggle` is a three-way control — light / match my device / dark — in the sign-in card, the RSVP banner, the reset-password card and the deck's sidebar (folded to one cycling button on the icon rail, and in the phone's More sheet). "Match my device" is the default and stores nothing; an explicit choice goes to `localStorage` under `wcd.theme`, per browser rather than per account, since a guest opening an RSVP link has no account.
 
 `THEME_INIT_SCRIPT` (in `lib/theme.ts`) is inlined into `<head>` by the root layout and runs before the first paint, so someone who chose dark never sees a white flash. It is wrapped in a total try/catch — a throw there would block the page — and failing just falls back to following the device.
 
@@ -254,16 +276,40 @@ Only colour tokens are redefined for dark, so a newly added token is never silen
 
 `app/CollapsibleSection.tsx` wraps `<details>`/`<summary>`, so keyboard and screen-reader behaviour come for free and the content is in the HTML before hydration. The default differs by screen: **open on desktop, folded below 860px**, decided once on mount and then left to the reader — reopening on resize would fight whatever they had just chosen.
 
-## On a phone
+## On a phone, a tablet and a laptop
 
-Below 860px the sidebar stops being a sidebar: it turns into a two-row topbar — the event switcher and
-the account controls on the first row, the tabs scrolling across the second — and `app-main` takes the
-full width. Nothing about the markup changes; it is the same `.app-shell` restyled in `app/globals.css`.
+The deck's shell has three shapes, chosen by width. It is one `<aside class="app-rail">` restyled in
+`app/globals.css`, plus a tab bar that only a phone sees:
 
-**Sign out is not on that topbar.** It was a full-width button's worth of the two rows the tabs have to
-share, for the one action nobody opens the deck to do, sitting one mis-tap from the event switcher. It
-lives at the top of the **Profile** tab instead, beside the account it signs out of, and stays in the
-sidebar footer on a laptop where there is room for it.
+| Width | The tabs live in | Notes |
+|---|---|---|
+| ≥1280px | A floating sidebar with labels | It folds to the icon rail with the button at its foot, remembered per account (`wcd.rail.<user>`). |
+| 641–1279px | The 76px icon rail, always | Every icon has a tooltip on hover and on keyboard focus. The labels stay in the DOM, visually hidden, so a screen reader still reads them. The theme control folds to one button that cycles light → device → dark. |
+| ≤640px | A tab bar along the bottom | Overview, Guests, Rooms and Transport, within thumb reach, plus **More**: a bottom sheet with the other seven tabs and the theme control. The bar floats clear of the home indicator (`env(safe-area-inset-bottom)`). |
+
+The rail decides how to lay itself out from its *own* width, via a container query, rather than through
+a second copy of every rule under both the class and the media query. Below 120px wide, it is a rail.
+
+**The top bar.** Above 640px it carries chips for the numbers people open the deck to check: invited,
+attending, awaiting reply, rooms (and how many are empty), and the balance due. Each chip is a way into
+the tab that counts it. They are whole-wedding numbers (`guestTotalsAll`), so a ceremony picked on the
+Guests tab never shrinks them. After the chips come **Jump to…**, the bell and the account. On a phone the
+chips give way to the event switcher.
+
+**Jump to… (⌘K / Ctrl+K).** `app/components/CommandPalette.tsx` lists every tab, guest and vendor. Picking
+a guest clears the Guests tab's ceremony scope and focus filter, which could hide them, then searches for
+them by name. It only moves you, never changes anything, so it needs no permission check of its own.
+
+**The page heading** is a plain title, in Fraunces, with the event, its date and the countdown under it.
+There is no gradient band: the colour is saved for the one action on the screen that matters.
+
+**Sign out is not on a phone's screens.** It lives at the top of the **Profile** tab, beside the account it
+signs out of, rather than one mis-tap from the event switcher. On a tablet and a laptop it stays at the
+foot of the rail, where there is room for it.
+
+**Touch.** On a coarse pointer, fields are 16px text. Anything smaller makes iOS zoom in on focus and stay
+zoomed, which on these forms leaves half the deck off-screen. Fields and the rail's targets are at least
+44px. A dialog on a phone docks as a bottom sheet with a grab bar, sized to `92dvh`.
 
 ### Prose folds behind an (i)
 

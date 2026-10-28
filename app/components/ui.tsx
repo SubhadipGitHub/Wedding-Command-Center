@@ -615,6 +615,7 @@ const TILE_TONES: Record<string, { fg: string; bg: string }> = {
   success: { fg: "var(--color-success-fg)", bg: "var(--color-success-bg)" },
   warning: { fg: "var(--color-warning-fg)", bg: "var(--color-warning-bg)" },
   danger: { fg: "var(--color-danger-fg)", bg: "var(--color-danger-bg)" },
+  info: { fg: "var(--color-info-fg)", bg: "var(--color-info-bg)" },
 };
 
 // A number with its label. `sub` is the second reading of the same figure —
@@ -646,6 +647,8 @@ export function Tile({
   active?: boolean;
 }) {
   const t = TILE_TONES[tone] || TILE_TONES.brand;
+  // What it counts on top, beside its glyph, and the number under it, large:
+  // the order a dashboard card is read in. The number keeps the tone's colour.
   const body = (
     <>
       <div className="stat-tile-head">
@@ -654,11 +657,11 @@ export function Tile({
             <Icon size={14} />
           </span>
         )}
-        <span className="stat-tile-value" style={{ color: t.fg }}>
-          {value}
-        </span>
+        <span className="stat-tile-label">{label}</span>
       </div>
-      <div className="stat-tile-label">{label}</div>
+      <div className="stat-tile-value" style={{ color: t.fg }}>
+        {value}
+      </div>
       {sub && <div className="stat-tile-sub">{sub}</div>}
     </>
   );
@@ -682,7 +685,10 @@ export function Tile({
         textAlign: "left",
         font: "inherit",
         color: "inherit",
+        // Picked: a ring in the accent rather than a fill, so the number's own
+        // colour still reads.
         borderColor: active ? "var(--color-primary)" : "var(--color-border)",
+        boxShadow: active ? "0 0 0 1px var(--color-primary)" : card.boxShadow,
         background: active ? "var(--color-accent-light)" : "var(--color-surface)",
       }}
     >

@@ -135,6 +135,7 @@ import { BulkUploadModal, type BulkUploadResult } from "./components/BulkUploadM
 import { ContactImportModal } from "./components/ContactImportModal";
 import AuthScreen from "./AuthScreen";
 import ThemeToggle from "./ThemeToggle";
+import CommandPalette, { type PaletteItem } from "./components/CommandPalette";
 import CollapsibleSection from "./CollapsibleSection";
 import EventPicker from "./EventPicker";
 import MembersPanel from "./MembersPanel";
@@ -222,6 +223,11 @@ import {
   Utensils,
   UtensilsCrossed,
   XCircle,
+  PanelLeftClose,
+  PanelLeftOpen,
+  LayoutGrid,
+  Wallet,
+  UserCheck,
 } from "lucide-react";
 
 // One pill colour per RSVP status. Draft is the quiet one on purpose: it is
@@ -492,6 +498,9 @@ const NAV_ITEMS = [
 
 
 
+
+// The tabs a phone is opened for, on its tab bar; the rest are under "More".
+const PHONE_TABS: (typeof NAV_ITEMS)[number]["key"][] = ["overview", "guests", "rooms", "transport"];
 
 // One glyph per plate bucket, for the tiles above the guest list. Two tiles
 // fit across a phone and six buckets is a wall of numbers otherwise — the
@@ -784,7 +793,7 @@ function Avatar({ name, seed, size = 32, email, ring }: { name: string; seed: st
         position: "relative",
         overflow: "hidden",
         background: color,
-        color: "var(--color-on-primary)",
+        color: "var(--color-on-hero)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -918,6 +927,35 @@ export default function Home() {
   useEffect(() => {
     setHeroHelpOpen(false);
   }, [tab]);
+
+  // The shell. On a laptop the sidebar can fold down to its icon rail, and
+  // that is remembered per account; between a phone and a laptop it is always
+  // the rail, and on a phone it is the tab bar along the bottom, whose "More"
+  // opens a sheet with the rest. `paletteOpen` is the "Jump to…" box (⌘K).
+  const [railCollapsed, setRailCollapsed] = useStickyState<"open" | "rail">(
+    session?.user?.id ? `wcd.rail.${session.user.id}` : null,
+    "open",
+    oneOf("open", "rail")
+  );
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  useEffect(() => {
+    setMoreOpen(false);
+  }, [tab]);
+  // ⌘K on a Mac, Ctrl+K elsewhere — the shortcut every dashboard has trained
+  // people to try. Only while the deck itself is on screen.
+  const deckOnScreen = !!session && !!activeEventId && !switchingEvent;
+  useEffect(() => {
+    if (!deckOnScreen) return;
+    function onKey(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [deckOnScreen]);
 
   // Rooms tab: floor-plan map (default) vs. compact occupancy list
   const [roomView, setRoomView] = useStickyState<"map" | "list">(
@@ -3341,119 +3379,231 @@ export default function Home() {
 
   const activeNav = NAV_ITEMS.find((n) => n.key === tab)!;
 
+  // The top bar's chips: what someone opens the deck to check, each one a way
+  // into the tab that counts it. Whole-wedding numbers (`guestTotalsAll`), so a
+  // ceremony picked on the Guests tab never shrinks them.
+  const kpis: {
+    key: string;
+    icon: React.ComponentType<{ size?: number }>;
+    label: string;
+    value: string;
+    sub?: string;
+    tab: (typeof NAV_ITEMS)[number]["key"];
+  }[] = dataLoaded
+    ? [
+        { key: "invited", icon: Users, label: "Invited", value: String(guestTotalsAll.totalInvited), tab: "guests" },
+        { key: "attending", icon: UserCheck, label: "Attending", value: String(guestTotalsAll.confirmedAttending), tab: "guests" },
+        { key: "awaiting", icon: Hourglass, label: "Awaiting reply", value: String(guestTotalsAll.byStatus.pending?.guests ?? 0), tab: "guests" },
+        {
+          key: "rooms",
+          icon: BedDouble,
+          label: "Rooms",
+          value: String(totals.roomsBooked),
+          sub: totals.unassigned ? `${totals.unassigned} empty` : undefined,
+          tab: "rooms",
+        },
+        { key: "due", icon: Wallet, label: "Balance due", value: formatINR(paymentTotals.remaining), tab: "vendors" },
+      ]
+    : [];
+
+  // Everything "Jump to…" can reach. Built only while it is open: a few hundred
+  // guests is nothing to filter, but nothing at all to build on every render.
+  function paletteItems(): PaletteItem[] {
+    return [
+      ...NAV_ITEMS.map((n) => ({ id: `tab-${n.key}`, group: "Go to", label: n.label, icon: n.icon, run: () => setTab(n.key) })),
+      ...guests.map((g) => ({
+        id: `guest-${g.id}`,
+        group: "Guests",
+        label: g.name,
+        hint: [g.side, g.contact].filter(Boolean).join(" · ") || undefined,
+        icon: Users,
+        run: () => {
+          // Clear whatever would hide them, then search for them by name.
+          setGuestEventScope([]);
+          setGuestFocus(null);
+          setGuestQuery(g.name);
+          setTab("guests");
+        },
+      })),
+      ...vendors.map((v) => ({
+        id: `vendor-${v.id}`,
+        group: "Vendors",
+        label: v.name,
+        hint: VENDOR_CATEGORY_LABELS[v.category] || v.category,
+        icon: Store,
+        run: () => {
+          setVendorQuery(v.name);
+          setTab("vendors");
+        },
+      })),
+    ];
+  }
+
   return (
-    <div className="app-shell">
-      {/* First stop for anyone driving this by keyboard. The sidebar and the
-          mobile tab bar between here and the table are ~15 tab stops that get
-          walked again on every single page. Hidden until focused — see
-          .skip-link. */}
+    <div className={"app-shell deck-scope" + (railCollapsed === "rail" ? " rail-collapsed" : "")}>
+      {/* First stop for anyone driving this by keyboard. The rail and the
+          top bar between here and the table are ~20 tab stops that get walked
+          again on every single page. Hidden until focused — see .skip-link. */}
       <a className="skip-link" href="#main">
         Skip to main content
       </a>
-      <aside className="app-sidebar">
-        <div className="sidebar-brand" style={{ padding: "22px 20px 14px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <HeartHandshake size={20} color="var(--color-primary)" />
-            <span style={{ fontFamily: "var(--font-heading)", fontWeight: 700, fontSize: 17 }}>Command Deck</span>
-          </div>
-          <div style={{ fontSize: 11, color: "var(--color-text-muted)", marginTop: 4 }}>
-            {[activeEvent?.name, activeEvent?.wedding_date].filter(Boolean).join(" · ") || "Your event"}
-          </div>
+
+      {/* The sidebar on a laptop, the icon rail on a tablet; gone on a phone,
+          where the tab bar at the bottom takes over. One element, restyled —
+          see "The shell" in globals.css. */}
+      <aside className="app-rail">
+        <div className="rail-brand">
+          <span className="rail-brand-mark" aria-hidden="true">
+            <HeartHandshake size={18} />
+          </span>
+          <span className="rail-label rail-brand-name">Command Deck</span>
         </div>
 
         {/* Which event this deck is showing, and the way out to the others. */}
-        <div className="sidebar-event" style={{ padding: "0 14px 10px" }}>
-          <button
-            type="button"
-            className="btn-anim"
-            onClick={() => setSwitchingEvent(true)}
-            title="Switch to another event"
-            style={{
-              width: "100%",
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "8px 10px",
-              borderRadius: "var(--radius-sm)",
-              border: "1px solid var(--color-border)",
-              background: "var(--color-surface)",
-              cursor: "pointer",
-              textAlign: "left",
-            }}
-          >
-            <HeartHandshake size={14} color="var(--color-primary)" style={{ flexShrink: 0 }} />
-            <span style={{ minWidth: 0, flex: 1 }}>
-              <span style={{ display: "block", fontSize: 12.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {activeEvent?.name || "Event"}
-              </span>
-              <span style={{ display: "block", fontSize: 10.5, color: "var(--color-text-faint)" }}>
-                {role ? ROLE_LABELS[role] : ""}
-                {events.length > 1 ? ` · ${events.length} events` : ""}
-              </span>
+        <button
+          type="button"
+          className="rail-event btn-anim"
+          onClick={() => setSwitchingEvent(true)}
+          aria-label={`${activeEvent?.name || "Event"} — switch to another event`}
+          data-tip="Switch event"
+        >
+          <span className="rail-event-icon" aria-hidden="true">
+            <ChevronsUpDown size={15} />
+          </span>
+          <span className="rail-label rail-event-text" aria-hidden="true">
+            <span className="rail-event-name">{activeEvent?.name || "Event"}</span>
+            <span className="rail-event-meta">
+              {role ? ROLE_LABELS[role] : ""}
+              {events.length > 1 ? ` · ${events.length} events` : ""}
             </span>
-            <ChevronsUpDown size={13} color="var(--color-text-faint)" style={{ flexShrink: 0 }} />
-          </button>
-        </div>
-        <nav className="sidebar-nav" style={{ display: "flex", flexDirection: "column", gap: 2, padding: "6px 10px", flex: 1 }}>
+          </span>
+        </button>
+
+        <nav className="rail-nav" aria-label="Deck">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = tab === item.key;
             return (
               <button
                 key={item.key}
-                className="nav-item btn-anim"
+                type="button"
+                className={"rail-item" + (active ? " is-active" : "")}
+                aria-current={active ? "page" : undefined}
+                data-tip={item.label}
                 onClick={() => setTab(item.key)}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  padding: "9px 12px",
-                  borderRadius: "var(--radius-sm)",
-                  border: "none",
-                  background: active ? "var(--gradient-primary)" : "transparent",
-                  color: active ? "var(--color-on-primary)" : "var(--color-text)",
-                  boxShadow: active ? "var(--shadow-sm)" : "none",
-                  fontSize: 13.5,
-                  fontWeight: active ? 600 : 500,
-                  cursor: "pointer",
-                  textAlign: "left",
-                }}
               >
-                <Icon size={17} />
-                {item.label}
+                <span className="rail-item-icon" aria-hidden="true">
+                  <Icon size={18} />
+                </span>
+                <span className="rail-label">{item.label}</span>
               </button>
             );
           })}
         </nav>
-        <div className="sidebar-footer" style={{ padding: 14, borderTop: "1px solid var(--color-border)" }}>
-          <button
-            type="button"
-            className="btn-anim account-chip"
-            onClick={() => setTab("profile")}
-            title="Open your profile"
-          >
-            <Avatar name={displayName} seed={session.user.email || ""} email={session.user.email || ""} size={30} />
-            <span style={{ minWidth: 0, textAlign: "left" }}>
-              <span style={{ display: "block", fontSize: 12.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {displayName}
-              </span>
-              <span style={{ display: "block", fontSize: 10.5, color: "var(--color-text-faint)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {session.user.email}
-              </span>
-            </span>
-          </button>
-          <div className="sidebar-theme" style={{ display: "flex", justifyContent: "center", marginTop: 10 }}>
+
+        <div className="rail-footer">
+          <div className="rail-theme-full">
             <ThemeToggle />
           </div>
+          <div className="rail-theme-cycle" data-tip="Colour theme">
+            <ThemeToggle cycle />
+          </div>
           <button
-            className="btn-anim sidebar-signout"
-            style={{ ...btnGhost, width: "100%", justifyContent: "center", marginTop: 8 }}
-            onClick={signOut}
+            type="button"
+            className="rail-account btn-anim"
+            onClick={() => setTab("profile")}
+            aria-label={`${displayName} — open your profile`}
+            data-tip="Your profile"
           >
-            <LogOut size={14} /> Sign out
+            <Avatar name={displayName} seed={accountEmail} email={accountEmail} size={30} />
+            <span className="rail-label rail-account-text" aria-hidden="true">
+              <span className="rail-account-name">{displayName}</span>
+              <span className="rail-account-email">{accountEmail}</span>
+            </span>
+          </button>
+          <button type="button" className="rail-item rail-signout" onClick={signOut} data-tip="Sign out">
+            <span className="rail-item-icon" aria-hidden="true">
+              <LogOut size={17} />
+            </span>
+            <span className="rail-label">Sign out</span>
+          </button>
+          <button
+            type="button"
+            className="rail-item rail-collapse"
+            onClick={() => setRailCollapsed(railCollapsed === "rail" ? "open" : "rail")}
+            aria-expanded={railCollapsed !== "rail"}
+            data-tip={railCollapsed === "rail" ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            <span className="rail-item-icon" aria-hidden="true">
+              {railCollapsed === "rail" ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+            </span>
+            <span className="rail-label">{railCollapsed === "rail" ? "Expand sidebar" : "Collapse sidebar"}</span>
           </button>
         </div>
       </aside>
+
+      <div className="app-column">
+        {/* The top bar: on a laptop the numbers people open the deck to check,
+            each a way into its tab, then "Jump to…", the bell and the account.
+            On a phone, the event switcher in their place. */}
+        <header className="app-topbar">
+          <button
+            type="button"
+            className="topbar-event btn-anim"
+            onClick={() => setSwitchingEvent(true)}
+            aria-label={`${activeEvent?.name || "Event"} — switch to another event`}
+          >
+            <span className="rail-brand-mark" aria-hidden="true">
+              <HeartHandshake size={16} />
+            </span>
+            <span className="topbar-event-text" aria-hidden="true">
+              <span className="topbar-event-name">{activeEvent?.name || "Event"}</span>
+              <span className="topbar-event-meta">{role ? ROLE_LABELS[role] : ""}</span>
+            </span>
+            <ChevronsUpDown size={14} aria-hidden="true" />
+          </button>
+
+          <div className="kpi-strip" aria-label="At a glance" role="group">
+            {kpis.map((k) => {
+              const Icon = k.icon;
+              return (
+                <button
+                  key={k.key}
+                  type="button"
+                  className={"kpi-chip" + (tab === k.tab ? " is-here" : "")}
+                  onClick={() => setTab(k.tab)}
+                  title={`${k.label}: ${k.value}${k.sub ? ` (${k.sub})` : ""} — open ${NAV_ITEMS.find((n) => n.key === k.tab)?.label}`}
+                >
+                  <Icon size={14} aria-hidden="true" />
+                  <span className="kpi-chip-label">{k.label}</span>
+                  <span className="kpi-chip-value">{k.value}</span>
+                  {k.sub && <span className="kpi-chip-sub">{k.sub}</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="topbar-actions">
+            <button type="button" className="topbar-search btn-anim" onClick={() => setPaletteOpen(true)} aria-label="Jump to a tab, a guest or a vendor">
+              <Search size={15} aria-hidden="true" />
+              <span className="topbar-search-text" aria-hidden="true">Jump to…</span>
+              <kbd className="topbar-kbd" aria-hidden="true">⌘K</kbd>
+            </button>
+            <NotificationBell feed={feed} label="Alerts" />
+            <button
+              type="button"
+              className="topbar-account btn-anim"
+              onClick={() => setTab("profile")}
+              aria-label={`${displayName} — open your profile`}
+            >
+              <Avatar name={displayName} seed={accountEmail} email={accountEmail} size={30} />
+              <span className="topbar-account-text" aria-hidden="true">
+                <span className="topbar-account-name">{displayName}</span>
+                <span className="topbar-account-role">{role ? ROLE_LABELS[role] : ""}</span>
+              </span>
+            </button>
+          </div>
+        </header>
 
       <main id="main" tabIndex={-1} className="app-main">
         {/* Sticky, and above the hero: losing the network is the first thing
@@ -3461,77 +3611,34 @@ export default function Home() {
         <OfflineBanner online={online} detail="You're offline. Everything here is the last thing we loaded — you can read it, but nothing can be changed until you're back." />
 
         {dataLoaded && (
-          <div
-            className="surface-hero fade-in page-hero"
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "flex-start",
-              marginBottom: 22,
-              flexWrap: "wrap",
-              gap: 12,
-              padding: "clamp(16px, 3vw, 22px) clamp(16px, 3vw, 24px)",
-              borderRadius: "var(--radius-md)",
-              boxShadow: "var(--shadow-md)",
-            }}
-          >
-            <div>
-              <h1
-                style={{
-                  fontSize: "clamp(20px, 4vw, 26px)",
-                  margin: 0,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  color: "var(--color-on-primary)",
-                }}
-              >
-                <activeNav.icon size={22} />
-                {activeNav.label}
-              </h1>
-              <p
-                id="page-hero-help"
-                className={"page-hero-help" + (heroHelpOpen ? " open" : "")}
-                style={{ color: "rgba(255, 250, 247, 0.8)", fontSize: 13, marginTop: 6, maxWidth: 540, lineHeight: 1.55 }}
-              >
+          <div className="page-head fade-in">
+            <div className="page-head-text">
+              <h1 className="page-title">{activeNav.label}</h1>
+              <p className="page-sub">
+                {activeEvent?.name && <span className="page-sub-event">{activeEvent.name}</span>}
+                {activeEvent?.wedding_date && <span>{formatShortDate(activeEvent.wedding_date)}</span>}
+                {countdown && (
+                  <span className="page-countdown">
+                    <Clock3 size={12} aria-hidden="true" /> {countdown.label}
+                  </span>
+                )}
+              </p>
+              <p id="page-hero-help" className={"page-hero-help" + (heroHelpOpen ? " open" : "")}>
                 {activeNav.help}
               </p>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              {countdown && (
-                <div
-                  className="page-hero-countdown"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    padding: "7px 14px",
-                    borderRadius: 999,
-                    background: "rgba(255, 250, 247, 0.16)",
-                    border: "1px solid rgba(232, 183, 58, 0.5)",
-                    color: "var(--color-on-primary)",
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  <Clock3 size={14} /> {countdown.label}
-                </div>
-              )}
-              {/* Only ever on a phone, where the line under the title is
-                  hidden — see .page-hero-info in globals.css. */}
-              <button
-                type="button"
-                className="page-hero-info btn-anim"
-                aria-expanded={heroHelpOpen}
-                aria-controls="page-hero-help"
-                aria-label={heroHelpOpen ? `Hide what ${activeNav.label} is for` : `What ${activeNav.label} is for`}
-                onClick={() => setHeroHelpOpen((o) => !o)}
-              >
-                <Info size={14} />
-              </button>
-              <NotificationBell feed={feed} label="Alerts" />
-            </div>
+            {/* Only ever on a phone, where the line under the title is
+                hidden — see .page-hero-info in globals.css. */}
+            <button
+              type="button"
+              className="page-hero-info btn-anim"
+              aria-expanded={heroHelpOpen}
+              aria-controls="page-hero-help"
+              aria-label={heroHelpOpen ? `Hide what ${activeNav.label} is for` : `What ${activeNav.label} is for`}
+              onClick={() => setHeroHelpOpen((o) => !o)}
+            >
+              <Info size={15} />
+            </button>
           </div>
         )}
 
@@ -5020,11 +5127,9 @@ export default function Home() {
                             <td style={td}>{g.invited_count ?? 1}</td>
                             <td style={td}>
                               <span
+                                className="status-pill"
                                 title={rsvpStatus(g) === "draft" ? "Their invitation hasn't been sent yet" : undefined}
                                 style={{
-                                  padding: "2px 8px",
-                                  borderRadius: 12,
-                                  fontSize: 12,
                                   background: (RSVP_TONES[rsvpStatus(g)] || RSVP_TONES.pending).bg,
                                   color: (RSVP_TONES[rsvpStatus(g)] || RSVP_TONES.pending).fg,
                                 }}
@@ -5465,10 +5570,8 @@ export default function Home() {
                             {v.total_cost ? (
                               <>
                                 <span
+                                  className="status-pill"
                                   style={{
-                                    padding: "2px 8px",
-                                    borderRadius: 12,
-                                    fontSize: 11,
                                     background: paymentBg(vStatus),
                                     color: paymentFg(vStatus),
                                   }}
@@ -5792,10 +5895,8 @@ export default function Home() {
                             ) : (
                               <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start" }}>
                                 <span
+                                  className="status-pill"
                                   style={{
-                                    padding: "2px 8px",
-                                    borderRadius: 12,
-                                    fontSize: 11.5,
                                     display: "inline-flex",
                                     alignItems: "center",
                                     gap: 4,
@@ -5823,10 +5924,8 @@ export default function Home() {
                           </td>
                           <td style={td}>
                             <span
+                              className="status-pill"
                               style={{
-                                padding: "2px 8px",
-                                borderRadius: 12,
-                                fontSize: 12,
                                 fontWeight: isFull ? 700 : 400,
                                 background: isFull ? "var(--color-success-bg)" : b.rooms_booked > 0 ? "var(--color-warning-bg)" : "var(--color-surface-alt)",
                                 color: isFull ? "var(--color-success-fg)" : b.rooms_booked > 0 ? "var(--color-warning-fg)" : "var(--color-text-faint)",
@@ -6371,6 +6470,72 @@ export default function Home() {
           <span style={{ marginLeft: "auto" }}>Wedding Command Deck</span>
         </footer>
       </main>
+      </div>
+
+      {/* The phone's tab bar: the four tabs a phone is opened for, within
+          thumb reach, and "More" for the rest. Hidden above 640px, where the
+          rail does this job. */}
+      <nav className="app-tabbar" aria-label="Deck, phone">
+        {PHONE_TABS.map((key) => {
+          const item = NAV_ITEMS.find((n) => n.key === key)!;
+          const Icon = item.icon;
+          const active = tab === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              className={"tabbar-item" + (active ? " is-active" : "")}
+              aria-current={active ? "page" : undefined}
+              onClick={() => setTab(key)}
+            >
+              <span className="tabbar-icon" aria-hidden="true">
+                <Icon size={19} />
+              </span>
+              <span className="tabbar-label">{item.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          className={"tabbar-item" + (!PHONE_TABS.includes(tab) ? " is-active" : "")}
+          aria-current={!PHONE_TABS.includes(tab) ? "page" : undefined}
+          aria-haspopup="dialog"
+          aria-expanded={moreOpen}
+          onClick={() => setMoreOpen(true)}
+        >
+          <span className="tabbar-icon" aria-hidden="true">
+            <LayoutGrid size={19} />
+          </span>
+          <span className="tabbar-label">{!PHONE_TABS.includes(tab) ? activeNav.label : "More"}</span>
+        </button>
+      </nav>
+
+      <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="More" icon={LayoutGrid} maxWidth={480}>
+        <div className="more-grid">
+          {NAV_ITEMS.filter((n) => !PHONE_TABS.includes(n.key)).map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className={"more-item" + (active ? " is-active" : "")}
+                aria-current={active ? "page" : undefined}
+                onClick={() => setTab(item.key)}
+              >
+                <Icon size={18} aria-hidden="true" />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="more-theme">
+          <span>Colour theme</span>
+          <ThemeToggle />
+        </div>
+      </Modal>
+
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteOpen ? paletteItems() : []} />
 
       {/* Renders through a portal above `.modal-overlay`, so a save confirmed
           from inside a dialog is actually visible. */}

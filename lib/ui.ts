@@ -29,11 +29,12 @@ export const input: React.CSSProperties = {
 };
 
 // The primary action. Gradient rather than a flat brand fill: it is where most
-// of this theme's colour lives, and it keeps white text legible in dark mode,
-// where `--color-primary` on its own lightens too far to sit under it.
+// of this theme's colour lives, and `--color-on-primary` is only promised to
+// read on `--gradient-primary` — white on maroon on the guest pages, ink on
+// gold in the deck. The shape is a token too: a pill in the deck.
 export const btn: React.CSSProperties = {
   padding: "8px 14px",
-  borderRadius: "var(--radius-sm)",
+  borderRadius: "var(--radius-control)",
   border: "none",
   background: "var(--gradient-primary)",
   color: "var(--color-on-primary)",
@@ -46,11 +47,14 @@ export const btn: React.CSSProperties = {
   boxShadow: "var(--shadow-sm)",
 };
 
+// The secondary action. In the deck it is a neutral chip rather than a second
+// colour, so the one gold button on a screen stays the obvious next step; the
+// guest pages keep the brand outline. Both through the `--ghost-*` tokens.
 export const btnGhost: React.CSSProperties = {
   ...btn,
-  background: "transparent",
-  color: "var(--color-primary)",
-  border: "1px solid var(--color-primary)",
+  background: "var(--ghost-bg)",
+  color: "var(--ghost-fg)",
+  border: "1px solid var(--ghost-border)",
   boxShadow: "none",
 };
 

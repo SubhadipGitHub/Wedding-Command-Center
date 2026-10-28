@@ -178,7 +178,7 @@ export default function AuthScreen({ signedOutReason }: { signedOutReason?: stri
   const emailState = refused ? "error" : EMAIL_RE.test(email.trim()) ? "ok" : undefined;
 
   return (
-    <div className="auth-stage">
+    <div className="auth-stage deck-scope">
       <div className="auth-sky" aria-hidden="true">
         <span className="auth-orb auth-orb-1" />
         <span className="auth-orb auth-orb-2" />

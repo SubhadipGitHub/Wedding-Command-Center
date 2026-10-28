@@ -1135,16 +1135,7 @@ export default function TransportTab({
           >
             {lbl}
             {key === "rides" && needsAttention.length > 0 && (
-              <span
-                style={{
-                  marginLeft: 6,
-                  background: "var(--color-danger-fg)",
-                  color: "#fff",
-                  borderRadius: 999,
-                  padding: "1px 6px",
-                  fontSize: 11,
-                }}
-              >
+              <span className="count-badge count-badge--alert" aria-label={`${needsAttention.length} need attention`}>
                 {needsAttention.length}
               </span>
             )}
@@ -1458,7 +1449,7 @@ export default function TransportTab({
               >
                 {label}
                 {rideFilterCounts[key] > 0 && (
-                  <span style={{ marginLeft: 5, opacity: 0.65 }}>{rideFilterCounts[key]}</span>
+                  <span className="count-badge">{rideFilterCounts[key]}</span>
                 )}
               </button>
             ))}

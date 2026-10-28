@@ -5,7 +5,7 @@ description: The UI rules specific to Wedding Command Deck — design tokens and
 
 # Deck UI conventions
 
-These rules are what keep the three surfaces feeling like one product. Read the matching README section (Theme and colour, On a phone, Notifications and sound) before changing an area.
+These rules are what keep the three surfaces feeling like one product. Read the matching README section (Theme and colour, On a phone, a tablet and a laptop, Notifications and sound) before changing an area.
 
 ## Colour and theme
 
@@ -13,6 +13,8 @@ These rules are what keep the three surfaces feeling like one product. Read the 
 - **Adding a token** means defining it in `:root` and giving it a dark value in **both** dark blocks: the `@media (prefers-color-scheme: dark)` block guarded by `:root:not([data-theme="light"])`, and `:root[data-theme="dark"]`.
 - **Text on a brand fill** uses `--color-on-primary` on `--gradient-primary`, never on flat `--color-primary`, which lightens too far in dark mode.
 - **Colour is confined** to heroes, primary buttons, the active nav row and selected states. Cards, tables and forms stay flat. The invitation page is the exception: it is allowed atmosphere.
+- **The deck has its own palette**, keyed on `:root:has(.deck-scope)`: neutral charcoal or paper surfaces, saffron gold as the one accent, maroon for the brand mark (`--color-brand`) and danger. Any new deck token needs a value in all three deck blocks as well. In the deck, `--color-on-primary` is *ink*, so never put it on anything but `--gradient-primary`. Text on a dark fill (the hero gradient, an avatar) is `--color-on-hero`.
+- Button shape and secondary-button colours are tokens (`--radius-control`, `--ghost-bg/fg/border`). Change them in CSS, not in `lib/ui.ts`.
 - The theme switch is `ThemeToggle`, and the no-flash script is `THEME_INIT_SCRIPT` in `lib/theme.ts`. Don't add a second one.
 
 ## Building blocks. Reuse, don't re-create.
@@ -23,6 +25,9 @@ These rules are what keep the three surfaces feeling like one product. Read the 
 | Modal, labelled field, search, pager, section header | `app/components/ui.tsx` (`Modal`, `LabeledField`, `SearchInput`, `Pager` + `usePagedList`, `SectionHeader`) |
 | Menu inside a table or scroll area | `DropdownMenu` from `ui.tsx`. It portals to `<body>` so `.scroll-x` can't clip it |
 | Stat tiles | `StatBand` / `Tile`. A tile is an icon, a colour and a number, and every tile is a filter |
+| A status | `className="status-pill"` with the tone's wash and colour inline (for example `paymentBg`/`paymentFg`). It draws its own dot unless it holds an icon |
+| A count on a segmented choice | `className="count-badge"` (`count-badge--alert` when it is a call to act) inside a `.subtab-btn` |
+| Jump to a tab, guest or vendor | `CommandPalette` (⌘K). Add new searchable things to `paletteItems()` in `app/page.tsx` |
 | Loading / slow / offline / error / success | `Skeleton`, `TileSkeleton`, `TableSkeleton`, `SectionSkeleton`, `SlowHint`, `OfflineBanner`, `ErrorState`, `ErrorRow`, `useToasts` from `app/components/StateViews.tsx` |
 | No search results | `NoMatches` |
 | Prose that folds on a phone | `CollapsibleSection` (`<details>`: open on desktop, folded below 860px) |
@@ -33,10 +38,12 @@ These rules are what keep the three surfaces feeling like one product. Read the 
 
 ## Layout
 
-- **Phone breakpoint is `max-width: 860px`.** Below it, the sidebar becomes a two-row topbar (see "On a phone" in the README). Smaller tweaks sit at 640, 560 and 480px.
+- **The shell has three shapes:** a labelled sidebar at 1280px and up (it can fold to the rail), the 76px icon rail from 641 to 1279px, and a top app bar plus a bottom tab bar with a More sheet at 640px and below. See "On a phone, a tablet and a laptop" in the README. The rail's insides follow a container query on its own width, so style rail mode under `@container rail (max-width: 120px)`, not a media query.
+- **Content still folds at 860px** (`CollapsibleSection`, wide tables), and at 640px for the (i) folds and `.phone-only`. Smaller tweaks sit at 560 and 480px.
+- Anything sticky inside the deck sits at `top: var(--sticky-offset)`, which clears the sticky top bar.
 - Check every change at **375px** wide. No horizontal page scroll. Wide tables go in `.scroll-x`.
-- Tap targets are at least 44px on phone surfaces, and larger on the driver console, which is used one-handed.
-- Sign out lives in Profile on a phone, not the topbar. Don't put it back.
+- Tap targets are at least 44px on phone surfaces, and larger on the driver console, which is used one-handed. Fields are 16px text on a coarse pointer (smaller makes iOS zoom in on focus). Don't override that with a smaller inline size.
+- Sign out lives in Profile on a phone, not the top bar or the tab bar. Don't put it back.
 
 ## Motion
 

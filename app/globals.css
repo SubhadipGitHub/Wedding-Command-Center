@@ -106,9 +106,33 @@
   --art-halo: rgba(0, 0, 0, 0);
   --art-brightness: 1;
 
+  /* Text on the hero gradient — light in both themes, and separate from
+     `--color-on-primary` because the deck's primary fill is gold with dark ink
+     on it, while its hero stays dark. Also the initials on an avatar. */
+  --color-on-hero: #fffaf7;
+  /* The deck's own vocabulary (see "The deck's theme" below): the brand mark,
+     a teal for the neutral "all fine" pill, the ground a chip or segmented
+     control sits on, and the active rail item. Defined here as well so any
+     surface can use them; the deck scope retunes them. */
+  --color-brand: #a81d2e;
+  --color-info-bg: #ddf2f0;
+  --color-info-fg: #0e6a64;
+  --color-chip: #f6eee6;
+  --color-rail-active: #211a17;
+  --color-on-rail-active: #fffaf7;
+
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 16px;
+  --radius-pill: 999px;
+  /* The shape of a button, and the secondary button's colours. They point at
+     other tokens, so they follow the theme without dark values of their own;
+     the deck scope repoints them. */
+  --radius-control: var(--radius-sm);
+  --ghost-bg: transparent;
+  --ghost-fg: var(--color-primary);
+  --ghost-border: var(--color-primary);
+  --font-display: var(--font-fraunces), Georgia, "Times New Roman", serif;
   --font-heading: var(--font-fraunces), Georgia, "Times New Roman", serif;
   --font-body: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --transition-fast: 140ms ease;
@@ -192,6 +216,14 @@
     --room-bg: #110c0a;
     --art-halo: rgba(244, 230, 198, 0.3);
     --art-brightness: 0.9;
+
+    --color-on-hero: #fffaf7;
+    --color-brand: #e0566b;
+    --color-info-bg: #12302e;
+    --color-info-fg: #6fd6cc;
+    --color-chip: #2b211d;
+    --color-rail-active: #f6ece4;
+    --color-on-rail-active: #211a17;
   }
 }
 
@@ -266,6 +298,211 @@
   --room-bg: #110c0a;
   --art-halo: rgba(244, 230, 198, 0.3);
   --art-brightness: 0.9;
+
+  --color-on-hero: #fffaf7;
+  --color-brand: #e0566b;
+  --color-info-bg: #12302e;
+  --color-info-fg: #6fd6cc;
+  --color-chip: #2b211d;
+  --color-rail-active: #f6ece4;
+  --color-on-rail-active: #211a17;
+}
+
+/* ---------------------------------------------------------------------------
+   The deck's theme
+   ---------------------------------------------------------------------------
+   The organisers' deck is a working dashboard, not an invitation, so it gets
+   its own palette: neutral charcoal (or neutral paper) surfaces, saffron gold
+   as the one accent — the primary action, the selected state, focus — and the
+   maroon kept for the brand mark and for danger. The guest invitation, the
+   driver console and the arrivals board keep the warm palette above.
+
+   Scoped with `:root:has(.deck-scope)` rather than a class on a wrapper: the
+   tokens have to reach things the deck portals onto <body> (dropdown menus,
+   the notification panel, toasts), which sit outside any wrapper. The class
+   is on `.app-shell`, the sign-in screen and the event picker.
+
+   The same three layers as above, and in the same order, written *after*
+   them. Each dark block sets every token the light one does, so the light
+   deck values can never show through in dark.
+
+   `--color-on-primary` turns dark here: text on a gold fill is ink, not
+   white. Every fill that carries it is `--gradient-primary`, so flipping the
+   pair together flips every primary button and selected state at once.
+   --------------------------------------------------------------------------- */
+:root:has(.deck-scope) {
+  --color-primary: #9a6700;
+  --color-primary-dark: #7a5200;
+  --color-primary-light: #c48a12;
+  --color-on-primary: #1c1405;
+
+  --color-accent: #d99b0c;
+  --color-accent-light: #fbf1d9;
+  --color-gold-leaf: #e8b73a;
+
+  --color-bg: #f3f3f1;
+  --color-surface: #ffffff;
+  --color-surface-alt: #f7f7f5;
+  --color-border: #e4e4e0;
+
+  --color-text: #18181b;
+  --color-text-muted: #55555d;
+  --color-text-faint: #7d7d86;
+
+  --color-success-bg: #e3f4e6;
+  --color-success-fg: #1a6b2c;
+  --color-warning-bg: #fcf0d6;
+  --color-warning-fg: #855b00;
+  --color-danger-bg: #fbe7e8;
+  --color-danger-fg: #a81d2e;
+  --color-info-bg: #dff3f1;
+  --color-info-fg: #0e6a64;
+
+  --color-overlay: rgba(12, 12, 14, 0.48);
+  --color-nav-hover: rgba(24, 24, 27, 0.06);
+
+  --color-brand: #a81d2e;
+  --color-on-hero: #f7f7f8;
+  --color-chip: #ececea;
+  --color-rail-active: #18181b;
+  --color-on-rail-active: #ffffff;
+
+  --gradient-hero: linear-gradient(135deg, #17171a 0%, #221519 58%, #4a1019 100%);
+  --gradient-primary: linear-gradient(135deg, #f3bd45 0%, #e6a41f 100%);
+  --gradient-gold: linear-gradient(135deg, #d99b0c 0%, #e8b73a 100%);
+  --sheen-gold: linear-gradient(90deg, transparent, rgba(232, 183, 58, 0.5), transparent);
+  --skeleton-sheen: rgba(255, 255, 255, 0.6);
+
+  --shadow-sm: 0 1px 2px rgba(16, 16, 20, 0.05);
+  --shadow-md: 0 6px 20px rgba(16, 16, 20, 0.07);
+  --shadow-lg: 0 18px 48px rgba(16, 16, 20, 0.16);
+
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  /* Inter for every heading in the deck; Fraunces is kept for the page title
+     and the wordmark, through --font-display. */
+  --font-heading: var(--font-body);
+  --radius-control: var(--radius-pill);
+  --ghost-bg: var(--color-surface);
+  --ghost-fg: var(--color-text);
+  --ghost-border: var(--color-border);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):has(.deck-scope) {
+    --color-primary: #f0b32e;
+    --color-primary-dark: #c48a12;
+    --color-primary-light: #f7cc66;
+    --color-on-primary: #1a1206;
+
+    --color-accent: #f0b32e;
+    --color-accent-light: #2c2514;
+    --color-gold-leaf: #f0c95a;
+
+    --color-bg: #0e0e10;
+    --color-surface: #18181b;
+    --color-surface-alt: #1f1f23;
+    --color-border: #2a2a2f;
+
+    --color-text: #f4f4f5;
+    --color-text-muted: #a8a8b0;
+    --color-text-faint: #84848d;
+
+    --color-success-bg: #12291a;
+    --color-success-fg: #6fd68a;
+    --color-warning-bg: #2e2410;
+    --color-warning-fg: #f0c460;
+    --color-danger-bg: #31161a;
+    --color-danger-fg: #f28b99;
+    --color-info-bg: #102a29;
+    --color-info-fg: #6fd6cc;
+
+    --color-overlay: rgba(0, 0, 0, 0.66);
+    --color-nav-hover: rgba(255, 255, 255, 0.06);
+
+    --color-brand: #e0566b;
+    --color-on-hero: #f4f4f5;
+    --color-chip: #232328;
+    --color-rail-active: #f4f4f5;
+    --color-on-rail-active: #18181b;
+
+    --gradient-hero: linear-gradient(135deg, #141416 0%, #1d1418 58%, #3a1219 100%);
+    --gradient-primary: linear-gradient(135deg, #f5c04a 0%, #eaa823 100%);
+    --gradient-gold: linear-gradient(135deg, #b8860b 0%, #d9a520 100%);
+    --sheen-gold: linear-gradient(90deg, transparent, rgba(240, 201, 90, 0.35), transparent);
+    --skeleton-sheen: rgba(255, 255, 255, 0.06);
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+    --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.6);
+
+    --radius-sm: 10px;
+    --radius-md: 16px;
+    --radius-lg: 22px;
+    --font-heading: var(--font-body);
+    --radius-control: var(--radius-pill);
+    --ghost-bg: var(--color-surface);
+    --ghost-fg: var(--color-text);
+    --ghost-border: var(--color-border);
+  }
+}
+
+:root[data-theme="dark"]:has(.deck-scope) {
+  --color-primary: #f0b32e;
+  --color-primary-dark: #c48a12;
+  --color-primary-light: #f7cc66;
+  --color-on-primary: #1a1206;
+
+  --color-accent: #f0b32e;
+  --color-accent-light: #2c2514;
+  --color-gold-leaf: #f0c95a;
+
+  --color-bg: #0e0e10;
+  --color-surface: #18181b;
+  --color-surface-alt: #1f1f23;
+  --color-border: #2a2a2f;
+
+  --color-text: #f4f4f5;
+  --color-text-muted: #a8a8b0;
+  --color-text-faint: #84848d;
+
+  --color-success-bg: #12291a;
+  --color-success-fg: #6fd68a;
+  --color-warning-bg: #2e2410;
+  --color-warning-fg: #f0c460;
+  --color-danger-bg: #31161a;
+  --color-danger-fg: #f28b99;
+  --color-info-bg: #102a29;
+  --color-info-fg: #6fd6cc;
+
+  --color-overlay: rgba(0, 0, 0, 0.66);
+  --color-nav-hover: rgba(255, 255, 255, 0.06);
+
+  --color-brand: #e0566b;
+  --color-on-hero: #f4f4f5;
+  --color-chip: #232328;
+  --color-rail-active: #f4f4f5;
+  --color-on-rail-active: #18181b;
+
+  --gradient-hero: linear-gradient(135deg, #141416 0%, #1d1418 58%, #3a1219 100%);
+  --gradient-primary: linear-gradient(135deg, #f5c04a 0%, #eaa823 100%);
+  --gradient-gold: linear-gradient(135deg, #b8860b 0%, #d9a520 100%);
+  --sheen-gold: linear-gradient(90deg, transparent, rgba(240, 201, 90, 0.35), transparent);
+  --skeleton-sheen: rgba(255, 255, 255, 0.06);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.6);
+
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --font-heading: var(--font-body);
+  --radius-control: var(--radius-pill);
+  --ghost-bg: var(--color-surface);
+  --ghost-fg: var(--color-text);
+  --ghost-border: var(--color-border);
 }
 
 * {
@@ -327,7 +564,7 @@ table {
   transform: translateY(calc(-100% - 16px));
   padding: 9px 14px;
   border-radius: var(--radius-sm);
-  background: var(--color-primary);
+  background: var(--gradient-primary);
   color: var(--color-on-primary);
   font-size: 13.5px;
   font-weight: 600;
@@ -605,178 +842,680 @@ table {
   height: 16px;
 }
 
-/* ---- layout: sidebar shell ---- */
+/* ---------------------------------------------------------------------------
+   The shell: sidebar, icon rail, tab bar
+   ---------------------------------------------------------------------------
+   One sidebar element in three shapes, chosen by width:
+
+     ≥1280px    a floating sidebar with labels, which can fold to the rail
+                (`.rail-collapsed`, remembered per account)
+     641–1279   the icon rail, always: 76px with a tooltip on every icon
+     ≤640       gone — a top app bar carries the event switcher, and a tab
+                bar along the bottom carries the tabs, within thumb reach
+
+   What the rail's *contents* do is decided by a container query on the rail's
+   own width rather than by repeating every rule under both the class and the
+   media query: anything under 120px wide lays itself out as a rail.
+
+   The tooltips are pseudo-elements, so they cannot be read by a screen
+   reader; that is fine because each label is still in the DOM, only
+   visually hidden (the `.sr-only` technique, not `display: none`).
+   --------------------------------------------------------------------------- */
 .app-shell {
   display: flex;
   min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--color-bg);
 }
-.app-sidebar {
-  width: 224px;
-  flex-shrink: 0;
-  background: var(--color-surface);
-  border-right: 1px solid var(--color-border);
-  display: flex;
-  flex-direction: column;
-  position: sticky;
-  top: 0;
-  height: 100vh;
-}
-.app-main {
+.app-column {
   flex: 1;
   min-width: 0;
-  padding: 30px 36px 60px;
-  width: 100%;
+  display: flex;
+  flex-direction: column;
 }
 
-@media (max-width: 860px) {
-  .app-shell {
-    flex-direction: column;
+.app-rail {
+  container: rail / inline-size;
+  position: sticky;
+  top: 12px;
+  align-self: flex-start;
+  flex-shrink: 0;
+  width: 236px;
+  height: calc(100vh - 24px);
+  height: calc(100dvh - 24px);
+  margin: 12px 0 12px 12px;
+  padding: 14px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  z-index: 40;
+  transition: width var(--transition-base);
+}
+.app-shell.rail-collapsed .app-rail {
+  width: 76px;
+}
+@media (max-width: 1279px) {
+  .app-rail {
+    width: 76px;
   }
-  .app-sidebar {
-    width: 100%;
-    height: auto;
-    position: static;
-    flex-direction: row;
-    align-items: center;
-    overflow-x: auto;
+  .rail-collapse {
+    display: none !important;
   }
-  .app-sidebar .sidebar-brand {
-    display: none;
-  }
-  .app-sidebar .sidebar-nav {
-    flex-direction: row !important;
-    flex: 1;
-  }
-  .app-sidebar .sidebar-footer {
-    border-top: none !important;
-    border-left: 1px solid var(--color-border);
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .app-sidebar .sidebar-footer .account-chip {
-    width: auto;
-  }
-  .app-sidebar .sidebar-footer .account-chip span {
-    display: none;
-  }
-  /* Sign out is off the phone topbar entirely. It was a full-width button's
-     worth of the two rows the tabs have to share, for the one action nobody
-     opens the deck to do — and one mis-tap from the event switcher it sits
-     beside. It lives under Profile on a phone, at the foot of the account
-     card, which is where a phone user looks for it anyway. */
-  .app-sidebar .sidebar-signout {
-    display: none;
-  }
-  /* The theme control sits inline with the account rather than stacked. */
-  .app-sidebar .sidebar-theme {
-    margin-top: 0 !important;
-  }
-  .app-main {
-    padding: 18px 16px 40px;
-  }
-
-  /* Eight tabs never fit across a phone. They scroll rather than squeeze:
-     `flex-shrink: 0` on both the button and its icon is what makes that work
-     — without it the flex row compresses every item toward zero width, and
-     because an inline SVG shrinks on the main axis while keeping its cross
-     size, the icons collapse to 0×17 and the whole nav becomes a sliver.
-     Squeezing was tried first and did exactly that. */
-  /* Two rows rather than one: the event switcher and the account controls
-     share the top, and the tabs get the full width underneath. Crammed onto a
-     single row they were left with no space at all and scrolled to nothing. */
-  .app-sidebar {
-    overflow-x: hidden;
-    flex-wrap: wrap;
-    align-items: center;
-    padding-bottom: 4px;
-  }
-  .app-sidebar .sidebar-event {
-    flex: 1;
-    min-width: 0;
-    padding: 8px 12px !important;
-  }
-  .app-sidebar .sidebar-nav {
-    order: 3;
-    flex-direction: row !important;
-    /* !important because the element carries an inline `flex: 1`, which sets
-       flex-basis to 0 and would otherwise keep the tabs on the top row. */
-    flex: 0 0 100% !important;
-    width: 100%;
-    min-width: 0;
-    overflow-x: auto;
-    border-top: 1px solid var(--color-border);
-    padding-top: 6px !important;
+}
+/* A short laptop screen: eleven tabs plus the footer stop fitting, so the
+   whole rail scrolls. Tooltips would be clipped by that, so it is only done
+   when it has to be. */
+@media (max-height: 680px) {
+  .app-rail {
+    overflow-y: auto;
     scrollbar-width: none;
-    -ms-overflow-style: none;
   }
-  .app-sidebar .sidebar-nav::-webkit-scrollbar {
-    display: none;
+}
+
+.rail-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 6px 12px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 17px;
+  white-space: nowrap;
+}
+.rail-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: var(--color-brand);
+  color: var(--color-on-hero);
+  flex-shrink: 0;
+}
+
+.rail-event {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.rail-event:hover {
+  border-color: var(--color-primary);
+}
+.rail-event-icon {
+  order: 2;
+  display: inline-flex;
+  color: var(--color-text-faint);
+  flex-shrink: 0;
+}
+.rail-event-text {
+  flex: 1;
+  min-width: 0;
+}
+.rail-event-name,
+.rail-account-name {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-event-meta,
+.rail-account-email {
+  display: block;
+  font-size: 10.5px;
+  color: var(--color-text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-height: 0;
+}
+.rail-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--color-text-muted);
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.rail-item:hover {
+  background: var(--color-nav-hover);
+  color: var(--color-text);
+}
+.rail-item.is-active {
+  background: var(--color-rail-active);
+  color: var(--color-on-rail-active);
+  font-weight: 600;
+}
+.rail-item-icon {
+  display: inline-flex;
+  justify-content: center;
+  width: 20px;
+  flex-shrink: 0;
+}
+@media (max-height: 760px) {
+  .rail-item {
+    min-height: 38px;
   }
-  .app-sidebar .sidebar-nav .nav-item {
-    flex-direction: column;
-    flex-shrink: 0;
-    gap: 3px !important;
-    padding: 7px 12px !important;
-    font-size: 10.5px !important;
-    text-align: center !important;
+}
+
+.rail-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+.rail-theme-full {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 6px;
+}
+.rail-theme-cycle {
+  position: relative;
+  display: none;
+  justify-content: center;
+}
+.theme-cycle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-alt);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.theme-cycle-btn:hover {
+  color: var(--color-text);
+}
+.rail-account {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--color-text);
+  font-family: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.rail-account:hover {
+  background: var(--color-nav-hover);
+}
+.rail-account-text {
+  min-width: 0;
+}
+
+/* The rail: icons in circles, the active one filled, labels kept for screen
+   readers only. */
+@container rail (max-width: 120px) {
+  .rail-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
     white-space: nowrap;
+    border: 0;
   }
-  .app-sidebar .sidebar-nav .nav-item svg {
-    flex-shrink: 0;
+  .rail-brand {
+    justify-content: center;
+    padding: 2px 0 12px;
   }
-  /* The account block keeps its width so the nav is what scrolls. */
-  .app-sidebar .sidebar-footer {
-    flex-shrink: 0;
+  .rail-event {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    margin: 0 auto 8px;
+    justify-content: center;
+    border-radius: 50%;
   }
-}
-
-/* On a phone the account chip is just taking room the tabs need — the same
-   account is one tap away under Profile. */
-@media (max-width: 560px) {
-  .app-sidebar .sidebar-footer .account-chip {
+  .rail-event-icon {
+    order: 0;
+  }
+  .rail-nav,
+  .rail-footer {
+    align-items: center;
+  }
+  .rail-item {
+    width: 44px;
+    min-height: 44px;
+    height: 44px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+  }
+  .rail-theme-full {
     display: none;
   }
-  /* Nothing left but the theme switch, so the divider it sat behind is just
-     a line in the middle of the row. */
-  .app-sidebar .sidebar-footer {
-    border-left: none !important;
-    padding: 8px 12px !important;
+  .rail-theme-cycle {
+    display: flex;
+  }
+  .rail-account {
+    width: auto;
+    padding: 4px;
+    justify-content: center;
+    border-radius: 50%;
+  }
+  .app-rail [data-tip]:hover::after,
+  .app-rail [data-tip]:focus-visible::after,
+  .app-rail [data-tip]:focus-within::after {
+    content: attr(data-tip);
+    position: absolute;
+    left: calc(100% + 14px);
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 5px 10px;
+    border-radius: 8px;
+    background: var(--color-text);
+    color: var(--color-bg);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    pointer-events: none;
+    box-shadow: var(--shadow-md);
+    z-index: 100;
   }
 }
 
-/* ---- the page hero on a phone ----------------------------------------------
-   The strip of prose under the title is an orientation line: worth its room
-   the first time, worth none of it on the twentieth visit, and on a phone it
-   is three lines above the first number. So on a phone it folds behind the
-   (i) beside the countdown, the same affordance the stat bands and the
-   section headings use, and the hero itself loses the padding it was
-   spending on a title and a pill. The base rule comes first — a
-   `display: none` declared after the media query would win over it and the
-   button would never appear. */
+/* ---- the top bar ---------------------------------------------------------- */
+.app-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px clamp(16px, 2.6vw, 32px) 10px;
+  background: var(--color-bg);
+}
+.topbar-event {
+  display: none;
+}
+.kpi-strip {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* The last chip fades out rather than being cut off mid-number, which is
+     what says "there is more this way". */
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+  padding-right: 24px;
+}
+.kpi-strip::-webkit-scrollbar {
+  display: none;
+}
+.kpi-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast);
+}
+.kpi-chip:hover {
+  border-color: var(--color-primary);
+}
+/* The chips that count the tab you're on: lifted onto the chip ground rather
+   than ringed, so three of them on Guests don't shout. */
+.kpi-chip.is-here {
+  background: var(--color-chip);
+  border-color: transparent;
+}
+.kpi-chip-value {
+  color: var(--color-text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.kpi-chip-sub {
+  color: var(--color-text-faint);
+}
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.topbar-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  min-width: 180px;
+  padding: 0 8px 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-faint);
+  font-family: var(--font-body);
+  font-size: 13px;
+  cursor: pointer;
+}
+.topbar-search:hover {
+  color: var(--color-text);
+  border-color: var(--color-text-faint);
+}
+.topbar-search-text {
+  flex: 1;
+  text-align: left;
+}
+.topbar-kbd {
+  font-family: var(--font-body);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--color-chip);
+  color: var(--color-text-muted);
+}
+.app-topbar .notice-bell {
+  width: 36px;
+  height: 36px;
+}
+.topbar-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 3px 12px 3px 3px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.topbar-account:hover {
+  border-color: var(--color-text-faint);
+}
+.topbar-account-name {
+  display: block;
+  max-width: 140px;
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topbar-account-role {
+  display: block;
+  font-size: 10.5px;
+  color: var(--color-text-faint);
+}
+/* A laptop narrower than the sidebar wants: the account shrinks to its
+   avatar and the search to its icon, so the chips keep their room. The
+   sidebar footer already says who is signed in. */
+@media (max-width: 1279px) {
+  .topbar-account {
+    padding: 3px;
+  }
+  .topbar-account-text {
+    display: none;
+  }
+}
+@media (max-width: 1023px) {
+  .topbar-search {
+    min-width: 0;
+    width: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+  .topbar-search-text,
+  .topbar-kbd {
+    display: none;
+  }
+}
+
+/* ---- the page heading: a title, the event under it, and the (i) -----------
+   No gradient band: the title sits on the page, as in any dashboard, and the
+   colour is saved for the one action that matters on the screen. The line
+   saying what the tab is for is an orientation line — worth its room the
+   first time, none of it on the twentieth visit — so on a phone it folds
+   behind the (i). The base rule comes first: a `display: none` declared after
+   the media query would win over it and the button would never appear. */
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 4px 0 22px;
+}
+.page-head-text {
+  min-width: 0;
+}
+.page-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+.page-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+.page-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-light);
+  color: var(--color-primary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.page-hero-help {
+  margin: 8px 0 0;
+  max-width: 640px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-text-faint);
+}
 .page-hero-info {
   display: none;
   align-items: center;
   justify-content: center;
-  padding: 7px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 250, 247, 0.28);
-  background: rgba(255, 250, 247, 0.16);
-  color: var(--color-on-primary);
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
   cursor: pointer;
 }
 .page-hero-info[aria-expanded="true"] {
-  background: rgba(255, 250, 247, 0.32);
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.app-main {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 8px clamp(16px, 2.6vw, 32px) 60px;
+}
+
+/* ---- the phone's tab bar, and the More sheet ------------------------------ */
+.app-tabbar {
+  display: none;
+}
+.more-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.more-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 0 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-alt);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.more-item.is-active {
+  background: var(--color-rail-active);
+  border-color: transparent;
+  color: var(--color-on-rail-active);
+  font-weight: 600;
+}
+.more-theme {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border);
+  font-size: 13px;
+  color: var(--color-text-muted);
 }
 
 @media (max-width: 640px) {
-  .page-hero {
-    padding: 14px 16px !important;
-    gap: 8px !important;
-    margin-bottom: 16px !important;
+  .app-rail {
+    display: none;
   }
-  .page-hero h1 {
-    gap: 8px !important;
+  .app-topbar {
+    padding: calc(10px + env(safe-area-inset-top)) 16px 8px;
+    gap: 8px;
+  }
+  .topbar-event {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex: 1;
+    min-width: 0;
+    padding: 4px 10px 4px 4px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-family: var(--font-body);
+    text-align: left;
+    cursor: pointer;
+  }
+  .topbar-event > svg {
+    color: var(--color-text-faint);
+    flex-shrink: 0;
+  }
+  .topbar-event .rail-brand-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+  }
+  .topbar-event-text {
+    flex: 1;
+    min-width: 0;
+  }
+  .topbar-event-name {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .topbar-event-meta {
+    display: block;
+    font-size: 10.5px;
+    color: var(--color-text-faint);
+  }
+  .kpi-strip {
+    display: none;
+  }
+  .topbar-actions {
+    margin-left: 0;
+    gap: 6px;
+  }
+  .topbar-search,
+  .app-topbar .notice-bell {
+    width: 40px;
+    height: 40px;
+  }
+  .app-main {
+    padding: 6px 16px calc(96px + env(safe-area-inset-bottom));
+  }
+  .page-head {
+    margin-bottom: 16px;
+  }
+  .page-title {
+    font-size: 24px;
+  }
+  /* The top bar already names the event. */
+  .page-sub-event {
+    display: none;
   }
   .page-hero-help {
     display: none;
@@ -787,17 +1526,71 @@ table {
   .page-hero-info {
     display: inline-flex;
   }
-  .page-hero-countdown {
-    padding: 5px 10px !important;
+
+  /* Floating, and inset from the edges, so it reads as a control rather than
+     the bottom of the page — and it clears the home indicator on its own. */
+  .app-tabbar {
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    z-index: 60;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 2px;
+    padding: 6px;
+    border-radius: 24px;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-lg);
+  }
+  .tabbar-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 0;
+    min-height: 54px;
+    padding: 4px 2px;
+    border: none;
+    border-radius: 18px;
+    background: none;
+    color: var(--color-text-muted);
+    font-family: var(--font-body);
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tabbar-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 46px;
+    height: 28px;
+    border-radius: var(--radius-pill);
+    transition: background var(--transition-fast), color var(--transition-fast);
+  }
+  .tabbar-label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tabbar-item.is-active {
+    color: var(--color-text);
+  }
+  .tabbar-item.is-active .tabbar-icon {
+    background: var(--color-rail-active);
+    color: var(--color-on-rail-active);
   }
 }
 
-/* ---- fluid page rhythm ----------------------------------------------------
-   Padding and gaps scale with the viewport instead of stepping at one
-   breakpoint, so the layout stays comfortable at tablet widths too. */
-@media (min-width: 861px) {
-  .app-main {
-    padding: clamp(20px, 2.6vw, 34px) clamp(20px, 3vw, 40px) 60px;
+@media (prefers-reduced-motion: reduce) {
+  .app-rail,
+  .rail-item,
+  .tabbar-icon {
+    transition: none;
   }
 }
 
@@ -903,7 +1696,9 @@ video {
   color: var(--color-primary);
 }
 
-/* ---- one tile: an icon on its tone's wash, the number, what it counts ---- */
+/* ---- one tile: what it counts beside its glyph, then the number, large ----
+   The order a dashboard card is read in. The number is Inter with tabular
+   figures in the deck, so a column of tiles lines up digit for digit. */
 .stat-tile-head {
   display: flex;
   align-items: center;
@@ -914,28 +1709,38 @@ video {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
   flex-shrink: 0;
 }
 .stat-tile-value {
   font-family: var(--font-heading);
-  font-size: 26px;
-  font-weight: 700;
-  line-height: 1.15;
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  margin-top: 12px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .stat-tile-label {
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--color-text-muted);
-  margin-top: 4px;
+  min-width: 0;
+  line-height: 1.3;
 }
 .stat-tile-sub {
   font-size: 11.5px;
   color: var(--color-text-faint);
-  margin-top: 2px;
+  margin-top: 3px;
+}
+.stat-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
 }
 
 /* ---- responsive stat-tile grids ---- */
@@ -1016,11 +1821,12 @@ video {
     border-radius: 7px;
   }
   .stat-tile-value {
-    font-size: 21px;
+    font-size: 22px;
+    margin-top: 8px;
   }
   .stat-tile-label {
     font-size: 11.5px;
-    line-height: 1.35;
+    line-height: 1.3;
   }
   .stat-tile-sub {
     font-size: 10.5px;
@@ -1519,25 +2325,6 @@ video {
   color: var(--color-on-primary);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
-}
-
-/* ---- sidebar account chip (opens the Profile tab) ---- */
-.account-chip {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  padding: 7px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-alt);
-  cursor: pointer;
-  font-family: var(--font-body);
-  color: var(--color-text);
-  min-width: 0;
-}
-.account-chip:hover {
-  border-color: var(--color-primary);
 }
 
 /* ---- responsive tables: card-mode isn't worth the complexity here — the
@@ -2128,7 +2915,7 @@ video {
   padding: 7px 14px;
   border: 0;
   border-radius: var(--radius-sm);
-  background: var(--color-primary);
+  background: var(--gradient-primary);
   color: var(--color-on-primary);
   font-family: var(--font-body);
   font-size: 12.5px;
@@ -2624,7 +3411,7 @@ video {
   gap: 20px;
   padding: clamp(24px, 3vw, 34px);
   background: var(--gradient-hero);
-  color: var(--color-on-primary);
+  color: var(--color-on-hero);
   overflow: hidden;
 }
 .auth-art::after {
@@ -5376,6 +6163,309 @@ video {
   .gallery-open img {
     transition: none !important;
   }
+}
+
+/* ---------------------------------------------------------------------------
+   The deck's components
+   ---------------------------------------------------------------------------
+   Shapes for the things every tab is built from, in the deck only: the guest
+   and driver pages share some of these classes (`.subtab-row`, `.ride-pill`)
+   and keep their own look, so each rule here is under `.deck-scope`.
+   --------------------------------------------------------------------------- */
+
+/* How far below the top of the window a sticky thing has to sit to clear the
+   deck's own sticky top bar. Read by the offline banner. */
+.app-shell {
+  --sticky-offset: 60px;
+}
+@media (max-width: 640px) {
+  .app-shell {
+    --sticky-offset: calc(58px + env(safe-area-inset-top));
+  }
+}
+
+.deck-scope h2,
+.deck-scope h3 {
+  letter-spacing: -0.01em;
+}
+.deck-scope .auth-title,
+.deck-scope .auth-brand,
+.deck-scope .auth-art-copy h2 {
+  font-family: var(--font-display);
+}
+.deck-scope .auth-brand-mark {
+  background: var(--color-brand);
+  color: var(--color-on-hero);
+}
+
+/* A small round counter: on a segmented control, how many each choice holds;
+   `--alert` when the number is a call to act. */
+.count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-chip);
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.count-badge--alert {
+  background: var(--color-danger-fg);
+  color: var(--color-surface);
+}
+
+/* A status, as a pill: the tone's wash and colour come inline from the code
+   that knows the status; the shape and the dot come from here. The dot is
+   only drawn when the pill has no icon of its own. */
+.status-pill,
+.deck-scope .ride-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.status-pill:not(:has(svg))::before,
+.deck-scope .ride-pill:not(:has(svg))::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+/* Segmented control: a pill track with the picked choice lifted onto it. On a
+   phone it scrolls sideways rather than wrapping into a second row. */
+.deck-scope .subtab-row {
+  display: inline-flex;
+  max-width: 100%;
+  gap: 2px;
+  padding: 4px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--color-chip);
+}
+.deck-scope .subtab-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.deck-scope .subtab-btn:hover {
+  color: var(--color-text);
+}
+.deck-scope .subtab-btn.active {
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border);
+}
+.deck-scope .subtab-btn.active .count-badge {
+  background: var(--color-rail-active);
+  color: var(--color-on-rail-active);
+}
+.deck-scope .subtab-btn.active .count-badge--alert {
+  background: var(--color-danger-fg);
+  color: var(--color-surface);
+}
+@media (max-width: 640px) {
+  .deck-scope .subtab-row {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .deck-scope .subtab-row::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* The theme switch, picked state in the accent like every other selection. */
+.deck-scope .theme-toggle,
+:root:has(.deck-scope) .modal-panel .theme-toggle {
+  background: var(--color-chip);
+  border-color: transparent;
+}
+
+/* Tables: a header band, and rows that answer a hover. */
+.deck-scope .app-main table thead th,
+.deck-scope .modal-panel table thead th {
+  background: var(--color-surface-alt);
+}
+.deck-scope .app-main table thead th:first-child {
+  border-top-left-radius: var(--radius-sm);
+  border-bottom-left-radius: var(--radius-sm);
+}
+.deck-scope .app-main table thead th:last-child {
+  border-top-right-radius: var(--radius-sm);
+  border-bottom-right-radius: var(--radius-sm);
+}
+.deck-scope .app-main table thead tr {
+  border-bottom: none !important;
+}
+.deck-scope .table-row:hover {
+  background: var(--color-nav-hover);
+}
+
+/* Fields and buttons: a 40px control everywhere, which is what lets a pill
+   button and a field sit on the same line without one looking dropped. */
+.deck-scope input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+.deck-scope select {
+  min-height: 40px;
+}
+.deck-scope input:focus-visible,
+.deck-scope select:focus-visible,
+.deck-scope textarea:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+  border-color: var(--color-primary) !important;
+}
+.deck-scope .checkbox-input,
+.deck-scope input[type="checkbox"] {
+  accent-color: var(--color-accent);
+}
+
+/* A touch screen: 44px targets and 16px text in fields. Below 16px, iOS
+   zooms the page in on every tap into a field and does not zoom back out,
+   which on a form-heavy screen leaves the deck permanently half off-screen.
+   `!important` because the size is set inline by the shared `input` style. */
+@media (pointer: coarse) {
+  .deck-scope input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  .deck-scope select,
+  .deck-scope textarea {
+    font-size: 16px !important;
+  }
+  .deck-scope input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  .deck-scope select {
+    min-height: 44px;
+  }
+  .deck-scope .app-main button.btn-anim,
+  .deck-scope .modal-panel button.btn-anim {
+    min-height: 40px;
+  }
+  .deck-scope .rail-item,
+  .deck-scope .kpi-chip {
+    min-height: 44px;
+  }
+}
+
+/* A dialog on a phone is already a bottom sheet (see "modals" above); this
+   gives it the grab bar people expect on one, and sizes it to the visible
+   window rather than the one behind the browser's chrome. */
+@media (max-width: 640px) {
+  .deck-scope .modal-panel {
+    max-height: 92dvh;
+  }
+  .deck-scope .modal-header {
+    padding-top: 22px;
+  }
+  .deck-scope .modal-header::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    width: 40px;
+    height: 4px;
+    margin-left: -20px;
+    border-radius: var(--radius-pill);
+    background: var(--color-border);
+  }
+}
+
+/* ---- "Jump to…" ----------------------------------------------------------- */
+.palette-input {
+  position: relative;
+}
+.palette-input > svg {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--color-text-faint);
+  pointer-events: none;
+}
+.palette-list {
+  margin: 12px -6px 0;
+  max-height: min(52vh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.palette-group {
+  padding: 10px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--color-text-faint);
+}
+.palette-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.palette-option[aria-selected="true"] {
+  background: var(--color-nav-hover);
+}
+.palette-option-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--color-chip);
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+.palette-option-text {
+  flex: 1;
+  min-width: 0;
+}
+.palette-option-label {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-option-hint {
+  display: block;
+  font-size: 11.5px;
+  color: var(--color-text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-option-enter {
+  color: var(--color-text-faint);
+  flex-shrink: 0;
+}
+.palette-empty {
+  padding: 22px 10px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--color-text-muted);
 }
 
 /* ---- printing ----------------------------------------------------------------
