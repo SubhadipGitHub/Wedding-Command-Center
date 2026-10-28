@@ -148,6 +148,7 @@ export function Modal({
   children,
   footer,
   maxWidth = 640,
+  className,
 }: {
   open: boolean;
   onClose: () => void;
@@ -156,6 +157,8 @@ export function Modal({
   children: React.ReactNode;
   footer?: React.ReactNode;
   maxWidth?: number;
+  /** Extra class on the panel, for a surface that dresses its dialogs differently. */
+  className?: string;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -235,7 +238,7 @@ export function Modal({
     >
       <div
         ref={panelRef}
-        className="modal-panel scale-in"
+        className={["modal-panel scale-in", className].filter(Boolean).join(" ")}
         style={{ maxWidth }}
         role="dialog"
         aria-modal="true"

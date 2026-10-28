@@ -826,13 +826,14 @@ All of it is set per wedding under **Invitation** in the deck: names, date line,
 
 ### Reply, book a cab, call: the call-outs
 
-Straight under the hero sit up to three tiles for the things a guest actually comes to do (`CallOuts.tsx`):
+Straight under the hero is one slim row (`QuickBar` in `CallOuts.tsx`):
 
-- **Reply.** This tile carries the brand fill until the guest has answered, along with *Please reply by …* when a date is set. Afterwards it reads *You're coming* or *You can't make it* and jumps to their summary.
-- **Book a cab.** For a guest who is coming, while cab booking is on (or while they already have a ride). It opens the Travel & cab pane and shows the ride's status once a car is moving.
-- **Call.** With one contact, the tile is their `tel:` link, with WhatsApp beside it. With several, it reads *Call the family · Sadananda, Subhadip or Uma* and opens a list of everyone, each with Call and WhatsApp buttons. On the Travel & cab pane it offers only the people marked *Handles cabs*, or everyone if nobody is marked.
+- **the one thing that matters now:** *Reply now* for a guest who hasn't answered, with *Please reply by …* beneath it when a date is set. For a guest who is coming and can have a car, it's *Book a cab*, or *See your cab* once one is moving.
+- **Call us**, which opens a sheet (`ActionsSheet`) holding everything else. That is the guest's reply and the way to change it, the cab with the family's note, and everyone they can ring, each with Call and WhatsApp. On the Travel & cab pane it lists only the people marked *Handles cabs*, or everyone if nobody is marked.
 
-On a phone (≤640px), the most useful of these also follows the guest down the page as a bar at the bottom of the screen. It hides while the tiles or the form's own Send button are on screen. The music button steps up out of its way.
+The sheet is the shared `Modal`: a bottom sheet with a grab handle up to 640px, and a centred dialog above that. It traps focus and closes on Escape or a tap outside.
+
+On a phone (≤640px), the same two buttons follow the guest down the page as a bar at the bottom of the screen. The bar hides while the row or the form's own Send button is on screen, and while the sheet is open. The music button steps up out of its way.
 
 The settings for all of this live under **Invitation → What guests can do** (`GuestCallOutsCard.tsx`):
 
@@ -1034,7 +1035,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261002_hotel_arrivals.sql` | 2026-09-26 |
 | `20261003_shared_rooms_by_night.sql` | 2026-10-28 |
 | `20261004_invitation_callouts.sql` | 2026-10-28 |
-| `20261005_invitation_contacts.sql` | not yet applied |
+| `20261005_invitation_contacts.sql` | 2026-10-28 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 

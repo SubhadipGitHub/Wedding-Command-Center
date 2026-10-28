@@ -17,7 +17,7 @@ import { useReveal } from "./useReveal";
 import { scriptFont } from "./fonts";
 import InviteRoom from "./InviteRoom";
 import Confetti from "./Confetti";
-import CallOuts, { ActionBar, contactsFrom, namesLine, type ReplyState } from "./CallOuts";
+import { ActionBar, ActionsSheet, QuickBar, contactsFrom, namesLine, replyHintFor, type PrimaryAction, type ReplyState } from "./CallOuts";
 import ChoiceChips from "./ChoiceChips";
 import { ArtImage, hasArt } from "./InviteArt";
 import { Diya, Prajapati, ShankhaPola } from "./Ornaments";
@@ -333,8 +333,8 @@ export default function RsvpForm({ token }: { token: string }) {
   const [message, setMessage] = useState("");
   // The note is folded behind a link unless there's already one to show.
   const [noteOpen, setNoteOpen] = useState(false);
-  // The list under the call tile, when there is more than one person to ring.
-  const [contactsOpen, setContactsOpen] = useState(false);
+  // The sheet behind "Call us": reply, cab and everyone to ring.
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   // Also re-run after a submit: the server narrows the events to what the guest
   // picked and decides the accommodation outcome itself, so re-reading is the
@@ -894,11 +894,6 @@ export default function RsvpForm({ token }: { token: string }) {
   const aboutCabs = onTravel && cabContacts.length > 0;
   const callContacts = aboutCabs ? cabContacts : contacts;
 
-  function showContacts() {
-    setContactsOpen(true);
-    requestAnimationFrame(() => scrollToId("invite-contacts"));
-  }
-
   function goToReply() {
     if (pane === "travel") setPane("details");
     requestAnimationFrame(() => scrollToId("invite-reply"));
@@ -908,48 +903,57 @@ export default function RsvpForm({ token }: { token: string }) {
     requestAnimationFrame(() => scrollToId("invite-panes"));
   }
 
-  const callOuts = (
-    <CallOuts
+  // The one thing worth a button on the page: replying, for anyone who
+  // hasn't; the cab, for a guest who is coming and could have one. Everything
+  // else is in the sheet behind "Call us".
+  const primary: PrimaryAction | null =
+    replyState === "todo"
+      ? { label: "Reply now", icon: "reply", onClick: goToReply }
+      : cabAvailable && !onTravel
+        ? { label: liveRide ? "See your cab" : "Book a cab", icon: "cab", onClick: goToCab }
+        : null;
+
+  const quickBar = (
+    <QuickBar
+      primary={primary}
+      replyHint={replyHintFor(replyState, replyBy)}
+      hasContacts={callContacts.length > 0}
+      onOpenSheet={() => setSheetOpen(true)}
+    />
+  );
+
+  // Rendered beside the action bar, outside the card: the card clips its
+  // overflow and animates in, and a fixed overlay inside it could be caught.
+  const sheet = (
+    <ActionsSheet
+      open={sheetOpen}
+      onClose={() => setSheetOpen(false)}
       reply={replyState}
       replyBy={replyBy}
       rsvpOpen={rsvpOpen}
       onReply={goToReply}
       cab={
         cabAvailable
-          ? {
-              live: liveRide,
-              note: invitation?.transport_note?.trim() || null,
-              active: pane === "travel",
-              onOpen: goToCab,
-            }
+          ? { live: liveRide, note: invitation?.transport_note?.trim() || null, onOpen: goToCab }
           : null
       }
       contacts={callContacts}
       aboutCabs={aboutCabs}
-      contactsOpen={contactsOpen}
-      onToggleContacts={() => setContactsOpen((o) => !o)}
       guestName={row?.name || null}
     />
   );
 
-  // The phone's bottom bar carries whichever one thing is most worth a thumb:
-  // replying, for anyone who hasn't; the cab, for a guest who has one coming
-  // or could book one; otherwise just the call button.
-  const barPrimary =
-    replyState === "todo"
-      ? { label: replyBy ? "Reply now" : "Send your reply", icon: "reply" as const, onClick: goToReply }
-      : cabAvailable && !onTravel
-        ? { label: liveRide ? "See your cab" : "Book a cab", icon: "cab" as const, onClick: goToCab }
-        : null;
   const actionBar = (
-    <ActionBar
-      primary={barPrimary}
-      contacts={callContacts}
-      onShowContacts={showContacts}
-      guestName={row?.name || null}
-      suppressed={gateOpen}
-      watchKey={`${inSummary}|${pane}|${status}|${rsvpOpen}|${gateOpen}|${contactsOpen}`}
-    />
+    <>
+      <ActionBar
+        primary={primary}
+        hasContacts={callContacts.length > 0}
+        onOpenSheet={() => setSheetOpen(true)}
+        suppressed={gateOpen || sheetOpen}
+        watchKey={`${inSummary}|${pane}|${status}|${rsvpOpen}|${gateOpen}`}
+      />
+      {sheet}
+    </>
   );
 
   const greeting = <CategoryArt compact category={row?.category ?? null} name={row?.name || null} />;
@@ -970,7 +974,7 @@ export default function RsvpForm({ token }: { token: string }) {
             detail="You're offline. This is your last saved reply — anything about your cab may be out of date until you're back."
           />
           {header}
-          {callOuts}
+          {quickBar}
           {greeting}
 
           {coming && showTravelPane && (
@@ -1143,7 +1147,7 @@ export default function RsvpForm({ token }: { token: string }) {
         {actionBar}
         <div className="invite-card" style={card}>
           {header}
-          {callOuts}
+          {quickBar}
           {greeting}
           <section id="invite-reply" className="invite-summary" style={{ textAlign: "center" }}>
             <p style={{ margin: 0, fontSize: 15, lineHeight: 1.55 }}>{closedSentence}</p>
@@ -1185,7 +1189,7 @@ export default function RsvpForm({ token }: { token: string }) {
           detail="You're offline. You can keep filling this in — you just can't send it until you're back on the network."
         />
         {header}
-        {callOuts}
+        {quickBar}
         {greeting}
 
         <form onSubmit={submit} id="invite-reply" className="invite-form">

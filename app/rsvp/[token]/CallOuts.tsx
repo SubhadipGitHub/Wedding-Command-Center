@@ -1,19 +1,20 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { CalendarCheck, Car, MessageCircle, Phone, PenLine, Lock } from "lucide-react";
+import { CalendarCheck, Car, HeartHandshake, Lock, MessageCircle, PenLine, Phone } from "lucide-react";
+import { Modal } from "../../components/ui";
 import { toWhatsAppDigits, whatsappUrl } from "../../../lib/format";
 import { RIDE_STATUS_LABELS, type GuestRide } from "../../../lib/transport";
 
 // The three things a guest comes to this page to do — reply, get a cab, ring
-// somebody — as large tiles straight under the hero, so none of them is found
-// by scrolling past four ceremonies first. On a phone the most useful one also
-// rides along at the bottom of the screen once the tiles have scrolled away.
+// somebody. The page itself carries only the one that matters most right now
+// (QuickBar: "Reply", or "Book a cab" once they're coming) beside a "Call us"
+// button; everything else lives in one sheet (ActionsSheet) that rises from
+// the bottom on a phone and opens as a dialog on a tablet or laptop. On a
+// phone the same two buttons follow the guest down the page (ActionBar).
 //
-// Every tile is optional. A wedding that hasn't set a contact has no call
-// tile; a guest who isn't coming, or a wedding with cabs switched off, has no
-// cab tile. The reply tile is always there, because there is always something
-// to say about the reply.
+// Every piece is optional. A wedding that hasn't set a contact has no Call us;
+// a guest who isn't coming, or a wedding with cabs switched off, has no cab.
 
 export type ReplyState = "todo" | "coming" | "declined" | "closed";
 
@@ -76,7 +77,6 @@ export type CabCallOut = {
   live: GuestRide | null;
   /** The family's one line, e.g. "Airport and Howrah pickups, 10–13 Dec". */
   note: string | null;
-  active: boolean;
   onOpen: () => void;
 };
 
@@ -116,19 +116,68 @@ function replyCopy(state: ReplyState, replyBy: string | null, open: boolean) {
   switch (state) {
     case "todo":
       return {
-        title: "Reply",
-        sub: by ? (replyByPassed(replyBy) ? "There's still time — reply now" : `Please reply by ${by}`) : "Let us know either way",
+        title: "We'd love to hear from you",
+        sub: by ? (replyByPassed(replyBy) ? "There's still time to reply." : `Please reply by ${by}.`) : "Let us know either way.",
       };
     case "coming":
-      return { title: "You're coming", sub: open ? "See or change your reply" : "Your reply" };
+      return { title: "You're coming", sub: open ? "You can change your reply any time." : "Replies have closed." };
     case "declined":
-      return { title: "You can't make it", sub: open ? "Change your reply" : "Your reply" };
+      return { title: "You can't make it", sub: open ? "You can change your reply any time." : "Replies have closed." };
     case "closed":
-      return { title: "Replies have closed", sub: "Call us to let us know" };
+      return { title: "Replies have closed", sub: "Please call us to let us know." };
   }
 }
 
-export default function CallOuts({
+export type PrimaryAction = { label: string; icon: "reply" | "cab"; onClick: () => void };
+
+/** The one thing worth a button right now, beside "Call us". */
+export function QuickBar({
+  primary,
+  replyHint,
+  hasContacts,
+  onOpenSheet,
+}: {
+  primary: PrimaryAction | null;
+  /** "Please reply by Wednesday 25 November." — only while they haven't. */
+  replyHint: string | null;
+  hasContacts: boolean;
+  onOpenSheet: () => void;
+}) {
+  if (!primary && !hasContacts) return null;
+  const Icon = primary?.icon === "cab" ? Car : PenLine;
+  return (
+    <div className="invite-quickbar" data-actionbar-hide>
+      <div className="invite-quickbar-row">
+        {primary && (
+          <button type="button" className="invite-quick-primary" onClick={primary.onClick}>
+            <Icon size={18} aria-hidden /> {primary.label}
+          </button>
+        )}
+        {hasContacts && (
+          <button
+            type="button"
+            className={`invite-quick-help${primary ? "" : " is-alone"}`}
+            onClick={onOpenSheet}
+            aria-haspopup="dialog"
+          >
+            <Phone size={17} aria-hidden /> Call us
+          </button>
+        )}
+      </div>
+      {replyHint && <p className="invite-quickbar-hint">{replyHint}</p>}
+    </div>
+  );
+}
+
+/** "Please reply by …" for the line under the quick bar, or null. */
+export function replyHintFor(state: ReplyState, replyBy: string | null): string | null {
+  return state === "todo" ? replyCopy(state, replyBy, true).sub : null;
+}
+
+// Everything, in one place: the reply, the cab, and the people to ring.
+export function ActionsSheet({
+  open,
+  onClose,
   reply,
   replyBy,
   rsvpOpen,
@@ -136,153 +185,115 @@ export default function CallOuts({
   cab,
   contacts,
   aboutCabs,
-  contactsOpen,
-  onToggleContacts,
   guestName,
 }: {
+  open: boolean;
+  onClose: () => void;
   reply: ReplyState;
   replyBy: string | null;
   rsvpOpen: boolean;
   onReply: () => void;
   cab: CabCallOut | null;
-  /** Who to offer on this pane: everyone, or the cab people on Travel & cab. */
+  /** Who to offer here: everyone, or the cab people on Travel & cab. */
   contacts: Contact[];
   aboutCabs: boolean;
-  contactsOpen: boolean;
-  onToggleContacts: () => void;
   guestName: string | null;
 }) {
   const r = replyCopy(reply, replyBy, rsvpOpen);
   const ReplyIcon = reply === "todo" ? PenLine : reply === "closed" ? Lock : CalendarCheck;
-  const wantsReply = reply === "todo";
   const liveLabel = cab?.live ? RIDE_STATUS_LABELS[cab.live.status] : null;
+  const replyButton =
+    reply === "todo" ? "Reply now" : reply !== "closed" && rsvpOpen ? "See or change my reply" : reply !== "closed" ? "See my reply" : null;
+
+  function then(fn: () => void) {
+    onClose();
+    // After the sheet has gone, so the scroll lands on the page, not under it.
+    requestAnimationFrame(fn);
+  }
 
   return (
-    <nav className="invite-callouts" aria-label="What you can do here" data-actionbar-hide>
-      <button
-        type="button"
-        className={`invite-callout${wantsReply ? " invite-callout--primary" : ""}`}
-        onClick={onReply}
-      >
-        <ReplyIcon size={20} aria-hidden className="invite-callout-icon" />
-        <span className="invite-callout-text">
-          <span className="invite-callout-title">{r.title}</span>
-          <span className="invite-callout-sub">{r.sub}</span>
-        </span>
-      </button>
+    <Modal open={open} onClose={onClose} title="How can we help?" icon={HeartHandshake} maxWidth={480} className="invite-sheet">
+      <div className="invite-sheet-section">
+        <ReplyIcon size={20} aria-hidden className="invite-sheet-icon" />
+        <div className="invite-sheet-text">
+          <div className="invite-sheet-title">{r.title}</div>
+          <div className="invite-sheet-sub">{r.sub}</div>
+        </div>
+        {replyButton && (
+          <button type="button" className="invite-sheet-btn" onClick={() => then(onReply)}>
+            {replyButton}
+          </button>
+        )}
+      </div>
 
       {cab && (
-        <button
-          type="button"
-          className={`invite-callout${cab.active ? " is-active" : ""}`}
-          onClick={cab.onOpen}
-          aria-pressed={cab.active}
-        >
-          <Car size={20} aria-hidden className="invite-callout-icon" />
-          <span className="invite-callout-text">
-            <span className="invite-callout-title">
-              {cab.live ? "Your cab" : "Book a cab"}
+        <div className="invite-sheet-section">
+          <Car size={20} aria-hidden className="invite-sheet-icon" />
+          <div className="invite-sheet-text">
+            <div className="invite-sheet-title">
+              {cab.live ? "Your cab" : "A cab from the station or airport"}
               {cab.live && <span className="invite-callout-live pulse-soft" aria-hidden />}
-            </span>
-            <span className="invite-callout-sub">{liveLabel || cab.note || "Station and airport pickups"}</span>
-          </span>
-        </button>
-      )}
-
-      {contacts.length === 1 && (
-        // One person: the tile is their number, with WhatsApp beside it.
-        <div className="invite-callout invite-callout--split">
-          <a className="invite-callout-main" href={telHref(contacts[0].phone)}>
-            <Phone size={20} aria-hidden className="invite-callout-icon" />
-            <span className="invite-callout-text">
-              <span className="invite-callout-title">Call {contacts[0].name}</span>
-              <span className="invite-callout-sub">{phoneText(contacts[0].phone)}</span>
-            </span>
-          </a>
-          {hasWhatsApp(contacts[0]) && (
-            <a
-              className="invite-callout-wa"
-              href={waHref(contacts[0].phone, guestName)}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={`Message ${contacts[0].name} on WhatsApp`}
-              title="WhatsApp"
-            >
-              <MessageCircle size={20} aria-hidden />
-            </a>
-          )}
+            </div>
+            <div className="invite-sheet-sub">{liveLabel || cab.note || "We'll send a car to meet you."}</div>
+          </div>
+          <button type="button" className="invite-sheet-btn" onClick={() => then(cab.onOpen)}>
+            {cab.live ? "See my cab" : "Book a cab"}
+          </button>
         </div>
       )}
 
-      {contacts.length > 1 && (
-        // Several: the tile names them and opens the list beneath the row.
-        <button
-          type="button"
-          className={`invite-callout${contactsOpen ? " is-active" : ""}`}
-          onClick={onToggleContacts}
-          aria-expanded={contactsOpen}
-          aria-controls="invite-contacts"
-        >
-          <Phone size={20} aria-hidden className="invite-callout-icon" />
-          <span className="invite-callout-text">
-            <span className="invite-callout-title">{aboutCabs ? "Call about your cab" : "Call the family"}</span>
-            <span className="invite-callout-sub">{namesLine(contacts)}</span>
-          </span>
-        </button>
-      )}
-
-      {contacts.length > 1 && contactsOpen && (
-        <ul className="invite-contacts" id="invite-contacts" aria-label="Who you can call">
-          {contacts.map((c) => (
-            <li key={`${c.name}|${c.phone}`} className="invite-contact">
-              <span className="invite-contact-who">
-                <span className="invite-contact-name">{c.name}</span>
-                <span className="invite-contact-phone">
-                  {phoneText(c.phone)}
-                  {c.cabs && !aboutCabs && <span className="invite-contact-tag">Cabs &amp; travel</span>}
+      {contacts.length > 0 && (
+        <>
+          <h3 className="invite-sheet-heading">{aboutCabs ? "About your cab, call" : "Call the family"}</h3>
+          <ul className="invite-contacts" aria-label="Who you can call">
+            {contacts.map((c) => (
+              <li key={`${c.name}|${c.phone}`} className="invite-contact">
+                <span className="invite-contact-who">
+                  <span className="invite-contact-name">{c.name}</span>
+                  <span className="invite-contact-phone">
+                    {phoneText(c.phone)}
+                    {c.cabs && !aboutCabs && <span className="invite-contact-tag">Cabs &amp; travel</span>}
+                  </span>
                 </span>
-              </span>
-              <a className="invite-contact-call" href={telHref(c.phone)} aria-label={`Call ${c.name}`}>
-                <Phone size={17} aria-hidden /> Call
-              </a>
-              {hasWhatsApp(c) && (
-                <a
-                  className="invite-contact-wa"
-                  href={waHref(c.phone, guestName)}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label={`Message ${c.name} on WhatsApp`}
-                  title="WhatsApp"
-                >
-                  <MessageCircle size={18} aria-hidden />
+                <a className="invite-contact-call" href={telHref(c.phone)} aria-label={`Call ${c.name}`}>
+                  <Phone size={17} aria-hidden /> Call
                 </a>
-              )}
-            </li>
-          ))}
-        </ul>
+                {hasWhatsApp(c) && (
+                  <a
+                    className="invite-contact-wa"
+                    href={waHref(c.phone, guestName)}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={`Message ${c.name} on WhatsApp`}
+                    title="WhatsApp"
+                  >
+                    <MessageCircle size={18} aria-hidden />
+                  </a>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
-    </nav>
+    </Modal>
   );
 }
 
-// The phone's thumb-reach copy of the most useful tile. Hidden whenever
-// something marked `data-actionbar-hide` is on screen — the tiles themselves,
-// or the form's own Send button — so it never doubles up with what the guest
-// can already see. CSS keeps it off anything wider than a phone.
+// The phone's thumb-reach copy of the quick bar. Hidden whenever something
+// marked `data-actionbar-hide` is on screen — the quick bar itself, or the
+// form's own Send button — so it never doubles up with what the guest can
+// already see. CSS keeps it off anything wider than a phone.
 export function ActionBar({
   primary,
-  contacts,
-  onShowContacts,
-  guestName,
+  hasContacts,
+  onOpenSheet,
   suppressed,
   watchKey,
 }: {
-  primary: { label: string; icon: "reply" | "cab"; onClick: () => void } | null;
-  contacts: Contact[];
-  /** Several people to call: the phone button opens their list instead. */
-  onShowContacts: () => void;
-  guestName: string | null;
-  /** The scroll gate is up, or anything else that should own the screen. */
+  primary: PrimaryAction | null;
+  hasContacts: boolean;
+  onOpenSheet: () => void;
+  /** The scroll gate or the sheet is up — anything that should own the screen. */
   suppressed: boolean;
   /** Changes whenever the marked elements may have been swapped out. */
   watchKey: string;
@@ -311,8 +322,7 @@ export function ActionBar({
     return () => io.disconnect();
   }, [watchKey]);
 
-  const contact = contacts.length === 1 ? contacts[0] : null;
-  if (!primary && contacts.length === 0) return null;
+  if (!primary && !hasContacts) return null;
   const shown = !covered && !suppressed;
   const Icon = primary?.icon === "cab" ? Car : PenLine;
 
@@ -323,42 +333,19 @@ export function ActionBar({
           <Icon size={18} aria-hidden /> {primary.label}
         </button>
       )}
-      {contact ? (
-        <>
-          <a
-            className="invite-actionbar-icon"
-            href={telHref(contact.phone)}
-            aria-label={`Call ${contact.name}`}
-            tabIndex={shown ? 0 : -1}
-          >
-            <Phone size={19} aria-hidden />
-            {!primary && <span>Call {contact.name}</span>}
-          </a>
-          {hasWhatsApp(contact) && (
-            <a
-              className="invite-actionbar-icon"
-              href={waHref(contact.phone, guestName)}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={`Message ${contact.name} on WhatsApp`}
-              tabIndex={shown ? 0 : -1}
-            >
-              <MessageCircle size={19} aria-hidden />
-            </a>
-          )}
-        </>
-      ) : contacts.length > 1 ? (
+      {hasContacts && (
         <button
           type="button"
           className="invite-actionbar-icon"
-          onClick={onShowContacts}
-          aria-label={`Call ${namesLine(contacts)}`}
+          onClick={onOpenSheet}
+          aria-label="Call us"
+          aria-haspopup="dialog"
           tabIndex={shown ? 0 : -1}
         >
           <Phone size={19} aria-hidden />
-          {!primary && <span>Call the family</span>}
+          {!primary && <span>Call us</span>}
         </button>
-      ) : null}
+      )}
     </div>
   );
 }
