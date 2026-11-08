@@ -8,6 +8,8 @@
 // to the transport vendor, the same way room_bookings links to its
 // accommodation vendor.
 
+import { haversineMeters, type LatLng } from "./geo";
+
 export type LocationType = "AIRPORT" | "STATION" | "BUS_STAND" | "HOTEL" | "VENUE" | "OTHER";
 
 export type RideStatus =
@@ -34,13 +36,59 @@ export type FleetVehicle = {
   id: string;
   vendor_id: string | null;
   vehicle_name: string;
-  vehicle_plate: string;
+  /** Null or empty until the vendor sends registration numbers — a duplicated
+      car starts that way ("TBA"). Unique per wedding once filled in. */
+  vehicle_plate: string | null;
   seats: number;
   hire_start: string | null;
   hire_end: string | null;
   total_cost: number | null;
   amount_paid: number;
   notes: string | null;
+  // Rate contract and daily hours (migration 20261007). Optional because a
+  // database without it doesn't return them.
+  rate_type?: RateType;
+  rate_amount?: number | null;
+  rate_per?: RatePer;
+  pkg_hours?: number | null;
+  pkg_km?: number | null;
+  extra_hour_rate?: number | null;
+  extra_km_rate?: number | null;
+  extra_charges?: ExtraCharge[];
+  /** Daily hours, `HH:MM[:SS]` Kolkata time. Both null = all day; `to` before
+      `from` runs overnight, like a driver shift. */
+  avail_from?: string | null;
+  avail_to?: string | null;
+};
+
+/** FIXED: one amount per day or for the whole hire. PACKAGE: a daily base that
+    covers `pkg_hours`/`pkg_km`, with per-hour and per-km rates beyond it. */
+export type RateType = "FIXED" | "PACKAGE";
+export type RatePer = "DAY" | "HIRE";
+export type ChargeBasis = "DAY" | "TRIP" | "ONCE" | "ACTUALS";
+export type ExtraCharge = { label: string; amount: number; basis: ChargeBasis };
+
+export const CHARGE_BASIS_LABELS: Record<ChargeBasis, string> = {
+  DAY: "/day",
+  TRIP: "/trip",
+  ONCE: "once",
+  ACTUALS: "actuals",
+};
+
+export const EXTRA_CHARGE_PRESETS: ExtraCharge[] = [
+  { label: "Driver bata", amount: 300, basis: "DAY" },
+  { label: "Night charge", amount: 250, basis: "DAY" },
+  { label: "Toll", amount: 0, basis: "ACTUALS" },
+  { label: "Parking", amount: 0, basis: "ACTUALS" },
+  { label: "Permit", amount: 0, basis: "ONCE" },
+];
+
+export type RideKind = "PICKUP" | "DROP" | "TRANSFER";
+export const RIDE_KINDS: RideKind[] = ["PICKUP", "DROP", "TRANSFER"];
+export const RIDE_KIND_LABELS: Record<RideKind, string> = {
+  PICKUP: "Pickup",
+  DROP: "Drop",
+  TRANSFER: "Transfer",
 };
 
 export type Driver = {
@@ -116,6 +164,13 @@ export type Ride = {
   /** `queued_at` + 24 hours. `expire_stale_rides()` cancels the request then,
       as SYSTEM, with a reason. */
   queue_expires_at?: string | null;
+  /** Minutes the trip is expected to take, door to door. Set by the family or
+      estimated from the distance on insert. Absent until 20261007; null on
+      older rides, which count as 90 minutes (`RIDE_DEFAULT_MINUTES`). */
+  est_duration_minutes?: number | null;
+  ride_kind?: RideKind | null;
+  /** The family member who planned it. Null = the guest booked it. */
+  planned_by?: string | null;
 };
 
 /**
@@ -411,6 +466,14 @@ export function istLocalToIso(value: string): string | null {
   return Number.isNaN(iso.getTime()) ? null : iso.toISOString();
 }
 
+/** The reverse of `istLocalToIso`: an instant as a Kolkata `datetime-local`
+    value (`YYYY-MM-DDTHH:MM`), for prefilling a picker. */
+export function isoToIstLocal(at: Date | string): string {
+  const d = typeof at === "string" ? new Date(at) : at;
+  const { date, time } = istWallClock(d);
+  return `${date}T${time}`;
+}
+
 /** The `YYYY-MM-DD` a `datetime-local` value falls on in Kolkata — which is
     simply its own date part, since the value is already Kolkata wall clock. */
 export function istLocalDate(value: string): string | null {
@@ -611,4 +674,148 @@ export function formatSince(iso: string | null | undefined, at: Date = new Date(
   if (hours < 24) return `${hours} h ago`;
   const days = Math.floor(hours / 24);
   return `${days} day${days === 1 ? "" : "s"} ago`;
+}
+
+// ---------------------------------------------------------------------------
+// Planning: how long a ride takes, when a car is free, what it costs
+// ---------------------------------------------------------------------------
+
+/** What a ride with no estimate is assumed to take — the old ±90 minute rule. */
+export const RIDE_DEFAULT_MINUTES = 90;
+
+/**
+ * Twin of `public.estimate_ride_minutes` (20261007): straight-line × 1.4 for
+ * roads at 30 km/h, plus 15 minutes for loading, rounded up to five and kept
+ * between 20 and 600. Change both together.
+ */
+export function estimateRideMinutes(a: LatLng | null | undefined, b: LatLng | null | undefined): number | null {
+  if (!a || !b) return null;
+  const km = haversineMeters(a, b) / 1000;
+  const raw = Math.ceil(((km * 1.4) / 30) * 60 + 15);
+  const rounded = Math.ceil(raw / 5) * 5;
+  return Math.min(600, Math.max(20, rounded));
+}
+
+/** The span a ride occupies its car for, in epoch ms. */
+export function rideWindow(r: Pick<Ride, "scheduled_time" | "est_duration_minutes">): { start: number; end: number } {
+  const start = new Date(r.scheduled_time).getTime();
+  return { start, end: start + (r.est_duration_minutes || RIDE_DEFAULT_MINUTES) * 60000 };
+}
+
+/** Half-open overlap, matching transport_supply: touching ends don't clash. */
+export function rideOverlaps(
+  a: Pick<Ride, "scheduled_time" | "est_duration_minutes">,
+  b: Pick<Ride, "scheduled_time" | "est_duration_minutes">
+): boolean {
+  const x = rideWindow(a);
+  const y = rideWindow(b);
+  return x.start < y.end && y.start < x.end;
+}
+
+/** Rides that hold a car — the same three statuses dispatch counts. */
+export function holdsCar(r: Pick<Ride, "status">): boolean {
+  return r.status === "SCHEDULED" || r.status === "EN_ROUTE" || r.status === "IN_PROGRESS";
+}
+
+/** Twin of `public.vehicle_available_at`: hire dates and daily hours. */
+export function isVehicleAvailableAt(
+  v: Pick<FleetVehicle, "hire_start" | "hire_end" | "avail_from" | "avail_to">,
+  at: Date = new Date()
+): boolean {
+  const { date, time } = istWallClock(at);
+  if (v.hire_start && v.hire_start > date) return false;
+  if (v.hire_end && v.hire_end < date) return false;
+  if (!v.avail_from || !v.avail_to) return true;
+  const from = hm(v.avail_from);
+  const to = hm(v.avail_to);
+  if (to > from) return time >= from && time < to;
+  if (to < from) return time >= from || time < to;
+  return true;
+}
+
+/** "08–20", "22–06", or "24h". */
+export function formatAvailability(v: Pick<FleetVehicle, "avail_from" | "avail_to">): string {
+  if (!v.avail_from || !v.avail_to) return "24h";
+  const short = (t: string) => (hm(t).endsWith(":00") ? hm(t).slice(0, 2) : hm(t));
+  return `${short(v.avail_from)}–${short(v.avail_to)}`;
+}
+
+/** Hire length in days, inclusive; 1 when the dates aren't set. */
+export function hireDays(v: Pick<FleetVehicle, "hire_start" | "hire_end">): number {
+  if (!v.hire_start || !v.hire_end) return 1;
+  return Math.max(1, datesBetween(v.hire_start, v.hire_end).length);
+}
+
+export type HireUsage = {
+  days: number;
+  /** Hours and km on the busiest-case basis: spread evenly over the days. */
+  hours: number;
+  km: number;
+  trips: number;
+};
+
+export type HireCost = {
+  base: number;
+  extraHours: number;
+  extraKm: number;
+  extras: number;
+  /** Charges billed at actuals — listed, never summed. */
+  actuals: string[];
+  total: number;
+};
+
+/**
+ * An estimate of what the contract will bill for `usage`. PACKAGE overage is
+ * worked out per day against the daily allowance, using the average day — the
+ * vendor's slip will differ when one day runs long, which is why `total_cost`
+ * stays the agreed figure and this is shown beside it.
+ */
+export function estimateHireCost(
+  v: Pick<
+    FleetVehicle,
+    "rate_type" | "rate_amount" | "rate_per" | "pkg_hours" | "pkg_km" | "extra_hour_rate" | "extra_km_rate" | "extra_charges"
+  >,
+  usage: HireUsage
+): HireCost {
+  const days = Math.max(1, usage.days);
+  const rate = Number(v.rate_amount) || 0;
+  let base = 0;
+  let extraHours = 0;
+  let extraKm = 0;
+  if ((v.rate_type || "FIXED") === "PACKAGE") {
+    base = rate * days;
+    const overH = Math.max(0, usage.hours - (Number(v.pkg_hours) || 0) * days);
+    const overK = Math.max(0, usage.km - (Number(v.pkg_km) || 0) * days);
+    extraHours = Math.ceil(overH) * (Number(v.extra_hour_rate) || 0);
+    extraKm = Math.ceil(overK) * (Number(v.extra_km_rate) || 0);
+  } else {
+    base = (v.rate_per || "DAY") === "HIRE" ? rate : rate * days;
+  }
+  let extras = 0;
+  const actuals: string[] = [];
+  for (const c of v.extra_charges || []) {
+    const amt = Number(c.amount) || 0;
+    if (c.basis === "ACTUALS") actuals.push(c.label);
+    else if (c.basis === "DAY") extras += amt * days;
+    else if (c.basis === "TRIP") extras += amt * usage.trips;
+    else extras += amt;
+  }
+  return { base, extraHours, extraKm, extras, actuals, total: base + extraHours + extraKm + extras };
+}
+
+/** "₹2,500/day", "₹40,000 hire", "8h·80km ₹3,000 +₹250/h +₹18/km", or null. */
+export function formatRate(
+  v: Pick<FleetVehicle, "rate_type" | "rate_amount" | "rate_per" | "pkg_hours" | "pkg_km" | "extra_hour_rate" | "extra_km_rate">
+): string | null {
+  if (v.rate_amount === null || v.rate_amount === undefined) return null;
+  const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+  if ((v.rate_type || "FIXED") === "PACKAGE") {
+    const pkg = [v.pkg_hours ? `${v.pkg_hours}h` : null, v.pkg_km ? `${v.pkg_km}km` : null].filter(Boolean).join("·");
+    const extras = [
+      v.extra_hour_rate ? `+${inr(v.extra_hour_rate)}/h` : null,
+      v.extra_km_rate ? `+${inr(v.extra_km_rate)}/km` : null,
+    ].filter(Boolean);
+    return [pkg, inr(v.rate_amount), ...extras].filter(Boolean).join(" ");
+  }
+  return `${inr(v.rate_amount)}${(v.rate_per || "DAY") === "HIRE" ? " hire" : "/day"}`;
 }

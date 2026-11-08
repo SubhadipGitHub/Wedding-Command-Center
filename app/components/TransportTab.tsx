@@ -45,6 +45,10 @@ import {
   nextShiftAfter,
   rideStatusColors,
   RIDE_STATUS_LABELS,
+  RIDE_KIND_LABELS,
+  formatAvailability,
+  formatRate,
+  CHARGE_BASIS_LABELS,
   shiftCovering,
   type AuthorizedLocation,
   type Driver,
@@ -61,6 +65,11 @@ import type { LatLng } from "../../lib/geo";
 import type { MapMarker } from "./LiveMap";
 import DriverPhoto from "./DriverPhoto";
 import { oneOf, useStickyState } from "../../lib/sticky";
+import VehicleTermsFields, { termsFromVehicle, termsToRow, type VehicleTerms } from "./transport/VehicleTermsFields";
+import DuplicateVehicleDialog from "./transport/DuplicateVehicleDialog";
+import PlannedRideDialog, { type PlannerPrefill } from "./transport/PlannedRideDialog";
+import FleetTimeline from "./transport/FleetTimeline";
+import { RIDE_KIND_ICON, RIDE_KIND_TONE } from "./transport/rideKind";
 import {
   AlertCircle,
   CalendarClock,
@@ -113,7 +122,7 @@ const LiveMap = dynamic(() => import("./LiveMap"), {
 });
 
 type VendorLite = { id: string; name: string; category: string };
-type GuestLite = { id: string; name: string; contact: string | null };
+type GuestLite = { id: string; name: string; contact: string | null; invited_count?: number | null };
 
 type Props = {
   /** The wedding currently open in the deck. Every row here is scoped to it. */
@@ -133,6 +142,9 @@ type Props = {
 };
 
 const PAGE_SIZE = 25;
+
+/** A plate, or "TBA" for a car whose registration isn't known yet. */
+const plateOf = (v: Pick<FleetVehicle, "vehicle_plate">) => v.vehicle_plate?.trim() || "TBA";
 const LOCATION_TYPES: LocationType[] = ["AIRPORT", "STATION", "BUS_STAND", "HOTEL", "VENUE", "OTHER"];
 
 export default function TransportTab({
@@ -145,10 +157,15 @@ export default function TransportTab({
 }: Props) {
   // Remembered per event (lib/sticky.ts): someone working the roster all
   // morning should not be dropped back on the map by every reload.
-  const [sub, setSub] = useStickyState<"live" | "rides" | "drivers" | "fleet" | "shifts" | "places">(
+  const [sub, setSub] = useStickyState<"live" | "rides" | "timeline" | "drivers" | "fleet" | "shifts" | "places">(
     `wcd.transport.sub.${eventId}`,
     "live",
-    oneOf("live", "rides", "drivers", "fleet", "shifts", "places")
+    oneOf("live", "rides", "timeline", "drivers", "fleet", "shifts", "places")
+  );
+  const [timelineDate, setTimelineDate] = useStickyState<string>(
+    `wcd.transport.timeline.${eventId}`,
+    istToday(),
+    (v): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)
   );
 
   const [locations, setLocations] = useState<AuthorizedLocation[]>([]);
@@ -188,6 +205,11 @@ export default function TransportTab({
   const [veCost, setVeCost] = useState("");
   const [vePaid, setVePaid] = useState("");
   const [veNotes, setVeNotes] = useState("");
+  const [veTerms, setVeTerms] = useState<VehicleTerms>(() => termsFromVehicle());
+  const [dupVehicle, setDupVehicle] = useState<FleetVehicle | null>(null);
+  // `planKey` remounts the planner each time it opens, so it starts clean.
+  const [planner, setPlanner] = useState<PlannerPrefill | false>(false);
+  const [planKey, setPlanKey] = useState(0);
 
   const [driverModal, setDriverModal] = useState<string | null>(null);
   const [drName, setDrName] = useState("");
@@ -416,6 +438,7 @@ export default function TransportTab({
     guests.forEach((g) => (m[g.id] = g));
     return m;
   }, [guests]);
+  const guestNameById = useMemo(() => Object.fromEntries(guests.map((g) => [g.id, g.name])), [guests]);
 
   const transportVendors = useMemo(
     () => vendors.filter((v) => v.category === "transport"),
@@ -533,7 +556,7 @@ export default function TransportTab({
         lat: pos.lat,
         lng: pos.lng,
         label: row.live ? d.name : `${d.name} (last seen)`,
-        sublabel: `${row.vehicle?.vehicle_plate || "no vehicle"} · ${
+        sublabel: `${row.vehicle ? plateOf(row.vehicle) : "no vehicle"} · ${
           row.ride ? "on a trip" : DUTY_LABELS[row.duty].toLowerCase()
         } · ${row.live ? `live, ${formatClock(pos.last_updated)}` : formatSince(pos.last_updated, new Date(nowMs))}`,
         color: markerColor(row),
@@ -778,6 +801,12 @@ export default function TransportTab({
     setVeCost(v?.total_cost === null || v?.total_cost === undefined ? "" : String(v.total_cost));
     setVePaid(String(v?.amount_paid ?? 0));
     setVeNotes(v?.notes || "");
+    setVeTerms(termsFromVehicle(v));
+  }
+
+  function openPlanner(p: PlannerPrefill = null) {
+    setPlanKey((k) => k + 1);
+    setPlanner(p);
   }
 
   async function saveVehicle(e: React.FormEvent) {
@@ -785,7 +814,8 @@ export default function TransportTab({
     setBusy(true);
     const payload = {
       vehicle_name: veName,
-      vehicle_plate: vePlate,
+      // Empty is "TBA", stored as null so the plate index ignores it.
+      vehicle_plate: vePlate.trim() || null,
       seats: Number(veSeats) || 4,
       vendor_id: veVendor || null,
       hire_start: veStart || null,
@@ -793,6 +823,7 @@ export default function TransportTab({
       total_cost: veCost === "" ? null : Number(veCost),
       amount_paid: vePaid === "" ? 0 : Number(vePaid),
       notes: veNotes || null,
+      ...termsToRow(veTerms),
     };
     const res =
       vehicleModal === "__new__"
@@ -1121,6 +1152,7 @@ export default function TransportTab({
           [
             ["live", "Live"],
             ["rides", "Rides"],
+            ["timeline", "Timeline"],
             ["drivers", "Drivers"],
             ["fleet", "Fleet"],
             ["shifts", "Shifts"],
@@ -1423,9 +1455,16 @@ export default function TransportTab({
             <SectionHeader
               icon={Car}
               title="Rides"
-              help="Every pickup a guest has asked for. Drivers are assigned automatically — the nearest one who's free — and re-checked as each trip comes within 90 minutes."
+              help="Every ride — booked by a guest, or planned by us with Plan ride. Drivers are assigned automatically (the nearest one who's free for the ride's estimated time) unless one is picked, and re-checked as each trip comes within 90 minutes."
             />
-            <SearchInput value={rideQuery} onChange={setRideQuery} placeholder="Search guest, driver, place…" width={250} />
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <SearchInput value={rideQuery} onChange={setRideQuery} placeholder="Search guest, driver, place…" width={250} />
+              {canEdit && (
+                <button type="button" className="btn-anim" style={btn} onClick={() => openPlanner()}>
+                  <Plus size={14} /> Plan ride
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Same segmented pattern as the sub-tabs above, counts included — a
@@ -1492,7 +1531,32 @@ export default function TransportTab({
                     return (
                       <tr key={r.ride_id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
                         <td style={td}>
-                          {formatRideTime(r.scheduled_time)}
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                            {r.ride_kind &&
+                              (() => {
+                                const KindIcon = RIDE_KIND_ICON[r.ride_kind];
+                                return (
+                                  <span
+                                    title={`${RIDE_KIND_LABELS[r.ride_kind]}${r.planned_by ? " · planned by us" : ""}`}
+                                    style={{
+                                      display: "inline-flex",
+                                      padding: 3,
+                                      borderRadius: 6,
+                                      background: RIDE_KIND_TONE[r.ride_kind].bg,
+                                      color: RIDE_KIND_TONE[r.ride_kind].fg,
+                                    }}
+                                  >
+                                    <KindIcon size={12} aria-label={RIDE_KIND_LABELS[r.ride_kind]} />
+                                  </span>
+                                );
+                              })()}
+                            {formatRideTime(r.scheduled_time)}
+                          </span>
+                          {r.est_duration_minutes ? (
+                            <div style={{ color: "var(--color-text-muted)", fontSize: 12, display: "flex", alignItems: "center", gap: 3 }}>
+                              <Hourglass size={11} aria-hidden /> {r.est_duration_minutes}m
+                            </div>
+                          ) : null}
                           {r.is_asap && (
                             <span
                               style={{
@@ -1526,7 +1590,7 @@ export default function TransportTab({
                             <>
                               {d.name}
                               <div style={{ color: "var(--color-text-muted)", fontSize: 12 }}>
-                                {v?.vehicle_plate || "—"}
+                                {v ? plateOf(v) : "—"}
                               </div>
                             </>
                           ) : (
@@ -1722,7 +1786,7 @@ export default function TransportTab({
                           {v ? (
                             <>
                               {v.vehicle_name}
-                              <div style={{ color: "var(--color-text-muted)", fontSize: 12 }}>{v.vehicle_plate}</div>
+                              <div style={{ color: "var(--color-text-muted)", fontSize: 12 }}>{plateOf(v)}</div>
                             </>
                           ) : (
                             <span style={{ color: "var(--color-danger-fg)" }}>none — can't be dispatched</span>
@@ -1859,6 +1923,23 @@ export default function TransportTab({
         </div>
       )}
 
+      {/* ---------------- TIMELINE ---------------- */}
+      {sub === "timeline" && (
+        <FleetTimeline
+          date={timelineDate}
+          onDateChange={setTimelineDate}
+          vehicles={vehicles}
+          drivers={drivers}
+          shifts={shifts}
+          rides={rides}
+          locations={locations}
+          guestNameById={guestNameById}
+          canEdit={canEdit}
+          nowMs={nowMs}
+          onPlan={openPlanner}
+        />
+      )}
+
       {/* ---------------- FLEET ---------------- */}
       {sub === "fleet" && (
         <div style={card}>
@@ -1897,7 +1978,7 @@ export default function TransportTab({
           )}
 
           <div className="scroll-x" style={{ marginTop: 14 }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 860 }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 980 }}>
               <thead>
                 <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
                   <th style={th}>Vehicle</th>
@@ -1905,13 +1986,14 @@ export default function TransportTab({
                   <th style={th}>Seats</th>
                   <th style={th}>Vendor</th>
                   <th style={th}>Hired</th>
+                  <th style={th}>Rate</th>
                   <th style={th}>Cost / paid / left</th>
                   <th style={th}></th>
                 </tr>
               </thead>
               <tbody>
                 {pagedVehicles.pageItems.length === 0 && vehicleQuery ? (
-                  <NoMatches colSpan={7} query={vehicleQuery} />
+                  <NoMatches colSpan={8} query={vehicleQuery} />
                 ) : (
                   pagedVehicles.pageItems.map((v) => {
                     const remaining = (v.total_cost || 0) - (v.amount_paid || 0);
@@ -1920,7 +2002,19 @@ export default function TransportTab({
                     return (
                       <tr key={v.id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
                         <td style={td}>{v.vehicle_name}</td>
-                        <td style={td}>{v.vehicle_plate}</td>
+                        <td style={td}>
+                          {v.vehicle_plate?.trim() ? (
+                            v.vehicle_plate
+                          ) : (
+                            <span
+                              className="status-pill"
+                              style={{ background: "var(--color-warning-bg)", color: "var(--color-warning-fg)" }}
+                              title="Registration number not known yet"
+                            >
+                              TBA
+                            </span>
+                          )}
+                        </td>
                         <td style={td}>{v.seats}</td>
                         <td style={td}>
                           {vendor ? (
@@ -1931,6 +2025,33 @@ export default function TransportTab({
                         </td>
                         <td style={td}>
                           {v.hire_start && v.hire_end ? `${v.hire_start} → ${v.hire_end}` : "—"}
+                          <div
+                            style={{ color: "var(--color-text-muted)", fontSize: 12, display: "flex", alignItems: "center", gap: 3, marginTop: 2 }}
+                            title="Daily availability (IST)"
+                          >
+                            <Clock size={11} aria-hidden /> {formatAvailability(v)}
+                          </div>
+                        </td>
+                        <td style={td}>
+                          {formatRate(v) ? (
+                            <>
+                              <span className="ride-pill" style={{ background: v.rate_type === "PACKAGE" ? "var(--color-info-bg)" : "var(--color-chip)", color: v.rate_type === "PACKAGE" ? "var(--color-info-fg)" : "var(--color-text)" }}>
+                                {formatRate(v)}
+                              </span>
+                              {(v.extra_charges || []).length > 0 && (
+                                <div
+                                  style={{ color: "var(--color-text-muted)", fontSize: 12, marginTop: 4 }}
+                                  title={(v.extra_charges || [])
+                                    .map((c) => `${c.label}: ${c.basis === "ACTUALS" ? "actuals" : `₹${c.amount} ${CHARGE_BASIS_LABELS[c.basis]}`}`)
+                                    .join("\n")}
+                                >
+                                  +{(v.extra_charges || []).length} extra{(v.extra_charges || []).length > 1 ? "s" : ""}
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            "—"
+                          )}
                         </td>
                         <td style={td}>
                           {v.total_cost ? (
@@ -1958,8 +2079,21 @@ export default function TransportTab({
                               style={{ ...btnGhost, border: "none", padding: 6 }}
                               onClick={() => openVehicle(v)}
                               aria-label="Edit vehicle"
+                              title="Edit"
                             >
                               <Pencil size={15} />
+                            </button>
+                          )}
+                          {canEdit && (
+                            <button
+                              type="button"
+                              className="btn-anim"
+                              style={{ ...btnGhost, border: "none", padding: 6 }}
+                              onClick={() => setDupVehicle(v)}
+                              aria-label="Duplicate vehicle"
+                              title="Duplicate"
+                            >
+                              <Copy size={15} />
                             </button>
                           )}
                         </td>
@@ -2335,6 +2469,41 @@ export default function TransportTab({
       )}
 
       {/* ---------------- modals ---------------- */}
+      <DuplicateVehicleDialog
+        vehicle={dupVehicle}
+        eventId={eventId}
+        onClose={() => setDupVehicle(null)}
+        onDone={(n, err) => {
+          if (err) {
+            setError(err);
+            return;
+          }
+          setDupVehicle(null);
+          setNotice(`${n} ${n === 1 ? "copy" : "copies"} added — plates TBA.`);
+          loadAll();
+        }}
+      />
+      {planner !== false && (
+        <PlannedRideDialog
+          key={planKey}
+          open
+          prefill={planner}
+          eventId={eventId}
+          locations={locations}
+          guests={guests}
+          drivers={drivers}
+          vehicles={vehicles}
+          shifts={shifts}
+          rides={rides}
+          onClose={() => setPlanner(false)}
+          onDone={(n, err) => {
+            setPlanner(false);
+            if (err) setError(err);
+            else setNotice(n === 2 ? "Ride and return planned." : "Ride planned.");
+            loadAll();
+          }}
+        />
+      )}
       <Modal
         open={!!vehicleModal}
         onClose={() => setVehicleModal(null)}
@@ -2345,8 +2514,8 @@ export default function TransportTab({
           <LabeledField label="Vehicle" required>
             <input style={input} required placeholder="e.g. Toyota Innova Crysta" value={veName} onChange={(e) => setVeName(e.target.value)} />
           </LabeledField>
-          <LabeledField label="Plate" required>
-            <input style={input} required placeholder="e.g. WB01AB1234" value={vePlate} onChange={(e) => setVePlate(e.target.value)} />
+          <LabeledField label="Plate">
+            <input style={input} placeholder="WB01AB1234 · blank = TBA" value={vePlate} onChange={(e) => setVePlate(e.target.value)} />
           </LabeledField>
           <LabeledField label="Seats">
             <input style={input} type="number" min={1} placeholder="e.g. 6" value={veSeats} onChange={(e) => setVeSeats(e.target.value)} />
@@ -2367,7 +2536,8 @@ export default function TransportTab({
           <LabeledField label="Hire until">
             <input style={input} type="date" value={veEnd} onChange={(e) => setVeEnd(e.target.value)} />
           </LabeledField>
-          <LabeledField label="Total cost ₹">
+          <VehicleTermsFields value={veTerms} onChange={setVeTerms} hireStart={veStart} hireEnd={veEnd} />
+          <LabeledField label="Agreed total ₹">
             <input style={input} type="number" min={0} placeholder="e.g. 18000" value={veCost} onChange={(e) => setVeCost(e.target.value)} />
           </LabeledField>
           <LabeledField label="Amount paid ₹">
@@ -2416,7 +2586,7 @@ export default function TransportTab({
               <option value="">— assign a vehicle —</option>
               {vehicles.map((v) => (
                 <option key={v.id} value={v.id}>
-                  {v.vehicle_name} · {v.vehicle_plate}
+                  {v.vehicle_name} · {plateOf(v)}
                 </option>
               ))}
             </select>
@@ -2512,7 +2682,8 @@ export default function TransportTab({
             .filter((d) => d.is_active && d.vehicle_id)
             .map((d) => (
               <option key={d.driver_id} value={d.driver_id}>
-                {d.name} · {vehicleById[d.vehicle_id || ""]?.vehicle_plate}
+                {d.name}
+                {vehicleById[d.vehicle_id || ""] ? ` · ${plateOf(vehicleById[d.vehicle_id || ""])}` : ""}
               </option>
             ))}
         </select>
@@ -2604,7 +2775,7 @@ function DriverBoardCard({
             {DUTY_LABELS[row.duty]}
           </span>
           {row.vehicle ? (
-            <span style={{ color: "var(--color-text-muted)" }}>{row.vehicle.vehicle_plate}</span>
+            <span style={{ color: "var(--color-text-muted)" }}>{plateOf(row.vehicle)}</span>
           ) : (
             <span style={{ color: "var(--color-danger-fg)" }}>no vehicle — can&apos;t be dispatched</span>
           )}

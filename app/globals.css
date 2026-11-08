@@ -7229,3 +7229,15 @@ video {
     box-shadow: none !important;
   }
 }
+
+/* ---- transport timeline: hours a car or its driver is off ----
+   Hatched rather than filled so a booked bar on top still reads. */
+.timeline-off {
+  position: absolute;
+  background: repeating-linear-gradient(
+    135deg,
+    var(--color-surface-alt) 0 4px,
+    transparent 4px 8px
+  );
+  pointer-events: none;
+}

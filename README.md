@@ -1055,6 +1055,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261004_invitation_callouts.sql` | 2026-10-28 |
 | `20261005_invitation_contacts.sql` | 2026-10-28 |
 | `20261006_invitation_reply_limits.sql` | 2026-10-28 |
+| `20261007_fleet_contracts_planned_rides.sql` | not yet applied |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -1357,8 +1358,9 @@ table, because its cost would otherwise be counted nowhere.
 ### Auto-dispatch
 
 `dispatch_ride()` picks the nearest available, un-booked driver: active, **on shift at that hour**, has
-a vehicle whose hire dates cover the trip and whose seat count fits the party, and no other live ride
-within 90 minutes either side. Candidates rank by GPS distance to the pickup when their fix is under
+a vehicle whose hire dates and daily hours cover the trip and whose seat count fits the party, and no
+other live ride overlapping this one. Overlap uses each ride's `est_duration_minutes` (see *Planned
+rides* below); a ride without one counts as 90 minutes, which is exactly the old ±90 rule. Candidates rank by GPS distance to the pickup when their fix is under
 10 minutes old, and by fewest rides that day when it isn't.
 
 Those rules live in one place — `transport_supply(event, when, party, pickup, exclude_ride)` — rather
@@ -1375,6 +1377,40 @@ meanwhile and when the request is given up on.
 
 Dispatch is serialised by a Postgres advisory lock, so two guests booking at the same moment can't both
 be handed the same driver.
+
+### Duplicating cars, rate contracts and hours
+
+Cars are usually hired in batches, before anyone knows the registration numbers. The **Duplicate** icon
+on a Fleet row copies the car 1–20 times — vendor, seats, hire dates, rate, extras and hours — with the
+plate left empty and shown as an amber **TBA** pill. The plate is unique per wedding only once it is
+filled in (`fleet_vehicles_plate_key` is a partial index that ignores empty plates), so duplicating
+never trips over it. Payments are not copied.
+
+Each car carries its contract (20261007): **Fixed** is an amount per day or for the whole hire;
+**Hours + km** is a daily base covering `pkg_hours` / `pkg_km`, with `extra_hour_rate` / `extra_km_rate`
+beyond. `extra_charges` lists the rest — driver bata, night charge, tolls, parking, permit — each per
+day, per trip, once, or at actuals. The form shows an estimate from `estimateHireCost` in
+`lib/transport.ts`; `total_cost` stays the agreed figure and is what rolls up.
+
+`avail_from` / `avail_to` are the car's daily hours in Kolkata time (both empty is 24h; an end before
+the start runs overnight, like a driver shift). Dispatch respects them through
+`vehicle_available_at()`.
+
+### Planned rides and the timeline
+
+**Plan ride** (Rides tab, or tapping an empty slot on the Timeline) lets the family raise a pickup,
+drop or transfer for named guests at a set time, with an optional return leg. It calls
+`admin_create_ride()`, which writes the ride, gives every guest their own PIN (the driver still needs
+one to start the trip, so at least one guest is required), and either pins the chosen driver or hands
+the ride to dispatch. The driver picker ranks drivers free → small car → busy → off for that slot.
+
+Every ride now has `est_duration_minutes`: given by the planner, or filled on insert by the
+`rides_estimate_duration` trigger from the straight-line distance × 1.4 at 30 km/h plus 15 minutes for
+loading (`estimate_ride_minutes()`; `estimateRideMinutes` in `lib/transport.ts` is its twin).
+
+The **Timeline** sub-tab shows one day per car: rides as bars as long as their estimate, coloured by
+status, with the kind's icon; hatching where the car or its driver is off; a red outline where two rides
+on one car overlap; and unassigned requests in a Queue lane on top.
 
 ### Drivers
 

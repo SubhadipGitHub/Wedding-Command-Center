@@ -119,3 +119,104 @@ describe("position freshness", () => {
     expect(formatSince(null, now)).toBe("never");
   });
 });
+
+// ---- planning (20261007) --------------------------------------------------
+import {
+  estimateHireCost,
+  estimateRideMinutes,
+  formatAvailability,
+  formatRate,
+  hireDays,
+  isVehicleAvailableAt,
+  rideOverlaps,
+} from "./transport";
+
+describe("estimateRideMinutes", () => {
+  it("matches the SQL twin for the airport to the city (50 min in Postgres)", () => {
+    expect(estimateRideMinutes({ lat: 22.6547, lng: 88.4467 }, { lat: 22.5726, lng: 88.3639 })).toBe(50);
+  });
+  it("never goes under 20 minutes, and is null without both points", () => {
+    expect(estimateRideMinutes({ lat: 22.5, lng: 88.3 }, { lat: 22.5, lng: 88.3 })).toBe(20);
+    expect(estimateRideMinutes(null, { lat: 1, lng: 1 })).toBeNull();
+  });
+  it("caps at ten hours", () => {
+    expect(estimateRideMinutes({ lat: 22.5, lng: 88.3 }, { lat: 28.6, lng: 77.2 })).toBe(600);
+  });
+});
+
+describe("rideOverlaps", () => {
+  const r = (t: string, m: number | null) => ({ scheduled_time: ist(t).toISOString(), est_duration_minutes: m });
+  it("uses each ride's estimate", () => {
+    expect(rideOverlaps(r("2026-12-10T10:00", 120), r("2026-12-10T11:30", 30))).toBe(true);
+    expect(rideOverlaps(r("2026-12-10T10:00", 60), r("2026-12-10T11:30", 30))).toBe(false);
+  });
+  it("treats a missing estimate as 90 minutes and touching ends as free", () => {
+    expect(rideOverlaps(r("2026-12-10T10:00", null), r("2026-12-10T11:29", 10))).toBe(true);
+    expect(rideOverlaps(r("2026-12-10T10:00", null), r("2026-12-10T11:30", 10))).toBe(false);
+  });
+});
+
+describe("isVehicleAvailableAt", () => {
+  const day = { hire_start: "2026-12-09", hire_end: "2026-12-12", avail_from: "08:00:00", avail_to: "20:00:00" };
+  it("respects daily hours and hire dates", () => {
+    expect(isVehicleAvailableAt(day, ist("2026-12-10T10:00"))).toBe(true);
+    expect(isVehicleAvailableAt(day, ist("2026-12-10T20:00"))).toBe(false);
+    expect(isVehicleAvailableAt(day, ist("2026-12-13T10:00"))).toBe(false);
+  });
+  it("handles overnight hours and all-day cars", () => {
+    const night = { ...day, avail_from: "22:00", avail_to: "06:00" };
+    expect(isVehicleAvailableAt(night, ist("2026-12-10T23:30"))).toBe(true);
+    expect(isVehicleAvailableAt(night, ist("2026-12-10T05:59"))).toBe(true);
+    expect(isVehicleAvailableAt(night, ist("2026-12-10T12:00"))).toBe(false);
+    expect(isVehicleAvailableAt({ ...day, avail_from: null, avail_to: null }, ist("2026-12-10T03:00"))).toBe(true);
+  });
+  it("formats the window", () => {
+    expect(formatAvailability(day)).toBe("08–20");
+    expect(formatAvailability({ avail_from: "07:30", avail_to: "21:00" })).toBe("07:30–21");
+    expect(formatAvailability({ avail_from: null, avail_to: null })).toBe("24h");
+  });
+});
+
+describe("estimateHireCost", () => {
+  const extras = [
+    { label: "Driver bata", amount: 300, basis: "DAY" as const },
+    { label: "Airport parking", amount: 100, basis: "TRIP" as const },
+    { label: "Permit", amount: 500, basis: "ONCE" as const },
+    { label: "Toll", amount: 0, basis: "ACTUALS" as const },
+  ];
+  const usage = { days: 3, hours: 30, km: 300, trips: 4 };
+  it("fixed per day multiplies by days; per hire does not", () => {
+    expect(estimateHireCost({ rate_type: "FIXED", rate_amount: 2500, rate_per: "DAY" }, usage).total).toBe(7500);
+    expect(estimateHireCost({ rate_type: "FIXED", rate_amount: 9000, rate_per: "HIRE" }, usage).total).toBe(9000);
+  });
+  it("package bills overage beyond the daily allowance, plus extras", () => {
+    const c = estimateHireCost(
+      { rate_type: "PACKAGE", rate_amount: 3000, pkg_hours: 8, pkg_km: 80, extra_hour_rate: 250, extra_km_rate: 18, extra_charges: extras },
+      usage
+    );
+    expect(c.base).toBe(9000);
+    expect(c.extraHours).toBe(6 * 250);
+    expect(c.extraKm).toBe(60 * 18);
+    expect(c.extras).toBe(900 + 400 + 500);
+    expect(c.actuals).toEqual(["Toll"]);
+    expect(c.total).toBe(9000 + 1500 + 1080 + 1800);
+  });
+  it("counts hire days inclusively", () => {
+    expect(hireDays({ hire_start: "2026-12-09", hire_end: "2026-12-12" })).toBe(4);
+    expect(hireDays({ hire_start: null, hire_end: null })).toBe(1);
+  });
+  it("formats the rate compactly", () => {
+    expect(formatRate({ rate_type: "FIXED", rate_amount: 2500, rate_per: "DAY" })).toBe("₹2,500/day");
+    expect(
+      formatRate({ rate_type: "PACKAGE", rate_amount: 3000, pkg_hours: 8, pkg_km: 80, extra_hour_rate: 250, extra_km_rate: 18 })
+    ).toBe("8h·80km ₹3,000 +₹250/h +₹18/km");
+    expect(formatRate({ rate_type: "FIXED", rate_amount: null })).toBeNull();
+  });
+});
+
+describe("isoToIstLocal", () => {
+  it("round-trips with istLocalToIso", async () => {
+    const { isoToIstLocal } = await import("./transport");
+    expect(isoToIstLocal(istLocalToIso("2026-12-10T07:05")!)).toBe("2026-12-10T07:05");
+  });
+});
