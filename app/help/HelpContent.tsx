@@ -120,6 +120,26 @@ const FAQS: Faq[] = [
     ),
   },
   {
+    q: "We hired several identical cars and don't have the plates yet.",
+    a: (
+      <p>
+        Add one car with its vendor, rate, extras and hours, then use the copy icon on its Fleet row to
+        duplicate it. Copies get a <strong>TBA</strong> plate; fill each in when the vendor sends the
+        numbers. A plate is only checked for clashes once it&apos;s filled in.
+      </p>
+    ),
+  },
+  {
+    q: "How do I book an airport pickup for a guest myself?",
+    a: (
+      <p>
+        <strong>Plan ride</strong> on the Rides tab, or tap an empty spot on the Timeline. Pick the guests,
+        the time and, if you like, the driver — busy or off-duty drivers are marked. Add a return leg in the
+        same go. Each guest gets a PIN on their invitation exactly as if they had booked it.
+      </p>
+    ),
+  },
+  {
     q: "A driver says their link stopped working.",
     a: (
       <p>
