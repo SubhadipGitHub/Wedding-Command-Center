@@ -1055,7 +1055,8 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261004_invitation_callouts.sql` | 2026-10-28 |
 | `20261005_invitation_contacts.sql` | 2026-10-28 |
 | `20261006_invitation_reply_limits.sql` | 2026-10-28 |
-| `20261007_fleet_contracts_planned_rides.sql` | not yet applied |
+| `20261007_fleet_contracts_planned_rides.sql` | 2026-11-08 |
+| `20261008_rides_planned_by_index.sql` | 2026-11-08 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
