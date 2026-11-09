@@ -1101,6 +1101,12 @@ table {
 .rail-account:hover {
   background: var(--color-nav-hover);
 }
+/* On Profile, the account block is the way in, so it shows as the place
+   you are — the sidebar has no Profile item of its own. */
+.rail-account[aria-current="page"] {
+  background: var(--color-nav-hover);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
 .rail-account-text {
   min-width: 0;
 }

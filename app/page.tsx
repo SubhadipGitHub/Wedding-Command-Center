@@ -425,7 +425,12 @@ const VENDOR_IMPORT_FIELDS: ImportField[] = [
 // quick without opening 200 connections at once.
 const IMPORT_UPDATE_BATCH = 5;
 
-const NAV_ITEMS = [
+// Every tab the deck can show: its title, icon and the line under the title.
+// The sidebar does not list these one by one — it lists NAV_GROUPS below, and
+// a group with more than one tab shows the rest as sub-tabs under its title.
+// Keys never change: they are in links, in stored "where was I" state and in
+// the Overview's insight buttons.
+const TAB_META = [
   {
     key: "overview" as const,
     label: "Overview",
@@ -455,6 +460,12 @@ const NAV_ITEMS = [
     label: "Invitation",
     icon: ScrollText,
     help: "What guests see before they reply: the scroll that opens their invitation, the couple's names and photo, the music, a gallery and a quiz. Every change reaches every guest's link on its next load.",
+  },
+  {
+    key: "messages" as const,
+    label: "Messages",
+    icon: MessageCircle,
+    help: "The WhatsApp message that goes out with each guest's RSVP link. Keep as many versions as you like; the active one is the one that's sent.",
   },
   {
     key: "guests" as const,
@@ -494,13 +505,38 @@ const NAV_ITEMS = [
   },
 ];
 
+type TabKey = (typeof TAB_META)[number]["key"];
 
+// The sidebar, the phone's tab bar and its "More" sheet. A group lands on its
+// first tab and is lit for any of its tabs. Profile and Help are not here:
+// Profile is the account block at the foot of the sidebar (and the avatar in
+// the top bar), Help sits in the sidebar's footer.
+const NAV_GROUPS: { key: string; label: string; icon: React.ComponentType<{ size?: number }>; tabs: TabKey[] }[] = [
+  { key: "overview", label: "Overview", icon: LayoutDashboard, tabs: ["overview"] },
+  { key: "rooms", label: "Rooms", icon: BedDouble, tabs: ["rooms", "calendar"] },
+  { key: "invitation", label: "Invitation", icon: ScrollText, tabs: ["events", "invitation", "messages"] },
+  { key: "guests", label: "Guests", icon: Users, tabs: ["guests"] },
+  { key: "vendors", label: "Vendors", icon: Store, tabs: ["vendors"] },
+  { key: "transport", label: "Transport", icon: Car, tabs: ["transport"] },
+  { key: "sharing", label: "Sharing", icon: Share2, tabs: ["sharing"] },
+];
 
+// What a sub-tab is called in the row under its group's title, where the
+// group's name is already on screen.
+const SUBTAB_LABELS: Partial<Record<TabKey, string>> = {
+  rooms: "Room map",
+  calendar: "Calendar",
+  events: "Events",
+  invitation: "Invitation page",
+  messages: "Messages",
+};
 
+function groupOf(tab: TabKey) {
+  return NAV_GROUPS.find((g) => g.tabs.includes(tab));
+}
 
-
-// The tabs a phone is opened for, on its tab bar; the rest are under "More".
-const PHONE_TABS: (typeof NAV_ITEMS)[number]["key"][] = ["overview", "guests", "rooms", "transport"];
+// The groups a phone is opened for, on its tab bar; the rest are under "More".
+const PHONE_GROUPS = ["overview", "guests", "rooms", "transport"];
 
 // One glyph per plate bucket, for the tiles above the guest list. Two tiles
 // fit across a phone and six buckets is a wall of numbers otherwise — the
@@ -906,6 +942,7 @@ export default function Home() {
     | "rooms"
     | "events"
     | "invitation"
+    | "messages"
     | "guests"
     | "vendors"
     | "transport"
@@ -916,7 +953,7 @@ export default function Home() {
     "tab",
     session?.user?.id ? `wcd.tab.${session.user.id}` : null,
     "rooms",
-    oneOf("overview", "calendar", "rooms", "events", "invitation", "guests", "vendors", "transport", "sharing", "profile", "help")
+    oneOf("overview", "calendar", "rooms", "events", "invitation", "messages", "guests", "vendors", "transport", "sharing", "profile", "help")
   );
 
   // The hero's orientation line, which only a phone folds away (the (i) beside
@@ -3393,7 +3430,9 @@ export default function Home() {
     );
   }
 
-  const activeNav = NAV_ITEMS.find((n) => n.key === tab)!;
+  const activeNav = TAB_META.find((n) => n.key === tab)!;
+  const activeGroup = groupOf(tab);
+  const inPhoneBar = !!activeGroup && PHONE_GROUPS.includes(activeGroup.key);
 
   // The top bar's chips: what someone opens the deck to check, each one a way
   // into the tab that counts it. Whole-wedding numbers (`guestTotalsAll`), so a
@@ -3404,7 +3443,7 @@ export default function Home() {
     label: string;
     value: string;
     sub?: string;
-    tab: (typeof NAV_ITEMS)[number]["key"];
+    tab: TabKey;
   }[] = dataLoaded
     ? [
         { key: "invited", icon: Users, label: "Invited", value: String(guestTotalsAll.totalInvited), tab: "guests" },
@@ -3426,7 +3465,7 @@ export default function Home() {
   // guests is nothing to filter, but nothing at all to build on every render.
   function paletteItems(): PaletteItem[] {
     return [
-      ...NAV_ITEMS.map((n) => ({ id: `tab-${n.key}`, group: "Go to", label: n.label, icon: n.icon, run: () => setTab(n.key) })),
+      ...TAB_META.map((n) => ({ id: `tab-${n.key}`, group: "Go to", label: n.label, icon: n.icon, run: () => setTab(n.key) })),
       ...guests.map((g) => ({
         id: `guest-${g.id}`,
         group: "Guests",
@@ -3496,9 +3535,9 @@ export default function Home() {
         </button>
 
         <nav className="rail-nav" aria-label="Deck" ref={railNavRef}>
-          {NAV_ITEMS.map((item) => {
+          {NAV_GROUPS.map((item) => {
             const Icon = item.icon;
-            const active = tab === item.key;
+            const active = item.tabs.includes(tab);
             return (
               <button
                 key={item.key}
@@ -3506,7 +3545,9 @@ export default function Home() {
                 className={"rail-item" + (active ? " is-active" : "")}
                 aria-current={active ? "page" : undefined}
                 data-tip={item.label}
-                onClick={() => setTab(item.key)}
+                onClick={() => {
+                  if (!active) setTab(item.tabs[0]);
+                }}
               >
                 <span className="rail-item-icon" aria-hidden="true">
                   <Icon size={18} />
@@ -3529,6 +3570,7 @@ export default function Home() {
             className="rail-account btn-anim"
             onClick={() => setTab("profile")}
             aria-label={`${displayName} — open your profile`}
+            aria-current={tab === "profile" ? "page" : undefined}
             data-tip="Your profile"
           >
             <Avatar name={displayName} seed={accountEmail} email={accountEmail} size={30} />
@@ -3536,6 +3578,18 @@ export default function Home() {
               <span className="rail-account-name">{displayName}</span>
               <span className="rail-account-email">{accountEmail}</span>
             </span>
+          </button>
+          <button
+            type="button"
+            className={"rail-item rail-help" + (tab === "help" ? " is-active" : "")}
+            aria-current={tab === "help" ? "page" : undefined}
+            onClick={() => setTab("help")}
+            data-tip="Help"
+          >
+            <span className="rail-item-icon" aria-hidden="true">
+              <LifeBuoy size={17} />
+            </span>
+            <span className="rail-label">Help</span>
           </button>
           <button type="button" className="rail-item rail-signout" onClick={signOut} data-tip="Sign out">
             <span className="rail-item-icon" aria-hidden="true">
@@ -3588,7 +3642,7 @@ export default function Home() {
                   type="button"
                   className={"kpi-chip" + (tab === k.tab ? " is-here" : "")}
                   onClick={() => setTab(k.tab)}
-                  title={`${k.label}: ${k.value}${k.sub ? ` (${k.sub})` : ""} — open ${NAV_ITEMS.find((n) => n.key === k.tab)?.label}`}
+                  title={`${k.label}: ${k.value}${k.sub ? ` (${k.sub})` : ""} — open ${TAB_META.find((n) => n.key === k.tab)?.label}`}
                 >
                   <Icon size={14} aria-hidden="true" />
                   <span className="kpi-chip-label">{k.label}</span>
@@ -3629,7 +3683,7 @@ export default function Home() {
         {dataLoaded && (
           <div className="page-head fade-in">
             <div className="page-head-text">
-              <h1 className="page-title">{activeNav.label}</h1>
+              <h1 className="page-title">{activeGroup && activeGroup.tabs.length > 1 ? activeGroup.label : activeNav.label}</h1>
               <p className="page-sub">
                 {activeEvent?.name && <span className="page-sub-event">{activeEvent.name}</span>}
                 {activeEvent?.wedding_date && <span>{formatShortDate(activeEvent.wedding_date)}</span>}
@@ -3656,6 +3710,24 @@ export default function Home() {
               <Info size={15} />
             </button>
           </div>
+        )}
+
+        {/* A group's other tabs — Rooms: map and calendar; Invitation: events,
+            the page guests open, and the WhatsApp message that sends it. */}
+        {dataLoaded && activeGroup && activeGroup.tabs.length > 1 && (
+          <nav className="subtab-row page-subtabs" aria-label={`${activeGroup.label} sections`}>
+            {activeGroup.tabs.map((key) => (
+              <button
+                key={key}
+                type="button"
+                className={"subtab-btn" + (tab === key ? " active" : "")}
+                aria-current={tab === key ? "page" : undefined}
+                onClick={() => setTab(key)}
+              >
+                {SUBTAB_LABELS[key] ?? TAB_META.find((n) => n.key === key)?.label}
+              </button>
+            ))}
+          </nav>
         )}
 
         {/* Failures from an action rather than from the load — a refused delete,
@@ -6166,8 +6238,8 @@ export default function Home() {
           </div>
         )}
 
-        {tab === "profile" && (
-          <div key="profile" className="fade-slide-up">
+        {dataLoaded && tab === "messages" && (
+          <div key="messages" className="fade-slide-up">
             <TemplateEditor
               editingId={editingTemplateId}
               template={messageTemplates.find((t) => t.id === editingTemplateId)}
@@ -6178,40 +6250,6 @@ export default function Home() {
               onDelete={confirmDeleteTemplate}
               onClose={resetTemplateForm}
             />
-
-            <div style={{ ...card, marginBottom: 20, display: "flex", gap: 18, alignItems: "center", flexWrap: "wrap" }}>
-              <Avatar name={displayName} seed={accountEmail} email={accountEmail} size={84} ring />
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontSize: 20, fontFamily: "var(--font-heading)", fontWeight: 700 }}>{displayName}</div>
-                <div style={{ fontSize: 13, color: "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 6, marginTop: 4, wordBreak: "break-all" }}>
-                  <Mail size={13} /> {accountEmail}
-                </div>
-                <div style={{ fontSize: 12.5, color: canEdit ? "var(--color-success-fg)" : "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
-                  {canEdit ? <BadgeCheck size={14} /> : <Eye size={14} />}
-                  {role ? ROLE_LABELS[role] : "Signed in"} on {activeEvent?.name}
-                </div>
-              </div>
-              {/* The way out. The sidebar has its own on a laptop; a phone has
-                  none, because the topbar the sidebar becomes has no room for
-                  a button nobody opens the deck to press. This is where a
-                  phone looks for it, next to the account it signs out of. */}
-              <button
-                type="button"
-                className="btn-anim"
-                style={{ ...btnGhost, color: "var(--color-danger-fg)", borderColor: "var(--color-danger-fg)" }}
-                onClick={signOut}
-              >
-                <LogOut size={14} /> Sign out
-              </button>
-            </div>
-
-            <DisplayNameCard
-              currentName={session?.user?.user_metadata?.display_name || ""}
-              onSaved={(user) => setSession((prev: any) => (prev ? { ...prev, user } : prev))}
-              onError={setLoadError}
-            />
-
-            <PasswordCard weakPassword={weakPassword} onPasswordChanged={() => setWeakPassword(null)} />
 
             <div style={{ ...card, marginBottom: 20 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
@@ -6299,6 +6337,44 @@ export default function Home() {
                 here, and better than a bare file.
               </div>
             </div>
+          </div>
+        )}
+
+        {tab === "profile" && (
+          <div key="profile" className="fade-slide-up">
+            <div style={{ ...card, marginBottom: 20, display: "flex", gap: 18, alignItems: "center", flexWrap: "wrap" }}>
+              <Avatar name={displayName} seed={accountEmail} email={accountEmail} size={84} ring />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 20, fontFamily: "var(--font-heading)", fontWeight: 700 }}>{displayName}</div>
+                <div style={{ fontSize: 13, color: "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 6, marginTop: 4, wordBreak: "break-all" }}>
+                  <Mail size={13} /> {accountEmail}
+                </div>
+                <div style={{ fontSize: 12.5, color: canEdit ? "var(--color-success-fg)" : "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
+                  {canEdit ? <BadgeCheck size={14} /> : <Eye size={14} />}
+                  {role ? ROLE_LABELS[role] : "Signed in"} on {activeEvent?.name}
+                </div>
+              </div>
+              {/* The way out. The sidebar has its own on a laptop; a phone has
+                  none, because the topbar the sidebar becomes has no room for
+                  a button nobody opens the deck to press. This is where a
+                  phone looks for it, next to the account it signs out of. */}
+              <button
+                type="button"
+                className="btn-anim"
+                style={{ ...btnGhost, color: "var(--color-danger-fg)", borderColor: "var(--color-danger-fg)" }}
+                onClick={signOut}
+              >
+                <LogOut size={14} /> Sign out
+              </button>
+            </div>
+
+            <DisplayNameCard
+              currentName={session?.user?.user_metadata?.display_name || ""}
+              onSaved={(user) => setSession((prev: any) => (prev ? { ...prev, user } : prev))}
+              onError={setLoadError}
+            />
+
+            <PasswordCard weakPassword={weakPassword} onPasswordChanged={() => setWeakPassword(null)} />
 
             <CollapsibleSection
               icon={Sparkles}
@@ -6325,22 +6401,6 @@ export default function Home() {
                 sent to Gravatar.
               </p>
             </CollapsibleSection>
-
-            {dataLoaded && (
-              <CollapsibleSection
-                icon={ListChecks}
-                title="What you're looking after"
-                subtitle="A quick count of everything currently in the deck"
-              >
-                <div className="stat-grid stat-grid-5" style={{ marginBottom: 0 }}>
-                  <Tile label="Guests" value={guests.length} />
-                  <Tile label="Parties" value={parties.length} />
-                  <Tile label="Bookings" value={bookings.length} />
-                  <Tile label="Rooms booked" value={totals.roomsBooked} />
-                  <Tile label="Vendors" value={vendors.length} />
-                </div>
-              </CollapsibleSection>
-            )}
           </div>
         )}
 
@@ -6495,17 +6555,19 @@ export default function Home() {
           thumb reach, and "More" for the rest. Hidden above 640px, where the
           rail does this job. */}
       <nav className="app-tabbar" aria-label="Deck, phone">
-        {PHONE_TABS.map((key) => {
-          const item = NAV_ITEMS.find((n) => n.key === key)!;
+        {PHONE_GROUPS.map((key) => {
+          const item = NAV_GROUPS.find((g) => g.key === key)!;
           const Icon = item.icon;
-          const active = tab === key;
+          const active = item.tabs.includes(tab);
           return (
             <button
               key={key}
               type="button"
               className={"tabbar-item" + (active ? " is-active" : "")}
               aria-current={active ? "page" : undefined}
-              onClick={() => setTab(key)}
+              onClick={() => {
+                if (!active) setTab(item.tabs[0]);
+              }}
             >
               <span className="tabbar-icon" aria-hidden="true">
                 <Icon size={19} />
@@ -6516,8 +6578,8 @@ export default function Home() {
         })}
         <button
           type="button"
-          className={"tabbar-item" + (!PHONE_TABS.includes(tab) ? " is-active" : "")}
-          aria-current={!PHONE_TABS.includes(tab) ? "page" : undefined}
+          className={"tabbar-item" + (!inPhoneBar ? " is-active" : "")}
+          aria-current={!inPhoneBar ? "page" : undefined}
           aria-haspopup="dialog"
           aria-expanded={moreOpen}
           onClick={() => setMoreOpen(true)}
@@ -6525,22 +6587,30 @@ export default function Home() {
           <span className="tabbar-icon" aria-hidden="true">
             <LayoutGrid size={19} />
           </span>
-          <span className="tabbar-label">{!PHONE_TABS.includes(tab) ? activeNav.label : "More"}</span>
+          <span className="tabbar-label">{!inPhoneBar ? activeGroup?.label ?? activeNav.label : "More"}</span>
         </button>
       </nav>
 
       <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="More" icon={LayoutGrid} maxWidth={480}>
         <div className="more-grid">
-          {NAV_ITEMS.filter((n) => !PHONE_TABS.includes(n.key)).map((item) => {
+          {[
+            ...NAV_GROUPS.filter((g) => !PHONE_GROUPS.includes(g.key)),
+            // Profile is the avatar in the phone's top bar; Help has no other
+            // way in on a phone, so it is listed here with the groups.
+            { key: "help", label: "Help", icon: LifeBuoy, tabs: ["help"] as TabKey[] },
+          ].map((item) => {
             const Icon = item.icon;
-            const active = tab === item.key;
+            const active = item.tabs.includes(tab);
             return (
               <button
                 key={item.key}
                 type="button"
                 className={"more-item" + (active ? " is-active" : "")}
                 aria-current={active ? "page" : undefined}
-                onClick={() => setTab(item.key)}
+                onClick={() => {
+                  if (active) setMoreOpen(false);
+                  else setTab(item.tabs[0]);
+                }}
               >
                 <Icon size={18} aria-hidden="true" />
                 {item.label}
