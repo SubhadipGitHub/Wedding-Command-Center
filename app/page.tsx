@@ -3335,6 +3335,22 @@ export default function Home() {
     if (parts.length) toast(`Bulk upload: ${parts.join(", ")} ${noun}.`);
   }
 
+  // On a short laptop screen the sidebar's tab list scrolls inside itself, so
+  // landing on Profile or Help (a reload, ⌘K, the tab bar) could leave the
+  // active tab out of sight. Nudge the list, not the window: scrollIntoView
+  // would scroll the page too. Above the early returns below: a hook after
+  // them runs on some renders and not others, and React throws.
+  const railNavRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = railNavRef.current;
+    const active = nav?.querySelector<HTMLElement>(".is-active");
+    if (!nav || !active) return;
+    const top = active.offsetTop - nav.offsetTop;
+    const bottom = top + active.offsetHeight;
+    if (top < nav.scrollTop) nav.scrollTop = top;
+    else if (bottom > nav.scrollTop + nav.clientHeight) nav.scrollTop = bottom - nav.clientHeight;
+  }, [tab, railCollapsed, authChecked, session, activeEventId, switchingEvent]);
+
   if (!authChecked) {
     return (
       <Centered>
@@ -3378,21 +3394,6 @@ export default function Home() {
   }
 
   const activeNav = NAV_ITEMS.find((n) => n.key === tab)!;
-
-  // On a short laptop screen the sidebar's tab list scrolls inside itself, so
-  // landing on Profile or Help (a reload, ⌘K, the tab bar) could leave the
-  // active tab out of sight. Nudge the list, not the window: scrollIntoView
-  // would scroll the page too.
-  const railNavRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const nav = railNavRef.current;
-    const active = nav?.querySelector<HTMLElement>(".is-active");
-    if (!nav || !active) return;
-    const top = active.offsetTop - nav.offsetTop;
-    const bottom = top + active.offsetHeight;
-    if (top < nav.scrollTop) nav.scrollTop = top;
-    else if (bottom > nav.scrollTop + nav.clientHeight) nav.scrollTop = bottom - nav.clientHeight;
-  }, [tab, railCollapsed]);
 
   // The top bar's chips: what someone opens the deck to check, each one a way
   // into the tab that counts it. Whole-wedding numbers (`guestTotalsAll`), so a
