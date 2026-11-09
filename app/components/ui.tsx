@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CheckCircle2, ChevronLeft, ChevronRight, Info, Search, X } from "lucide-react";
+import { CheckCircle2, ChevronLeft, ChevronRight, Columns3, Info, Search, X } from "lucide-react";
 import { btnGhost, card, input, td, th } from "../../lib/ui";
 import type { ColumnSpec } from "../../lib/useColumnWidths";
 
@@ -870,11 +870,14 @@ export function ResizableHeadRow({
   cols,
   special,
   pinned,
+  heads,
 }: {
   columns: ColumnSpec[];
   cols: ColumnWidthsApi;
   special?: Partial<Record<string, React.ReactNode>>;
   pinned?: Partial<Record<string, number>>;
+  /** What a resizable header shows when it is more than its label. */
+  heads?: Partial<Record<string, React.ReactNode>>;
 }) {
   return (
     <tr style={{ textAlign: "left" }}>
@@ -898,9 +901,75 @@ export function ResizableHeadRow({
             onNudge={cols.nudge}
             onReset={cols.resetOne}
             style={{ ...th, ...pin }}
-          />
+          >
+            {heads?.[c.key]}
+          </ResizableTh>
         );
       })}
     </tr>
+  );
+}
+
+/** Pins a body cell to the left edge of its table box while the rest scroll
+ *  sideways. Give it `className="sticky-col"` too, for its own fill. */
+export function stickyColStyle(left: number): React.CSSProperties {
+  return { position: "sticky", left, zIndex: 1 };
+}
+
+/**
+ * Every list table in the deck: a box with a height of its own that scrolls
+ * both ways, a header that stays put, columns from one `ColumnSpec[]` that can
+ * be dragged wider or narrower (`useColumnWidths`), and rows of one or two
+ * clipped lines. See "Tables with a fixed box" in the README.
+ *
+ * The rows are the caller's: a body cell in a pinned column takes
+ * `className="sticky-col"` and `stickyColStyle(left)`, and a full-width row
+ * takes `colSpan={columns.length}`.
+ */
+export function DataTable({
+  label,
+  columns,
+  cols,
+  special,
+  pinned,
+  heads,
+  children,
+}: {
+  /** Names the scroll region for a screen reader. */
+  label: string;
+  columns: ColumnSpec[];
+  cols: ColumnWidthsApi & { total: number };
+  special?: Partial<Record<string, React.ReactNode>>;
+  pinned?: Partial<Record<string, number>>;
+  heads?: Partial<Record<string, React.ReactNode>>;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="table-box" tabIndex={0} role="region" aria-label={label}>
+      <table className="data-table" style={{ width: cols.total, minWidth: "100%" }}>
+        <ColGroup columns={columns} widths={cols.widths} />
+        <thead>
+          <ResizableHeadRow columns={columns} cols={cols} special={special} pinned={pinned} heads={heads} />
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Puts a table's columns back to their default widths. For a table whose
+ *  toolbar has no Actions menu to hold the same command. */
+export function ResetColumnsButton({ onReset }: { onReset: () => void }) {
+  return (
+    <button
+      type="button"
+      className="btn-anim"
+      style={{ ...btnGhost, padding: "6px 9px" }}
+      onClick={onReset}
+      aria-label="Reset column widths"
+      title="Reset column widths"
+    >
+      <Columns3 size={14} aria-hidden="true" />
+    </button>
   );
 }

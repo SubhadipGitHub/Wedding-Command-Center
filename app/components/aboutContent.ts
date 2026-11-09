@@ -205,6 +205,13 @@ export const ABOUT: Record<string, AboutSection[]> = {
         "A trip can only start or end inside one of the pickup and drop-off circles, unless you approve an override. Airports and stations are seeded; add your hotels and venues with their coordinates.",
       ],
     },
+    {
+      title: "The tables",
+      body: [
+        "Rides, Drivers, Fleet, the Roster and Places each scroll inside their own box, with the header and the first column staying put. A row is at most two lines; hover a cell for the rest, such as a ride's full cancellation and decline history.",
+        "Drag the edge of a column heading to resize it, or focus the edge and use the arrow keys. Widths are remembered in this browser, and the columns button beside each table's search puts them back.",
+      ],
+    },
   ],
   sharing: [
     {

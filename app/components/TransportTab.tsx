@@ -15,17 +15,21 @@ import {
 } from "../../lib/format";
 import { btn, btnGhost, card, input, td, th } from "../../lib/ui";
 import {
+  DataTable,
   DropdownMenu,
+  KpiGroup,
   LabeledField,
   Modal,
   NoMatches,
   Pager,
+  ResetColumnsButton,
   SearchInput,
-  KpiGroup,
   SectionHeader,
+  stickyColStyle,
   Tile,
   usePagedList,
 } from "./ui";
+import { useColumnWidths, type ColumnSpec } from "../../lib/useColumnWidths";
 import { LiveStatus } from "./StateViews";
 import {
   datesBetween,
@@ -151,6 +155,47 @@ const PAGE_SIZE = 25;
 /** A plate, or "TBA" for a car whose registration isn't known yet. */
 const plateOf = (v: Pick<FleetVehicle, "vehicle_plate">) => v.vehicle_plate?.trim() || "TBA";
 const LOCATION_TYPES: LocationType[] = ["AIRPORT", "STATION", "BUS_STAND", "HOTEL", "VENUE", "OTHER"];
+
+// The columns of the Transport tables, before anyone drags them wider or
+// narrower (lib/useColumnWidths.ts). The Roster's are one per day and built
+// inside the component.
+const ACTIONS: ColumnSpec = { key: "actions", label: "Actions", width: 52, min: 52, resizable: false };
+const RIDE_COLUMNS: ColumnSpec[] = [
+  { key: "when", label: "When", width: 170, min: 110 },
+  { key: "guest", label: "Guest", width: 170 },
+  { key: "route", label: "Route", width: 270, min: 120 },
+  { key: "driver", label: "Driver / vehicle", width: 160 },
+  { key: "status", label: "Status", width: 210, min: 110 },
+  { key: "trip", label: "Trip", width: 90 },
+  ACTIONS,
+];
+const DRIVER_COLUMNS: ColumnSpec[] = [
+  { key: "name", label: "Name", width: 190, min: 120 },
+  { key: "phone", label: "Phone", width: 130 },
+  { key: "vehicle", label: "Vehicle", width: 180 },
+  { key: "hours", label: "Hours", width: 180 },
+  { key: "lastSeen", label: "Last seen", width: 140 },
+  { key: "km", label: "Total km", width: 90 },
+  { key: "status", label: "Status", width: 140 },
+  ACTIONS,
+];
+const FLEET_COLUMNS: ColumnSpec[] = [
+  { key: "vehicle", label: "Vehicle", width: 180, min: 110 },
+  { key: "plate", label: "Plate", width: 120 },
+  { key: "seats", label: "Seats", width: 70 },
+  { key: "vendor", label: "Vendor", width: 170 },
+  { key: "hired", label: "Hired", width: 200 },
+  { key: "rate", label: "Rate", width: 150 },
+  { key: "money", label: "Cost / paid / left", width: 260, min: 120 },
+  { ...ACTIONS, width: 84, min: 84 },
+];
+const PLACE_COLUMNS: ColumnSpec[] = [
+  { key: "name", label: "Name", width: 300, min: 140 },
+  { key: "type", label: "Type", width: 150 },
+  { key: "coords", label: "Coordinates", width: 200 },
+  { key: "geofence", label: "Geofence", width: 110 },
+  ACTIONS,
+];
 
 export default function TransportTab({
   eventId,
@@ -721,6 +766,21 @@ export default function TransportTab({
   const pagedRides = usePagedList(filteredRides, PAGE_SIZE);
   const pagedDrivers = usePagedList(filteredDrivers, PAGE_SIZE);
   const pagedVehicles = usePagedList(filteredVehicles, PAGE_SIZE);
+  const rideCols = useColumnWidths("transport.rides", RIDE_COLUMNS);
+  const driverCols = useColumnWidths("transport.drivers", DRIVER_COLUMNS);
+  const fleetCols = useColumnWidths("transport.fleet", FLEET_COLUMNS);
+  const placeCols = useColumnWidths("transport.places", PLACE_COLUMNS);
+  // One column per day of the roster, each its own width, so a day someone
+  // widens stays wide. A stored width for a day no longer in the window is
+  // simply never asked for.
+  const rosterColumns = useMemo<ColumnSpec[]>(
+    () => [
+      { key: "driver", label: "Driver", width: 170, min: 120 },
+      ...rosterDates.map((d) => ({ key: d, label: formatShiftDate(d), width: 104, min: 72 })),
+    ],
+    [rosterDates]
+  );
+  const rosterCols = useColumnWidths("transport.roster", rosterColumns);
 
   // ---- actions ------------------------------------------------------------
   async function runDispatch() {
@@ -1481,6 +1541,7 @@ export default function TransportTab({
                   <Plus size={14} /> Plan ride
                 </button>
               )}
+              <ResetColumnsButton onReset={rideCols.reset} />
             </div>
           </div>
 
@@ -1511,217 +1572,182 @@ export default function TransportTab({
             ))}
           </div>
 
-          <div className="scroll-x" style={{ marginTop: 14 }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 900 }}>
-              <thead>
-                <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
-                  <th style={th}>When</th>
-                  <th style={th}>Guest</th>
-                  <th style={th}>Route</th>
-                  <th style={th}>Driver / vehicle</th>
-                  <th style={th}>Status</th>
-                  <th style={th}>Trip</th>
-                  <th style={th}></th>
+          <DataTable label="Rides" columns={RIDE_COLUMNS} cols={rideCols} pinned={{ when: 0 }}>
+            {pagedRides.pageItems.length === 0 ? (
+              // Previously this only rendered when a text query was set,
+              // so filtering to an empty bucket produced a blank tbody
+              // with no explanation at all.
+              rideQuery ? (
+                <NoMatches colSpan={RIDE_COLUMNS.length} query={rideQuery} />
+              ) : (
+                <tr>
+                  <td className="cell-detail" colSpan={RIDE_COLUMNS.length} style={{ textAlign: "center", color: "var(--color-text-muted)", padding: "26px 8px" }}>
+                    {rideFilter === "all"
+                      ? "No cabs booked yet."
+                      : `No rides under “${RIDE_FILTERS.find(([k]) => k === rideFilter)?.[1]}”.`}
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {pagedRides.pageItems.length === 0 ? (
-                  // Previously this only rendered when a text query was set,
-                  // so filtering to an empty bucket produced a blank tbody
-                  // with no explanation at all.
-                  rideQuery ? (
-                    <NoMatches colSpan={7} query={rideQuery} />
-                  ) : (
-                    <tr>
-                      <td colSpan={7} style={{ ...td, textAlign: "center", color: "var(--color-text-muted)", padding: "26px 8px" }}>
-                        {rideFilter === "all"
-                          ? "No cabs booked yet."
-                          : `No rides under “${RIDE_FILTERS.find(([k]) => k === rideFilter)?.[1]}”.`}
-                      </td>
-                    </tr>
-                  )
-                ) : (
-                  pagedRides.pageItems.map((r) => {
-                    const colors = rideStatusColors(r.status);
-                    const d = driverById[r.driver_id || ""];
-                    const v = vehicleById[r.vehicle_id || ""];
-                    return (
-                      <tr key={r.ride_id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                        <td style={td}>
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                            {r.ride_kind &&
-                              (() => {
-                                const KindIcon = RIDE_KIND_ICON[r.ride_kind];
-                                return (
-                                  <span
-                                    title={`${RIDE_KIND_LABELS[r.ride_kind]}${r.planned_by ? " · planned by us" : ""}`}
-                                    style={{
-                                      display: "inline-flex",
-                                      padding: 3,
-                                      borderRadius: 6,
-                                      background: RIDE_KIND_TONE[r.ride_kind].bg,
-                                      color: RIDE_KIND_TONE[r.ride_kind].fg,
-                                    }}
-                                  >
-                                    <KindIcon size={12} aria-label={RIDE_KIND_LABELS[r.ride_kind]} />
-                                  </span>
-                                );
-                              })()}
-                            {formatRideTime(r.scheduled_time)}
-                          </span>
-                          {r.est_duration_minutes ? (
-                            <div style={{ color: "var(--color-text-muted)", fontSize: 12, display: "flex", alignItems: "center", gap: 3 }}>
-                              <Hourglass size={11} aria-hidden /> {r.est_duration_minutes}m
-                            </div>
-                          ) : null}
-                          {r.is_asap && (
-                            <span
-                              style={{
-                                marginLeft: 6,
-                                fontSize: 11,
-                                fontWeight: 600,
-                                letterSpacing: 0.3,
-                                color: "var(--color-primary)",
-                              }}
-                              title="The guest asked for a car straight away, rather than naming a time"
-                            >
-                              ASAP
-                            </span>
-                          )}
-                        </td>
-                        <td style={td}>
-                          {guestById[r.requested_by_guest_id || ""]?.name || "—"}
-                          <div style={{ color: "var(--color-text-muted)", fontSize: 12 }}>
-                            {r.party_size} {r.party_size === 1 ? "person" : "people"}
-                            {r.flight_train_ref ? ` · ${r.flight_train_ref}` : ""}
-                          </div>
-                        </td>
-                        <td style={td}>
-                          {locationById[r.pickup_location_id || ""]?.name || "—"}
-                          <div style={{ color: "var(--color-text-muted)", fontSize: 12 }}>
-                            → {locationById[r.dropoff_location_id || ""]?.name || "—"}
-                          </div>
-                        </td>
-                        <td style={td}>
-                          {d ? (
-                            <>
-                              {d.name}
-                              <div style={{ color: "var(--color-text-muted)", fontSize: 12 }}>
-                                {v ? plateOf(v) : "—"}
-                              </div>
-                            </>
-                          ) : (
-                            <span style={{ color: "var(--color-text-faint)" }}>unassigned</span>
-                          )}
-                        </td>
-                        <td style={td}>
-                          <span className="ride-pill" style={{ background: colors.bg, color: colors.fg }}>
-                            {RIDE_STATUS_LABELS[r.status]}
-                          </span>
-                          {/* Who called it off. A ride cancelled before
-                              20260918 has no honest answer, so it says nothing
-                              rather than guessing. */}
-                          {r.status === "CANCELLED" && r.cancelled_by && (
-                            <div style={{ color: "var(--color-text-muted)", fontSize: 11.5, marginTop: 4 }}>
-                              by{" "}
-                              {r.cancelled_by === "GUEST"
-                                ? "the guest"
-                                : r.cancelled_by === "FAMILY"
-                                ? "us"
-                                : r.cancelled_by === "DRIVER"
-                                ? "the driver"
-                                : "the system"}
-                              {r.cancelled_reason ? ` · ${r.cancelled_reason}` : ""}
-                            </div>
-                          )}
-                          {/* A ride declined twice and then completed is a
-                              successful trip with a story, and the story is
-                              worth keeping on the row. */}
-                          {(declinesByRide[r.ride_id]?.length ?? 0) > 0 && (
-                            <div style={{ color: "var(--color-warning-fg)", fontSize: 11.5, marginTop: 4 }}>
-                              {declinesByRide[r.ride_id]
-                                .slice(0, 2)
-                                .map((d) => `${driverById[d.driver_id]?.name || "A driver"} ${d.kind === "DROP" ? "handed it back" : "turned it down"}`)
-                                .join(" · ")}
-                              {declinesByRide[r.ride_id].length > 2
-                                ? ` · +${declinesByRide[r.ride_id].length - 2} more`
-                                : ""}
-                            </div>
-                          )}
-                          {r.override_status === "PENDING" && (
-                            <div style={{ color: "var(--color-warning-fg)", fontSize: 11.5, marginTop: 4 }}>
-                              override requested
-                            </div>
-                          )}
-                          {/* Who called it off. A ride cancelled before
-                              20260918 has no honest answer, so it says nothing
-                              rather than guessing. */}
-                          {r.status === "CANCELLED" && r.cancelled_by && (
-                            <div style={{ color: "var(--color-text-muted)", fontSize: 11.5, marginTop: 4 }}>
-                              {CANCELLED_BY_LABELS[r.cancelled_by]}
-                              {r.cancelled_reason ? ` · ${r.cancelled_reason}` : ""}
-                            </div>
-                          )}
-                        </td>
-                        <td style={td}>
-                          {r.status === "COMPLETED" ? (
-                            <>
-                              {r.total_distance_km ?? 0} km
-                              <div style={{ color: "var(--color-text-muted)", fontSize: 12 }}>
-                                {r.total_duration_minutes ?? 0} min
-                              </div>
-                            </>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                        <td style={td}>
-                          {canEdit && (
-                          <DropdownMenu
-                            align="right"
-                            trigger={(open, toggle) => (
-                              <button
-                                type="button"
-                                className="btn-anim"
-                                style={{ ...btnGhost, border: "none", padding: 6 }}
-                                onClick={toggle}
-                                aria-label="Ride actions"
+              )
+            ) : (
+              pagedRides.pageItems.map((r) => {
+                const colors = rideStatusColors(r.status);
+                const d = driverById[r.driver_id || ""];
+                const v = vehicleById[r.vehicle_id || ""];
+                const guestName = guestById[r.requested_by_guest_id || ""]?.name || "—";
+                const pickup = locationById[r.pickup_location_id || ""]?.name || "—";
+                const dropoff = locationById[r.dropoff_location_id || ""]?.name || "—";
+                // A row is two lines at most. Whatever else the status has to
+                // say — who called it off and why, drivers who turned it down,
+                // an override waiting — is one line under the pill, the most
+                // telling first, and all of it in the tooltip.
+                const declines = declinesByRide[r.ride_id] || [];
+                const statusNotes = [
+                  // Who called it off. A ride cancelled before 20260918 has
+                  // no honest answer, so it says nothing rather than guessing.
+                  r.status === "CANCELLED" && r.cancelled_by
+                    ? `${CANCELLED_BY_LABELS[r.cancelled_by]}${r.cancelled_reason ? ` · ${r.cancelled_reason}` : ""}`
+                    : null,
+                  r.override_status === "PENDING" ? "override requested" : null,
+                  // A ride declined twice and then completed is a successful
+                  // trip with a story, and the story is worth keeping.
+                  declines.length > 0
+                    ? declines
+                        .map((x) => `${driverById[x.driver_id]?.name || "A driver"} ${x.kind === "DROP" ? "handed it back" : "turned it down"}`)
+                        .join(" · ")
+                    : null,
+                ].filter(Boolean) as string[];
+                const noteWarns = r.override_status === "PENDING" || (declines.length > 0 && r.status !== "CANCELLED");
+                return (
+                  <tr key={r.ride_id} className="table-row">
+                    <td
+                      className="sticky-col"
+                      style={stickyColStyle(0)}
+                      title={[
+                        formatRideTime(r.scheduled_time),
+                        r.is_asap ? "ASAP — the guest asked for a car straight away" : null,
+                        r.est_duration_minutes ? `about ${r.est_duration_minutes} min` : null,
+                        r.ride_kind ? `${RIDE_KIND_LABELS[r.ride_kind]}${r.planned_by ? " · planned by us" : ""}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join("\n")}
+                    >
+                      <span style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
+                        {r.ride_kind &&
+                          (() => {
+                            const KindIcon = RIDE_KIND_ICON[r.ride_kind];
+                            return (
+                              <span
+                                style={{
+                                  display: "inline-flex",
+                                  padding: 3,
+                                  borderRadius: 6,
+                                  flexShrink: 0,
+                                  background: RIDE_KIND_TONE[r.ride_kind].bg,
+                                  color: RIDE_KIND_TONE[r.ride_kind].fg,
+                                }}
                               >
-                                <MoreVertical size={15} />
-                              </button>
-                            )}
-                            items={[
-                              {
-                                label: "Assign by hand",
-                                icon: UserPlus,
-                                onClick: () => {
-                                  setReassignRide(r);
-                                  setReassignDriver(r.driver_id || "");
-                                },
-                              },
-                              {
-                                label: "Re-run auto-dispatch",
-                                icon: RefreshCw,
-                                onClick: async () => {
-                                  await supabase.rpc("dispatch_ride_for_event", {
-                                    p_event: eventId,
-                                    p_ride_id: r.ride_id,
-                                  });
-                                  loadAll();
-                                },
-                              },
-                              { label: "Cancel ride", icon: Trash2, danger: true, onClick: () => cancelRide(r) },
-                            ]}
-                          />
+                                <KindIcon size={12} aria-label={RIDE_KIND_LABELS[r.ride_kind]} />
+                              </span>
+                            );
+                          })()}
+                        <span className="cell-clip">{formatRideTime(r.scheduled_time)}</span>
+                      </span>
+                      {(r.is_asap || r.est_duration_minutes) && (
+                        <span className="cell-sub">
+                          {r.is_asap && (
+                            <span style={{ fontWeight: 600, letterSpacing: 0.3, color: "var(--color-primary)", marginRight: 6 }}>ASAP</span>
                           )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+                          {r.est_duration_minutes ? `~${r.est_duration_minutes} min` : ""}
+                        </span>
+                      )}
+                    </td>
+                    <td title={`${guestName} · ${r.party_size} ${r.party_size === 1 ? "person" : "people"}${r.flight_train_ref ? ` · ${r.flight_train_ref}` : ""}`}>
+                      <span className="cell-clip">{guestName}</span>
+                      <span className="cell-sub">
+                        {r.party_size} {r.party_size === 1 ? "person" : "people"}
+                        {r.flight_train_ref ? ` · ${r.flight_train_ref}` : ""}
+                      </span>
+                    </td>
+                    <td title={`${pickup} → ${dropoff}`}>
+                      <span className="cell-clip">{pickup}</span>
+                      <span className="cell-sub">→ {dropoff}</span>
+                    </td>
+                    <td title={d ? `${d.name}${v ? ` · ${plateOf(v)}` : ""}` : undefined}>
+                      {d ? (
+                        <>
+                          <span className="cell-clip">{d.name}</span>
+                          <span className="cell-sub">{v ? plateOf(v) : "—"}</span>
+                        </>
+                      ) : (
+                        <span style={{ color: "var(--color-text-faint)" }}>unassigned</span>
+                      )}
+                    </td>
+                    <td title={statusNotes.length > 0 ? `${RIDE_STATUS_LABELS[r.status]}\n${statusNotes.join("\n")}` : undefined}>
+                      <span className="ride-pill" style={{ background: colors.bg, color: colors.fg }}>
+                        {RIDE_STATUS_LABELS[r.status]}
+                      </span>
+                      {statusNotes.length > 0 && (
+                        <span className="cell-sub" style={noteWarns ? { color: "var(--color-warning-fg)" } : undefined}>
+                          {statusNotes[0]}
+                          {statusNotes.length > 1 ? ` · +${statusNotes.length - 1}` : ""}
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      {r.status === "COMPLETED" ? (
+                        <>
+                          {r.total_distance_km ?? 0} km
+                          <span className="cell-sub">{r.total_duration_minutes ?? 0} min</span>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td style={{ overflow: "visible" }}>
+                      {canEdit && (
+                      <DropdownMenu
+                        align="right"
+                        trigger={(open, toggle) => (
+                          <button
+                            type="button"
+                            className="btn-anim"
+                            style={{ ...btnGhost, border: "none", padding: 6 }}
+                            onClick={toggle}
+                            aria-label="Ride actions"
+                          >
+                            <MoreVertical size={15} />
+                          </button>
+                        )}
+                        items={[
+                          {
+                            label: "Assign by hand",
+                            icon: UserPlus,
+                            onClick: () => {
+                              setReassignRide(r);
+                              setReassignDriver(r.driver_id || "");
+                            },
+                          },
+                          {
+                            label: "Re-run auto-dispatch",
+                            icon: RefreshCw,
+                            onClick: async () => {
+                              await supabase.rpc("dispatch_ride_for_event", {
+                                p_event: eventId,
+                                p_ride_id: r.ride_id,
+                              });
+                              loadAll();
+                            },
+                          },
+                          { label: "Cancel ride", icon: Trash2, danger: true, onClick: () => cancelRide(r) },
+                        ]}
+                      />
+                      )}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </DataTable>
           <Pager
             page={pagedRides.page}
             totalPages={pagedRides.totalPages}
@@ -1758,178 +1784,158 @@ export default function TransportTab({
                   <Plus size={14} /> Add driver
                 </button>
               )}
+              <ResetColumnsButton onReset={driverCols.reset} />
             </div>
           </div>
 
-          <div className="scroll-x" style={{ marginTop: 14 }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 760 }}>
-              <thead>
-                <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
-                  <th style={th}>Name</th>
-                  <th style={th}>Phone</th>
-                  <th style={th}>Vehicle</th>
-                  <th style={th}>Hours</th>
-                  <th style={th}>Last seen</th>
-                  <th style={th}>Total km</th>
-                  <th style={th}>Status</th>
-                  <th style={th}></th>
-                </tr>
-              </thead>
-              <tbody>
-                {pagedDrivers.pageItems.length === 0 && driverQuery ? (
-                  <NoMatches colSpan={8} query={driverQuery} />
-                ) : (
-                  pagedDrivers.pageItems.map((d) => {
-                    const pos = positions[d.driver_id];
-                    const v = vehicleById[d.vehicle_id || ""];
-                    const digits = toWhatsAppDigits(d.phone);
-                    const today = shiftByDriverDate[`${d.driver_id}|${istToday()}`];
-                    const rosterDays = (shiftsByDriver[d.driver_id] || []).length;
-                    const row = boardByDriver[d.driver_id];
-                    const dutyNow: DutyState = row?.duty ?? (d.is_active ? "ON_DUTY" : "STOOD_DOWN");
-                    const dutyPill = dutyColors(dutyNow);
-                    return (
-                      <tr key={d.driver_id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                        <td style={td}>
-                          {/* The driver sets this themselves in their console;
-                              it is the same picture the guest is shown. */}
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: 9 }}>
-                            <DriverPhoto name={d.name} photoUrl={d.photo_url} size={30} />
-                            {d.name}
+          <DataTable label="Drivers" columns={DRIVER_COLUMNS} cols={driverCols} pinned={{ name: 0 }}>
+            {pagedDrivers.pageItems.length === 0 && driverQuery ? (
+              <NoMatches colSpan={DRIVER_COLUMNS.length} query={driverQuery} />
+            ) : (
+              pagedDrivers.pageItems.map((d) => {
+                const pos = positions[d.driver_id];
+                const v = vehicleById[d.vehicle_id || ""];
+                const digits = toWhatsAppDigits(d.phone);
+                const today = shiftByDriverDate[`${d.driver_id}|${istToday()}`];
+                const rosterDays = (shiftsByDriver[d.driver_id] || []).length;
+                const row = boardByDriver[d.driver_id];
+                const dutyNow: DutyState = row?.duty ?? (d.is_active ? "ON_DUTY" : "STOOD_DOWN");
+                const dutyPill = dutyColors(dutyNow);
+                return (
+                  <tr key={d.driver_id} className="table-row">
+                    <td className="sticky-col" style={stickyColStyle(0)} title={d.name}>
+                      {/* The driver sets this themselves in their console;
+                          it is the same picture the guest is shown. */}
+                      <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                        <DriverPhoto name={d.name} photoUrl={d.photo_url} size={24} />
+                        <span className="cell-clip" style={{ fontWeight: 600 }}>{d.name}</span>
+                      </span>
+                    </td>
+                    <td>{d.phone || "—"}</td>
+                    <td title={v ? `${v.vehicle_name} · ${plateOf(v)}` : "No vehicle, so this driver can't be dispatched"}>
+                      {v ? (
+                        <>
+                          <span className="cell-clip">{v.vehicle_name}</span>
+                          <span className="cell-sub">{plateOf(v)}</span>
+                        </>
+                      ) : (
+                        <span style={{ color: "var(--color-danger-fg)" }}>none — can&apos;t be dispatched</span>
+                      )}
+                    </td>
+                    <td>
+                      {today ? (
+                        <>
+                          {formatShift(today.start_time, today.end_time)}
+                          <span className="cell-sub">today</span>
+                        </>
+                      ) : rosterDays > 0 ? (
+                        <span style={{ color: "var(--color-text-muted)" }}>
+                          off today · {rosterDays} day{rosterDays === 1 ? "" : "s"} set
+                        </span>
+                      ) : (
+                        <span style={{ color: "var(--color-text-muted)" }}>any time</span>
+                      )}
+                    </td>
+                    <td>
+                      {pos ? (
+                        <>
+                          {formatClock(pos.last_updated)}
+                          <span className="cell-sub" style={row?.live ? { color: "var(--color-success-fg)" } : undefined}>
+                            {row?.live ? "live" : formatSince(pos.last_updated, new Date(nowMs))}
                           </span>
-                        </td>
-                        <td style={td}>{d.phone || "—"}</td>
-                        <td style={td}>
-                          {v ? (
-                            <>
-                              {v.vehicle_name}
-                              <div style={{ color: "var(--color-text-muted)", fontSize: 12 }}>{plateOf(v)}</div>
-                            </>
-                          ) : (
-                            <span style={{ color: "var(--color-danger-fg)" }}>none — can't be dispatched</span>
-                          )}
-                        </td>
-                        <td style={td}>
-                          {today ? (
-                            <>
-                              {formatShift(today.start_time, today.end_time)}
-                              <div style={{ color: "var(--color-text-muted)", fontSize: 12 }}>today</div>
-                            </>
-                          ) : rosterDays > 0 ? (
-                            <span style={{ color: "var(--color-text-muted)" }}>
-                              off today · {rosterDays} day{rosterDays === 1 ? "" : "s"} set
-                            </span>
-                          ) : (
-                            <span style={{ color: "var(--color-text-muted)" }}>any time</span>
-                          )}
-                        </td>
-                        <td style={td}>
-                          {pos ? (
-                            <>
-                              {formatClock(pos.last_updated)}
-                              <div
-                                style={{
-                                  color: row?.live ? "var(--color-success-fg)" : "var(--color-text-muted)",
-                                  fontSize: 12,
-                                }}
-                              >
-                                {row?.live ? "live" : formatSince(pos.last_updated, new Date(nowMs))}
-                              </div>
-                            </>
-                          ) : (
-                            <span style={{ color: "var(--color-text-muted)" }}>never</span>
-                          )}
-                        </td>
-                        <td style={td}>{Number(d.total_kms_completed || 0).toFixed(1)}</td>
-                        <td style={td}>
-                          {/* Three states, not two. "Active" used to cover both
-                              a driver working now and one rostered off until
-                              Friday, which is the difference between a ride
-                              being dispatchable and not. */}
-                          <span className="ride-pill" style={{ background: dutyPill.bg, color: dutyPill.fg }}>
-                            {DUTY_LABELS[dutyNow]}
-                          </span>
-                        </td>
-                        <td style={td}>
-                          <DropdownMenu
-                            align="right"
-                            trigger={(open, toggle) => (
-                              <button
-                                type="button"
-                                className="btn-anim"
-                                style={{ ...btnGhost, border: "none", padding: 6 }}
-                                onClick={toggle}
-                                aria-label="Driver actions"
-                              >
-                                <MoreVertical size={15} />
-                              </button>
-                            )}
-                            // Opening and sharing a driver's own link is a
-                            // read, so a viewer gets it — the same rule the
-                            // guest list already applies to RSVP links.
-                            items={[
-                              // First, because "let me just look at it myself"
-                              // is the thing anyone tries before sending a
-                              // link to a driver — and there was no way to.
-                              { label: "Open driver page", icon: ExternalLink, onClick: () => openDriverPage(d) },
-                              {
-                                label: digits ? "Send link on WhatsApp" : "Send link on WhatsApp (pick contact)",
-                                icon: MessageCircle,
-                                onClick: () => sendDriverLinkOnWhatsApp(d),
-                              },
-                              {
-                                label: "Send PIN separately",
-                                icon: ShieldCheck,
-                                onClick: () => sendDriverPinOnWhatsApp(d),
-                              },
-                              { label: "Copy driver link", icon: Copy, onClick: () => copyDriveLink(d) },
-                              ...(canEdit
-                                ? [
-                                    {
-                                      label: "Set working hours",
-                                      icon: Clock,
-                                      onClick: () => {
-                                        setSub("shifts");
-                                        setShDriver(d.driver_id);
-                                      },
-                                    },
-                                    {
-                                      label: "Edit / reset PIN",
-                                      icon: Pencil,
-                                      onClick: () => {
-                                        setDriverModal(d.driver_id);
-                                        setDrName(d.name);
-                                        setDrPhone(d.phone || "");
-                                        setDrVehicle(d.vehicle_id || "");
-                                        setDrPin("");
-                                      },
-                                    },
-                                    {
-                                      // "Off duty" now means outside rostered
-                                      // hours; this flag is the bigger hammer
-                                      // of taking the driver off the fleet.
-                                      label: d.is_active ? "Stand down" : "Put back on the fleet",
-                                      icon: d.is_active ? X : CheckCircle2,
-                                      onClick: () => toggleDriver(d),
-                                    },
-                                    {
-                                      label: "Issue a new link",
-                                      icon: RefreshCw,
-                                      danger: true,
-                                      onClick: () => rotateToken(d),
-                                    },
-                                  ]
-                                : []),
-                            ]}
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+                        </>
+                      ) : (
+                        <span style={{ color: "var(--color-text-muted)" }}>never</span>
+                      )}
+                    </td>
+                    <td>{Number(d.total_kms_completed || 0).toFixed(1)}</td>
+                    <td>
+                      {/* Three states, not two. "Active" used to cover both
+                          a driver working now and one rostered off until
+                          Friday, which is the difference between a ride
+                          being dispatchable and not. */}
+                      <span className="ride-pill" style={{ background: dutyPill.bg, color: dutyPill.fg }}>
+                        {DUTY_LABELS[dutyNow]}
+                      </span>
+                    </td>
+                    <td style={{ overflow: "visible" }}>
+                      <DropdownMenu
+                        align="right"
+                        trigger={(open, toggle) => (
+                          <button
+                            type="button"
+                            className="btn-anim"
+                            style={{ ...btnGhost, border: "none", padding: 5 }}
+                            onClick={toggle}
+                            aria-label={`Actions for ${d.name}`}
+                          >
+                            <MoreVertical size={15} />
+                          </button>
+                        )}
+                        // Opening and sharing a driver's own link is a
+                        // read, so a viewer gets it — the same rule the
+                        // guest list already applies to RSVP links.
+                        items={[
+                          // First, because "let me just look at it myself"
+                          // is the thing anyone tries before sending a
+                          // link to a driver — and there was no way to.
+                          { label: "Open driver page", icon: ExternalLink, onClick: () => openDriverPage(d) },
+                          {
+                            label: digits ? "Send link on WhatsApp" : "Send link on WhatsApp (pick contact)",
+                            icon: MessageCircle,
+                            onClick: () => sendDriverLinkOnWhatsApp(d),
+                          },
+                          {
+                            label: "Send PIN separately",
+                            icon: ShieldCheck,
+                            onClick: () => sendDriverPinOnWhatsApp(d),
+                          },
+                          { label: "Copy driver link", icon: Copy, onClick: () => copyDriveLink(d) },
+                          ...(canEdit
+                            ? [
+                                {
+                                  label: "Set working hours",
+                                  icon: Clock,
+                                  onClick: () => {
+                                    setSub("shifts");
+                                    setShDriver(d.driver_id);
+                                  },
+                                },
+                                {
+                                  label: "Edit / reset PIN",
+                                  icon: Pencil,
+                                  onClick: () => {
+                                    setDriverModal(d.driver_id);
+                                    setDrName(d.name);
+                                    setDrPhone(d.phone || "");
+                                    setDrVehicle(d.vehicle_id || "");
+                                    setDrPin("");
+                                  },
+                                },
+                                {
+                                  // "Off duty" now means outside rostered
+                                  // hours; this flag is the bigger hammer
+                                  // of taking the driver off the fleet.
+                                  label: d.is_active ? "Stand down" : "Put back on the fleet",
+                                  icon: d.is_active ? X : CheckCircle2,
+                                  onClick: () => toggleDriver(d),
+                                },
+                                {
+                                  label: "Issue a new link",
+                                  icon: RefreshCw,
+                                  danger: true,
+                                  onClick: () => rotateToken(d),
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </DataTable>
           <Pager
             page={pagedDrivers.page}
             totalPages={pagedDrivers.totalPages}
@@ -1973,6 +1979,7 @@ export default function TransportTab({
                   <Plus size={14} /> Add vehicle
                 </button>
               )}
+              <ResetColumnsButton onReset={fleetCols.reset} />
             </div>
           </div>
 
@@ -1994,133 +2001,127 @@ export default function TransportTab({
             </p>
           )}
 
-          <div className="scroll-x" style={{ marginTop: 14 }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 980 }}>
-              <thead>
-                <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
-                  <th style={th}>Vehicle</th>
-                  <th style={th}>Plate</th>
-                  <th style={th}>Seats</th>
-                  <th style={th}>Vendor</th>
-                  <th style={th}>Hired</th>
-                  <th style={th}>Rate</th>
-                  <th style={th}>Cost / paid / left</th>
-                  <th style={th}></th>
-                </tr>
-              </thead>
-              <tbody>
-                {pagedVehicles.pageItems.length === 0 && vehicleQuery ? (
-                  <NoMatches colSpan={8} query={vehicleQuery} />
-                ) : (
-                  pagedVehicles.pageItems.map((v) => {
-                    const remaining = (v.total_cost || 0) - (v.amount_paid || 0);
-                    const status = derivePaymentStatus(v.total_cost, v.amount_paid || 0);
-                    const vendor = vendors.find((x) => x.id === v.vendor_id);
-                    return (
-                      <tr key={v.id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                        <td style={td}>{v.vehicle_name}</td>
-                        <td style={td}>
-                          {v.vehicle_plate?.trim() ? (
-                            v.vehicle_plate
-                          ) : (
-                            <span
-                              className="status-pill"
-                              style={{ background: "var(--color-warning-bg)", color: "var(--color-warning-fg)" }}
-                              title="Registration number not known yet"
-                            >
-                              TBA
+          <DataTable label="Fleet" columns={FLEET_COLUMNS} cols={fleetCols} pinned={{ vehicle: 0 }}>
+            {pagedVehicles.pageItems.length === 0 && vehicleQuery ? (
+              <NoMatches colSpan={FLEET_COLUMNS.length} query={vehicleQuery} />
+            ) : (
+              pagedVehicles.pageItems.map((v) => {
+                const remaining = (v.total_cost || 0) - (v.amount_paid || 0);
+                const status = derivePaymentStatus(v.total_cost, v.amount_paid || 0);
+                const vendor = vendors.find((x) => x.id === v.vendor_id);
+                return (
+                  <tr key={v.id} className="table-row">
+                    <td className="sticky-col" style={{ ...stickyColStyle(0), fontWeight: 600 }} title={v.vehicle_name}>
+                      {v.vehicle_name}
+                    </td>
+                    <td>
+                      {v.vehicle_plate?.trim() ? (
+                        v.vehicle_plate
+                      ) : (
+                        <span
+                          className="status-pill"
+                          style={{ background: "var(--color-warning-bg)", color: "var(--color-warning-fg)" }}
+                          title="Registration number not known yet"
+                        >
+                          TBA
+                        </span>
+                      )}
+                    </td>
+                    <td>{v.seats}</td>
+                    <td title={vendor ? vendor.name : "Not linked to a vendor, so its cost won't roll up"}>
+                      {vendor ? (
+                        vendor.name
+                      ) : (
+                        <span style={{ color: "var(--color-warning-fg)" }}>not linked — cost won&apos;t roll up</span>
+                      )}
+                    </td>
+                    <td
+                      title={`${v.hire_start && v.hire_end ? `${v.hire_start} → ${v.hire_end}` : "No hire dates"}\nDaily availability (IST): ${formatAvailability(v)}`}
+                    >
+                      {v.hire_start && v.hire_end ? `${v.hire_start} → ${v.hire_end}` : "—"}
+                      <span className="cell-sub">
+                        <Clock size={11} aria-hidden style={{ verticalAlign: "-1px", marginRight: 3 }} />
+                        {formatAvailability(v)}
+                      </span>
+                    </td>
+                    <td
+                      title={
+                        (v.extra_charges || []).length > 0
+                          ? (v.extra_charges || [])
+                              .map((c) => `${c.label}: ${c.basis === "ACTUALS" ? "actuals" : `₹${c.amount} ${CHARGE_BASIS_LABELS[c.basis]}`}`)
+                              .join("\n")
+                          : undefined
+                      }
+                    >
+                      {formatRate(v) ? (
+                        <>
+                          <span className="ride-pill" style={{ background: v.rate_type === "PACKAGE" ? "var(--color-info-bg)" : "var(--color-chip)", color: v.rate_type === "PACKAGE" ? "var(--color-info-fg)" : "var(--color-text)" }}>
+                            {formatRate(v)}
+                          </span>
+                          {(v.extra_charges || []).length > 0 && (
+                            <span className="cell-sub">
+                              +{(v.extra_charges || []).length} extra{(v.extra_charges || []).length > 1 ? "s" : ""}
                             </span>
                           )}
-                        </td>
-                        <td style={td}>{v.seats}</td>
-                        <td style={td}>
-                          {vendor ? (
-                            vendor.name
-                          ) : (
-                            <span style={{ color: "var(--color-warning-fg)" }}>not linked — cost won&apos;t roll up</span>
-                          )}
-                        </td>
-                        <td style={td}>
-                          {v.hire_start && v.hire_end ? `${v.hire_start} → ${v.hire_end}` : "—"}
-                          <div
-                            style={{ color: "var(--color-text-muted)", fontSize: 12, display: "flex", alignItems: "center", gap: 3, marginTop: 2 }}
-                            title="Daily availability (IST)"
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td
+                      title={
+                        v.total_cost
+                          ? `${formatINR(v.total_cost)} total · ${formatINR(v.amount_paid || 0)} paid · ${formatINR(Math.max(remaining, 0))} left`
+                          : undefined
+                      }
+                    >
+                      {v.total_cost ? (
+                        <>
+                          <span
+                            className="ride-pill"
+                            style={{ background: paymentBg(status), color: paymentFg(status) }}
                           >
-                            <Clock size={11} aria-hidden /> {formatAvailability(v)}
-                          </div>
-                        </td>
-                        <td style={td}>
-                          {formatRate(v) ? (
-                            <>
-                              <span className="ride-pill" style={{ background: v.rate_type === "PACKAGE" ? "var(--color-info-bg)" : "var(--color-chip)", color: v.rate_type === "PACKAGE" ? "var(--color-info-fg)" : "var(--color-text)" }}>
-                                {formatRate(v)}
-                              </span>
-                              {(v.extra_charges || []).length > 0 && (
-                                <div
-                                  style={{ color: "var(--color-text-muted)", fontSize: 12, marginTop: 4 }}
-                                  title={(v.extra_charges || [])
-                                    .map((c) => `${c.label}: ${c.basis === "ACTUALS" ? "actuals" : `₹${c.amount} ${CHARGE_BASIS_LABELS[c.basis]}`}`)
-                                    .join("\n")}
-                                >
-                                  +{(v.extra_charges || []).length} extra{(v.extra_charges || []).length > 1 ? "s" : ""}
-                                </div>
-                              )}
-                            </>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                        <td style={td}>
-                          {v.total_cost ? (
-                            <>
-                              <span
-                                className="ride-pill"
-                                style={{ background: paymentBg(status), color: paymentFg(status) }}
-                              >
-                                {status}
-                              </span>
-                              <div style={{ color: "var(--color-text-muted)", fontSize: 12, marginTop: 4 }}>
-                                {formatINR(v.total_cost)} · {formatINR(v.amount_paid || 0)} paid ·{" "}
-                                {formatINR(Math.max(remaining, 0))} left
-                              </div>
-                            </>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                        <td style={td}>
-                          {canEdit && (
-                            <button
-                              type="button"
-                              className="btn-anim"
-                              style={{ ...btnGhost, border: "none", padding: 6 }}
-                              onClick={() => openVehicle(v)}
-                              aria-label="Edit vehicle"
-                              title="Edit"
-                            >
-                              <Pencil size={15} />
-                            </button>
-                          )}
-                          {canEdit && (
-                            <button
-                              type="button"
-                              className="btn-anim"
-                              style={{ ...btnGhost, border: "none", padding: 6 }}
-                              onClick={() => setDupVehicle(v)}
-                              aria-label="Duplicate vehicle"
-                              title="Duplicate"
-                            >
-                              <Copy size={15} />
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+                            {status}
+                          </span>
+                          <span className="cell-note">
+                            {formatINR(v.amount_paid || 0)} of {formatINR(v.total_cost)} · {formatINR(Math.max(remaining, 0))} left
+                          </span>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="btn-anim"
+                          style={{ ...btnGhost, border: "none", padding: 5 }}
+                          onClick={() => openVehicle(v)}
+                          aria-label="Edit vehicle"
+                          title="Edit"
+                        >
+                          <Pencil size={15} />
+                        </button>
+                      )}
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="btn-anim"
+                          style={{ ...btnGhost, border: "none", padding: 5 }}
+                          onClick={() => setDupVehicle(v)}
+                          aria-label="Duplicate vehicle"
+                          title="Duplicate"
+                        >
+                          <Copy size={15} />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </DataTable>
           <Pager
             page={pagedVehicles.page}
             totalPages={pagedVehicles.totalPages}
@@ -2134,6 +2135,9 @@ export default function TransportTab({
       {/* ---------------- SHIFTS ---------------- */}
       {sub === "shifts" && (
         <>
+          {/* Two short forms side by side where there is room for both, so
+              the roster starts on the first screen of a laptop. */}
+          <div className="card-pair">
           <div style={card}>
             <SectionHeader
               icon={CalendarRange}
@@ -2300,13 +2304,17 @@ export default function TransportTab({
               )}
             </div>
           )}
+          </div>
 
           <div style={{ ...card, marginTop: 16 }}>
-            <SectionHeader
-              icon={Clock}
-              title="Roster"
-              help="Blank means no hours set, which the dispatcher reads as available all day. A day with no car on hire is greyed out — no guest can book it whatever the roster says."
-            />
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+              <SectionHeader
+                icon={Clock}
+                title="Roster"
+                help="Blank means no hours set, which the dispatcher reads as available all day. A day with no car on hire is greyed out — no guest can book it whatever the roster says."
+              />
+              {drivers.length > 0 && rosterDates.length > 0 && <ResetColumnsButton onReset={rosterCols.reset} />}
+            </div>
             {drivers.length === 0 ? (
               <p style={{ marginTop: 12, marginBottom: 0, fontSize: 13, color: "var(--color-text-muted)" }}>
                 No drivers yet — add one on the Drivers tab.
@@ -2316,73 +2324,69 @@ export default function TransportTab({
                 Nothing to roster until this wedding has ceremony dates or a vehicle with hire dates.
               </p>
             ) : (
-              <div className="scroll-x" style={{ marginTop: 14 }}>
-                <table style={{ borderCollapse: "collapse", fontSize: 12.5 }}>
-                  <thead>
-                    <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
-                      <th style={{ ...th, position: "sticky", left: 0, background: "var(--color-surface)", minWidth: 150 }}>
-                        Driver
-                      </th>
-                      {rosterDates.map((d) => (
-                        <th key={d} style={{ ...th, minWidth: 96, opacity: carsByDate[d] ? 1 : 0.45 }}>
-                          {formatShiftDate(d)}
-                          <div style={{ fontWeight: 400, fontSize: 11, color: "var(--color-text-faint)" }}>
-                            {carsByDate[d] ? `${carsByDate[d]} car${carsByDate[d] === 1 ? "" : "s"}` : "no car"}
-                          </div>
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {drivers.map((d) => {
-                      const rostered = (shiftsByDriver[d.driver_id] || []).length > 0;
-                      return (
-                        <tr key={d.driver_id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                          <td style={{ ...td, position: "sticky", left: 0, background: "var(--color-surface)" }}>
-                            {d.name}
-                            <div style={{ fontSize: 11, color: rostered ? "var(--color-text-faint)" : "var(--color-warning-fg)" }}>
-                              {rostered ? `${shiftsByDriver[d.driver_id].length} days set` : "no hours — treated as 24h"}
-                            </div>
-                          </td>
-                          {rosterDates.map((date) => {
-                            const sh = shiftByDriverDate[`${d.driver_id}|${date}`];
-                            return (
-                              <td
-                                key={date}
-                                style={{
-                                  ...td,
-                                  textAlign: "center",
-                                  opacity: carsByDate[date] ? 1 : 0.45,
-                                  cursor: canEdit && sh ? "pointer" : "default",
-                                }}
-                                title={
-                                  sh
-                                    ? canEdit
-                                      ? `${formatShift(sh.start_time, sh.end_time)}${sh.notes ? ` · ${sh.notes}` : ""} — click to clear`
-                                      : formatShift(sh.start_time, sh.end_time)
-                                    : "no hours set"
-                                }
-                                onClick={() => canEdit && sh && clearShifts(d.driver_id, date, date)}
+              <DataTable
+                label="Roster"
+                columns={rosterColumns}
+                cols={rosterCols}
+                pinned={{ driver: 0 }}
+                heads={Object.fromEntries(
+                  rosterDates.map((d) => [
+                    d,
+                    <span key={d} style={{ display: "block", opacity: carsByDate[d] ? 1 : 0.45 }}>
+                      {formatShiftDate(d)}
+                      <span className="cell-sub" style={{ fontWeight: 400, textTransform: "none", letterSpacing: 0 }}>
+                        {carsByDate[d] ? `${carsByDate[d]} car${carsByDate[d] === 1 ? "" : "s"}` : "no car"}
+                      </span>
+                    </span>,
+                  ])
+                )}
+              >
+                {drivers.map((d) => {
+                  const rostered = (shiftsByDriver[d.driver_id] || []).length > 0;
+                  return (
+                    <tr key={d.driver_id} className="table-row">
+                      <td className="sticky-col" style={stickyColStyle(0)} title={d.name}>
+                        <span className="cell-clip" style={{ fontWeight: 600 }}>{d.name}</span>
+                        <span className="cell-sub" style={rostered ? undefined : { color: "var(--color-warning-fg)" }}>
+                          {rostered ? `${shiftsByDriver[d.driver_id].length} days set` : "no hours — treated as 24h"}
+                        </span>
+                      </td>
+                      {rosterDates.map((date) => {
+                        const sh = shiftByDriverDate[`${d.driver_id}|${date}`];
+                        return (
+                          <td
+                            key={date}
+                            style={{
+                              textAlign: "center",
+                              opacity: carsByDate[date] ? 1 : 0.45,
+                              cursor: canEdit && sh ? "pointer" : "default",
+                            }}
+                            title={
+                              sh
+                                ? canEdit
+                                  ? `${formatShift(sh.start_time, sh.end_time)}${sh.notes ? ` · ${sh.notes}` : ""} — click to clear`
+                                  : formatShift(sh.start_time, sh.end_time)
+                                : "no hours set"
+                            }
+                            onClick={() => canEdit && sh && clearShifts(d.driver_id, date, date)}
+                          >
+                            {sh ? (
+                              <span
+                                className="ride-pill"
+                                style={{ background: "var(--color-success-bg)", color: "var(--color-success-fg)" }}
                               >
-                                {sh ? (
-                                  <span
-                                    className="ride-pill"
-                                    style={{ background: "var(--color-success-bg)", color: "var(--color-success-fg)" }}
-                                  >
-                                    {sh.start_time.slice(0, 5)}–{sh.end_time.slice(0, 5)}
-                                  </span>
-                                ) : (
-                                  <span style={{ color: "var(--color-text-faint)" }}>—</span>
-                                )}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                                {sh.start_time.slice(0, 5)}–{sh.end_time.slice(0, 5)}
+                              </span>
+                            ) : (
+                              <span style={{ color: "var(--color-text-faint)" }}>—</span>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </DataTable>
             )}
           </div>
         </>
@@ -2397,8 +2401,9 @@ export default function TransportTab({
               title="Pickup &amp; drop-off points"
               help="A trip can only start or end inside one of these circles, unless you approve an override. Airports and stations are seeded; add your hotels and venues with their coordinates."
             />
-            {canEdit && (
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {canEdit && (
+                <>
                 <button className="btn-anim" style={btnGhost} onClick={seedLocations} disabled={busy}>
                   {busy ? <Loader2 size={14} className="spin" /> : <MapPin size={14} />} Add airport
                   &amp; stations
@@ -2417,71 +2422,62 @@ export default function TransportTab({
                 >
                   <Plus size={14} /> Add place
                 </button>
-              </div>
-            )}
+                </>
+              )}
+              <ResetColumnsButton onReset={placeCols.reset} />
+            </div>
           </div>
 
-          <div className="scroll-x" style={{ marginTop: 14 }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 700 }}>
-              <thead>
-                <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
-                  <th style={th}>Name</th>
-                  <th style={th}>Type</th>
-                  <th style={th}>Coordinates</th>
-                  <th style={th}>Geofence</th>
-                  <th style={th}></th>
-                </tr>
-              </thead>
-              <tbody>
-                {locations.length === 0 && (
-                  <tr>
-                    <td style={{ ...td, color: "var(--color-text-muted)" }} colSpan={5}>
-                      No pickup points yet. A guest cannot book a cab until there is somewhere to be
-                      collected from{canEdit ? " — start with the airport and stations above." : "."}
-                    </td>
-                  </tr>
-                )}
-                {locations.map((l) => (
-                  <tr key={l.id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                    <td style={td}>{l.name}</td>
-                    <td style={td}>{LOCATION_TYPE_LABELS[l.type]}</td>
-                    <td style={td}>
-                      <a
-                        href={navigationUrl(l.lat, l.lng)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 5 }}
-                      >
-                        <Navigation size={12} />
-                        {l.lat.toFixed(5)}, {l.lng.toFixed(5)}
-                      </a>
-                    </td>
-                    <td style={td}>{l.radius_meters} m</td>
-                    <td style={td}>
-                      {canEdit && (
-                      <button
-                        type="button"
-                        className="btn-anim"
-                        style={{ ...btnGhost, border: "none", padding: 6 }}
-                        onClick={() => {
-                          setPlaceModal(l.id);
-                          setPlName(l.name);
-                          setPlLat(String(l.lat));
-                          setPlLng(String(l.lng));
-                          setPlRadius(String(l.radius_meters));
-                          setPlType(l.type);
-                        }}
-                        aria-label="Edit place"
-                      >
-                        <Pencil size={15} />
-                      </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable label="Pickup and drop-off points" columns={PLACE_COLUMNS} cols={placeCols} pinned={{ name: 0 }}>
+            {locations.length === 0 && (
+              <tr>
+                <td className="cell-detail" style={{ color: "var(--color-text-muted)" }} colSpan={PLACE_COLUMNS.length}>
+                  No pickup points yet. A guest cannot book a cab until there is somewhere to be
+                  collected from{canEdit ? " — start with the airport and stations above." : "."}
+                </td>
+              </tr>
+            )}
+            {locations.map((l) => (
+              <tr key={l.id} className="table-row">
+                <td className="sticky-col" style={stickyColStyle(0)} title={l.name}>
+                  {l.name}
+                </td>
+                <td>{LOCATION_TYPE_LABELS[l.type]}</td>
+                <td>
+                  <a
+                    href={navigationUrl(l.lat, l.lng)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 5 }}
+                  >
+                    <Navigation size={12} />
+                    {l.lat.toFixed(5)}, {l.lng.toFixed(5)}
+                  </a>
+                </td>
+                <td>{l.radius_meters} m</td>
+                <td>
+                  {canEdit && (
+                  <button
+                    type="button"
+                    className="btn-anim"
+                    style={{ ...btnGhost, border: "none", padding: 5 }}
+                    onClick={() => {
+                      setPlaceModal(l.id);
+                      setPlName(l.name);
+                      setPlLat(String(l.lat));
+                      setPlLng(String(l.lng));
+                      setPlRadius(String(l.radius_meters));
+                      setPlType(l.type);
+                    }}
+                    aria-label={`Edit ${l.name}`}
+                  >
+                    <Pencil size={15} />
+                  </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </DataTable>
         </div>
       )}
 
