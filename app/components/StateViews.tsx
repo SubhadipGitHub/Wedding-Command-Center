@@ -225,20 +225,6 @@ export function Skeleton({
   );
 }
 
-/** A row of stat tiles, before the numbers exist. */
-export function TileSkeleton({ count = 4 }: { count?: number }) {
-  return (
-    <>
-      {Array.from({ length: count }).map((_, i) => (
-        <div key={i} style={card}>
-          <Skeleton width={64} height={26} style={{ marginBottom: 8 }} />
-          <Skeleton width="70%" height={11} />
-        </div>
-      ))}
-    </>
-  );
-}
-
 /**
  * A table's worth of placeholder rows, with the whole thing marked
  * `aria-busy`. One `role="status"` line carries the announcement — a screen
@@ -273,13 +259,38 @@ export function TableSkeleton({ rows = 6, cols = 5 }: { rows?: number; cols?: nu
   );
 }
 
-/** The whole-section version: a heading, a tile row, then a table. */
-export function SectionSkeleton({ tiles = 4, rows = 6, cols = 5 }: { tiles?: number; rows?: number; cols?: number }) {
+/** One KpiGroup card before its numbers exist: a title, then `count` segments. */
+export function KpiGroupSkeleton({ count = 4 }: { count?: number }) {
+  return (
+    <div
+      className="kpi-group"
+      style={{ "--kpi-n": count, "--kpi-n-md": count >= 5 ? 3 : count, "--kpi-n-sm": count === 4 ? 2 : Math.min(count, 3) } as React.CSSProperties}
+    >
+      <div className="kpi-group-head">
+        <Skeleton width={110} height={11} />
+      </div>
+      <div className="kpi-group-row">
+        {Array.from({ length: count }).map((_, i) => (
+          <div key={i} className="kpi-seg">
+            <Skeleton width="60%" height={11} />
+            <Skeleton width={48} height={20} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The whole-section version: the tab's KPI cards, then a table. `groups`
+ *  is how many segments each card has, matching the tab it stands in for. */
+export function SectionSkeleton({ groups = [4], rows = 6, cols = 5 }: { groups?: number[]; rows?: number; cols?: number }) {
   return (
     <div className="fade-in">
-      {tiles > 0 && (
-        <div className="stat-grid stat-grid-4" style={{ marginBottom: 18 }}>
-          <TileSkeleton count={tiles} />
+      {groups.length > 0 && (
+        <div className="kpi-groups">
+          {groups.map((n, i) => (
+            <KpiGroupSkeleton key={i} count={n} />
+          ))}
         </div>
       )}
       <TableSkeleton rows={rows} cols={cols} />
