@@ -283,9 +283,9 @@ The deck's shell has three shapes, chosen by width. It is one `<aside class="app
 
 | Width | The tabs live in | Notes |
 |---|---|---|
-| ≥1280px | A floating sidebar with labels | It folds to the icon rail with the button at its foot, remembered per account (`wcd.rail.<user>`). |
+| ≥1280px | A floating sidebar with labels: seven items (Overview, Rooms, Invitation, Guests, Vendors, Transport, Sharing), with Help, the account and Sign out at its foot | It folds to the icon rail with the button at its foot, remembered per account (`wcd.rail.<user>`). |
 | 641–1279px | The 76px icon rail, always | Every icon has a tooltip on hover and on keyboard focus. The labels stay in the DOM, visually hidden, so a screen reader still reads them. The theme control folds to one button that cycles light → device → dark. |
-| ≤640px | A tab bar along the bottom | Overview, Guests, Rooms and Transport, within thumb reach, plus **More**: a bottom sheet with the other seven tabs and the theme control. The bar floats clear of the home indicator (`env(safe-area-inset-bottom)`). |
+| ≤640px | A tab bar along the bottom | Overview, Guests, Rooms and Transport, within thumb reach, plus **More**: a bottom sheet with Invitation, Vendors, Sharing and Help, and the theme control. Profile is the avatar in the top bar. The bar floats clear of the home indicator (`env(safe-area-inset-bottom)`). |
 
 The rail decides how to lay itself out from its *own* width, via a container query, rather than through
 a second copy of every rule under both the class and the media query. Below 120px wide, it is a rail.
@@ -299,6 +299,8 @@ chips give way to the event switcher.
 **Jump to… (⌘K / Ctrl+K).** `app/components/CommandPalette.tsx` lists every tab, guest and vendor. Picking
 a guest clears the Guests tab's ceremony scope and focus filter, which could hide them, then searches for
 them by name. It only moves you, never changes anything, so it needs no permission check of its own.
+
+**Grouped tabs.** The sidebar lists `NAV_GROUPS`, not tabs. Rooms holds the room map and the Calendar; Invitation holds Events, the invitation page and Messages (the WhatsApp invite wording, which used to sit on Profile). A group lands on its first tab and shows the others as a sub-tab row under the title. The tab keys themselves (`TAB_META`) are unchanged, so `?tab=calendar`, a stored tab and an Overview insight's button still land where they did.
 
 **The page heading** is a plain title, in Fraunces, with the event, its date and the countdown under it.
 There is no gradient band: the colour is saved for the one action on the screen that matters.
@@ -1066,7 +1068,7 @@ The guest page no longer depends on it to show something: if `rsvp_events` is mi
 
 `20260909_guest_room_view.sql` adds `rsvp_room(token)`, the third guest-safe read. Once a party is assigned to a room in the Rooms tab, everyone in that party sees the hotel, room number and check-in/out dates on their own RSVP link. It deliberately returns no cost, no internal notes, and none of the other occupants' names.
 
-`20260910_message_templates.sql` moves the invite wording out of the code. `message_templates` holds as many versions as you like; a partial unique index (`is_active` where `is_active`) means the database itself allows only one active row, and `set_active_message_template(id)` switches it in one call. Manage them under **Profile → Invite messages**. Templates substitute `{{name}}`, `{{rsvp_link}}` and `{{video}}`; a line containing only `{{video}}` is dropped when the template has no video. With no templates at all the app falls back to the wording it always used, so this is safe to ship ahead of the migration.
+`20260910_message_templates.sql` moves the invite wording out of the code. `message_templates` holds as many versions as you like; a partial unique index (`is_active` where `is_active`) means the database itself allows only one active row, and `set_active_message_template(id)` switches it in one call. Manage them under **Invitation → Messages**. Templates substitute `{{name}}`, `{{rsvp_link}}` and `{{video}}`; a line containing only `{{video}}` is dropped when the template has no video. With no templates at all the app falls back to the wording it always used, so this is safe to ship ahead of the migration.
 
 **On sending a video:** a WhatsApp click-to-chat link (`wa.me/…?text=`) can only carry text — there is no parameter that attaches a file, and no amount of code changes that. So `{{video}}` puts a *link* in the message, which WhatsApp renders as a preview card. Point it at something that previews well; a YouTube or Drive link is the right thing here.
 

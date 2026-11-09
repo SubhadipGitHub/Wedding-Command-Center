@@ -47,7 +47,7 @@ const GUIDES = [
     icon: LayoutDashboard,
     title: "Running the deck",
     body:
-      "Everything belongs to an event. Start at Overview, which answers one question — who still needs a bed and whether you have one for them. Guests is the list itself, Rooms is the map of what you've booked, Vendors holds the money and the contacts, Calendar lays the bookings out night by night, and Events is the ceremonies. Invitation is everything around the reply — the scroll guests open, your names and photo, the music, a gallery and a quiz. Anything you change under Events or Invitation reaches every guest's invitation immediately, without re-sending a link.",
+      "Everything belongs to an event. Start at Overview, which answers one question — who still needs a bed and whether you have one for them. Guests is the list itself, Rooms is the map of what you've booked (with the Calendar beside it, laying the bookings out night by night), and Vendors holds the money and the contacts. Invitation is everything around the reply: the ceremonies under Events, the page guests open (the scroll, your names and photo, the music, a gallery and a quiz) and the WhatsApp message that carries each link. Anything you change there reaches every guest's invitation immediately, without re-sending a link. Your own account is behind your name at the foot of the sidebar, and Help sits just above it.",
   },
   {
     icon: Users,
@@ -59,7 +59,7 @@ const GUIDES = [
     icon: BedDouble,
     title: "Rooms and who sleeps where",
     body:
-      "A booking is a date range at a hotel with a number of rooms. Rooms shows those rooms as a map you can put parties into. The Calendar's beds view is the one to check before you book more: it compares beds wanted against beds held, night by night, so you can see which night is short rather than discovering it on the day.",
+      "A booking is a date range at a hotel with a number of rooms. Rooms shows those rooms as a map you can put parties into. The beds view under Rooms › Calendar is the one to check before you book more: it compares beds wanted against beds held, night by night, so you can see which night is short rather than discovering it on the day.",
   },
   {
     icon: Mail,
