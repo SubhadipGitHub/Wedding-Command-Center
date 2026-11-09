@@ -16,7 +16,9 @@ import {
   Users2,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
-import { btn, btnGhost, card, input, td, th } from "../lib/ui";
+import { btn, btnGhost, card, input } from "../lib/ui";
+import { DataTable, stickyColStyle } from "./components/ui";
+import { useColumnWidths, type ColumnSpec } from "../lib/useColumnWidths";
 import {
   ASSIGNABLE_ROLES,
   EventInvitation,
@@ -35,6 +37,12 @@ import {
 // are plain writes to `event_members` (Row Level Security decides whether they
 // land), while inviting someone by email goes through invite_to_event()
 // because resolving an address to an account needs to read auth.users.
+
+const MEMBER_COLUMNS: ColumnSpec[] = [
+  { key: "person", label: "Person", width: 300, min: 160 },
+  { key: "role", label: "Can", width: 170, min: 110 },
+  { key: "actions", label: "Actions", width: 240, min: 240, resizable: false },
+];
 
 export default function MembersPanel({
   event,
@@ -56,6 +64,7 @@ export default function MembersPanel({
   const [members, setMembers] = useState<EventMember[]>([]);
   const [invitations, setInvitations] = useState<EventInvitation[]>([]);
   const [loading, setLoading] = useState(true);
+  const memberCols = useColumnWidths("members", MEMBER_COLUMNS);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
@@ -344,99 +353,88 @@ export default function MembersPanel({
             <Loader2 size={18} className="spin" color="var(--color-primary)" />
           </div>
         ) : (
-          <div className="scroll-x" style={{ marginTop: 12 }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 520 }}>
-              <thead>
-                <tr>
-                  <th style={{ ...th, textAlign: "left" }}>Person</th>
-                  <th style={{ ...th, textAlign: "left" }}>Can</th>
-                  <th style={{ ...th, textAlign: "right" }} />
-                </tr>
-              </thead>
-              <tbody>
-                {members.map((m) => {
-                  const memberIsOwner = m.role === "owner";
-                  const label = m.display_name || m.email.split("@")[0];
-                  return (
-                    <tr key={m.user_id} className="row-hover" style={{ borderTop: "1px solid var(--color-border)" }}>
-                      <td style={td}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                          {renderAvatar(label, m.email)}
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontWeight: 600, fontSize: 14 }}>
-                              {label}
-                              {m.is_you && <span style={{ color: "var(--color-text-faint)", fontWeight: 400 }}> · you</span>}
-                            </div>
-                            <div style={{ fontSize: 12, color: "var(--color-text-muted)", wordBreak: "break-all" }}>{m.email}</div>
-                          </div>
-                        </div>
-                      </td>
-                      <td style={td}>
-                        {memberIsOwner || !admin ? (
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 13 }}>
-                            {memberIsOwner && <Crown size={13} color="var(--color-primary)" />}
-                            {ROLE_LABELS[m.role]}
-                          </span>
-                        ) : (
-                          <select
-                            style={{ ...input, padding: "5px 8px", fontSize: 13 }}
-                            value={m.role}
-                            disabled={busyUserId === m.user_id}
-                            onChange={(e) => changeRole(m, e.target.value as EventRole)}
+          <DataTable label="People with access" columns={MEMBER_COLUMNS} cols={memberCols} pinned={{ person: 0 }}>
+            {members.map((m) => {
+              const memberIsOwner = m.role === "owner";
+              const label = m.display_name || m.email.split("@")[0];
+              return (
+                <tr key={m.user_id} className="table-row">
+                  <td className="sticky-col" style={stickyColStyle(0)} title={`${label} · ${m.email}`}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                      {renderAvatar(label, m.email)}
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <span className="cell-clip" style={{ fontWeight: 600 }}>
+                          {label}
+                          {m.is_you && <span style={{ color: "var(--color-text-faint)", fontWeight: 400 }}> · you</span>}
+                        </span>
+                        <span className="cell-sub">{m.email}</span>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    {memberIsOwner || !admin ? (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 13 }}>
+                        {memberIsOwner && <Crown size={13} color="var(--color-primary)" />}
+                        {ROLE_LABELS[m.role]}
+                      </span>
+                    ) : (
+                      <select
+                        style={{ ...input, padding: "5px 8px", fontSize: 13 }}
+                        value={m.role}
+                        disabled={busyUserId === m.user_id}
+                        onChange={(e) => changeRole(m, e.target.value as EventRole)}
+                      >
+                        {ASSIGNABLE_ROLES.map((r) => (
+                          <option key={r} value={r}>
+                            {ROLE_LABELS[r]}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </td>
+                  <td style={{ textAlign: "right", overflow: "visible" }}>
+                    {busyUserId === m.user_id ? (
+                      <Loader2 size={14} className="spin" />
+                    ) : (
+                      <>
+                        {owner && !memberIsOwner && (
+                          <button
+                            type="button"
+                            className="btn-anim"
+                            style={{ ...btnGhost, padding: "4px 10px", fontSize: 12, marginRight: 6 }}
+                            onClick={() => handOver(m)}
+                            title="Make this person the owner"
                           >
-                            {ASSIGNABLE_ROLES.map((r) => (
-                              <option key={r} value={r}>
-                                {ROLE_LABELS[r]}
-                              </option>
-                            ))}
-                          </select>
+                            <Crown size={12} /> Make owner
+                          </button>
                         )}
-                      </td>
-                      <td style={{ ...td, textAlign: "right", whiteSpace: "nowrap" }}>
-                        {busyUserId === m.user_id ? (
-                          <Loader2 size={14} className="spin" />
-                        ) : (
-                          <>
-                            {owner && !memberIsOwner && (
-                              <button
-                                type="button"
-                                className="btn-anim"
-                                style={{ ...btnGhost, padding: "4px 10px", fontSize: 12, marginRight: 6 }}
-                                onClick={() => handOver(m)}
-                                title="Make this person the owner"
-                              >
-                                <Crown size={12} /> Make owner
-                              </button>
-                            )}
-                            {m.is_you && !memberIsOwner && (
-                              <button
-                                type="button"
-                                className="btn-anim"
-                                style={{ ...btnGhost, padding: "4px 10px", fontSize: 12, color: "var(--color-danger-fg)", borderColor: "var(--color-danger-fg)" }}
-                                onClick={() => remove(m)}
-                              >
-                                <LogOut size={12} /> Leave
-                              </button>
-                            )}
-                            {!m.is_you && admin && !memberIsOwner && (
-                              <button
-                                type="button"
-                                className="btn-anim"
-                                style={{ ...btnGhost, padding: "4px 10px", fontSize: 12, color: "var(--color-danger-fg)", borderColor: "var(--color-danger-fg)" }}
-                                onClick={() => remove(m)}
-                              >
-                                <Trash2 size={12} /> Remove
-                              </button>
-                            )}
-                          </>
+                        {m.is_you && !memberIsOwner && (
+                          <button
+                            type="button"
+                            className="btn-anim"
+                            style={{ ...btnGhost, padding: "4px 10px", fontSize: 12, color: "var(--color-danger-fg)", borderColor: "var(--color-danger-fg)" }}
+                            onClick={() => remove(m)}
+                          >
+                            <LogOut size={12} /> Leave
+                          </button>
                         )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        {!m.is_you && admin && !memberIsOwner && (
+                          <button
+                            type="button"
+                            className="btn-anim"
+                            style={{ ...btnGhost, padding: "4px 10px", fontSize: 12, color: "var(--color-danger-fg)", borderColor: "var(--color-danger-fg)" }}
+                            onClick={() => remove(m)}
+                          >
+                            <Trash2 size={12} /> Remove
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </DataTable>
         )}
       </div>
 

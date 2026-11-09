@@ -343,18 +343,23 @@ width through a container query (all on one row; rows of three below 720px; rows
 
 ### Tables with a fixed box and columns you can drag
 
-The Guests, Vendors and Accommodation bookings tables sit in a `.table-box`. Its height is capped
-against the viewport, it scrolls both ways inside itself, and the page no longer grows with the row
-count. The header row stays put, and so do the checkbox and name columns. Each table declares its columns
-once (`GUEST_COLUMNS`, `VENDOR_COLUMNS`, `BOOKING_COLUMNS` in `app/page.tsx`), and the `<colgroup>`, the
-header and every full-width row's `colSpan` are built from that one list. A cell that does not fit is cut
+Every list table in the deck is a `DataTable` (`app/components/ui.tsx`): Guests, Vendors,
+Accommodation bookings, Hotels, the Rooms list view, Events, Sharing's members, and on Transport, Rides,
+Drivers, Fleet, the Roster and Places. Each sits in a `.table-box`. Its height is capped against the
+viewport, it scrolls both ways inside itself, and the page no longer grows with the row count. The header
+row stays put, and so do the checkbox and name columns. Each table declares its columns once as a
+`ColumnSpec[]` (`GUEST_COLUMNS`, `RIDE_COLUMNS`, …; the Roster's are one per day), and the `<colgroup>`,
+the header and every full-width row's `colSpan` are built from that one list. A row is at most two lines:
+the value, and one `.cell-sub` line under it. Anything more, such as a ride's decline history or a
+vendor's full payment breakdown, is in the cell's tooltip. The summary tables on Overview stay as they
+are: they are a handful of rows to read, not a list to work through. A cell that does not fit is cut
 off with an ellipsis, and its full text is in the cell's tooltip.
 
 Drag the right edge of a heading to resize that column. You can also focus the edge (it is a
 `role="separator"`) and use ← → to nudge it, or Home or a double-click to reset it. Widths are kept per
 browser in `deck.cols.<table>` by `lib/useColumnWidths.ts`. A stored width for a column that no longer
-exists is ignored, and one under the column's floor is raised to it. **Actions → Reset column widths**
-clears them.
+exists is ignored, and one under the column's floor is raised to it. **Actions → Reset column widths**, or
+the columns button beside a table's search where it has no Actions menu, clears them.
 
 ### Two spellings of the same thing
 

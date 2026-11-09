@@ -23,10 +23,11 @@ import {
   Pager,
   SearchInput,
   SectionCount,
-  ColGroup,
   KpiGroup,
   KpiGroups,
-  ResizableHeadRow,
+  ResetColumnsButton,
+  DataTable,
+  stickyColStyle,
   SectionHeader,
   Tile,
   usePagedList,
@@ -862,22 +863,11 @@ function Avatar({ name, seed, size = 32, email, ring }: { name: string; seed: st
   );
 }
 
-
-
-
-
-
-// The columns of the deck's three big tables. Declared once, so the header,
+// The columns of the deck's big tables. Declared once, so the header,
 // the <colgroup> and every full-width row's colSpan come from the same list
 // and can't drift apart. They had: the Guests table's assign row spanned 11
 // of its 13 columns. Widths are the defaults, before anyone drags them (see
 // useColumnWidths).
-/** Pins a column to the left edge of its table box while the rest scroll
- *  sideways, so the name stays beside the row being read. */
-function stickyColStyle(left: number): React.CSSProperties {
-  return { position: "sticky", left, zIndex: 1 };
-}
-
 const SELECT_COL: ColumnSpec = { key: "select", label: "Select", width: 40, min: 40, resizable: false };
 const ACTIONS_COL: ColumnSpec = { key: "actions", label: "Actions", width: 52, min: 52, resizable: false };
 const GUEST_COLUMNS: ColumnSpec[] = [
@@ -901,6 +891,32 @@ const BOOKING_COLUMNS: ColumnSpec[] = [
   { key: "vendor", label: "Vendor / booking", width: 250 },
   { key: "filled", label: "Rooms filled", width: 150 },
   { key: "actions", label: "Actions", width: 150, min: 150, resizable: false },
+];
+const ROOM_LIST_COLUMNS: ColumnSpec[] = [
+  { key: "hotel", label: "Hotel", width: 200, min: 120 },
+  { key: "where", label: "Where", width: 190 },
+  { key: "nights", label: "Nights", width: 210 },
+  { key: "rooms", label: "Rooms", width: 120 },
+  { key: "filled", label: "Room-nights filled", width: 150 },
+  { key: "who", label: "Who’s staying", width: 300, min: 120 },
+  { key: "actions", label: "Actions", width: 104, min: 104, resizable: false },
+];
+const EVENT_COLUMNS: ColumnSpec[] = [
+  { key: "photo", label: "Photo", width: 64, min: 64, resizable: false },
+  { key: "event", label: "Event", width: 210, min: 120 },
+  { key: "date", label: "Date", width: 110 },
+  { key: "time", label: "Time", width: 120 },
+  { key: "venue", label: "Venue", width: 240, min: 110 },
+  { key: "dress", label: "Dress code", width: 130 },
+  { key: "invited", label: "Invited", width: 80 },
+  { key: "actions", label: "Actions", width: 84, min: 84, resizable: false },
+];
+const HOTEL_COLUMNS: ColumnSpec[] = [
+  { key: "hotel", label: "Hotel", width: 210, min: 120 },
+  { key: "location", label: "Location / address", width: 320, min: 160 },
+  { key: "map", label: "Map", width: 96 },
+  { key: "contact", label: "Contact", width: 200 },
+  { key: "actions", label: "Save", width: 92, min: 92, resizable: false },
 ];
 const VENDOR_COLUMNS: ColumnSpec[] = [
   SELECT_COL,
@@ -1213,6 +1229,7 @@ export default function Home() {
   const pagedBookings = usePagedList(filteredBookings, PAGE_SIZE);
   const pagedVendors = usePagedList(filteredVendors, PAGE_SIZE);
   const vendorCols = useColumnWidths("vendors", VENDOR_COLUMNS);
+  const hotelCols = useColumnWidths("hotels", HOTEL_COLUMNS);
 
   // select-mode toggles (Actions menu) — checkboxes/bulk-edit bar only show once armed
   const [guestSelectMode, setGuestSelectMode] = useState(false);
@@ -1237,6 +1254,7 @@ export default function Home() {
   const [creatingParties, setCreatingParties] = useState(false);
   // events form
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const eventCols = useColumnWidths("events", EVENT_COLUMNS);
   const [savingEvent, setSavingEvent] = useState(false);
   const [eSlug, setESlug] = useState("");
   const [eName, setEName] = useState("");
@@ -1678,6 +1696,7 @@ export default function Home() {
     [bookings, roomQuery, hotelById, assignmentsByBooking, partyById, guestById]
   );
   const pagedRoomBookings = usePagedList(filteredRoomBookings, PAGE_SIZE);
+  const roomListCols = useColumnWidths("rooms.list", ROOM_LIST_COLUMNS);
 
   // A party's contact for WhatsApp: head-of-party if set, otherwise the first
   // member with a usable phone number.
@@ -3945,6 +3964,7 @@ export default function Home() {
                       <ListIcon size={13} /> List
                     </button>
                   </div>
+                  {roomView === "list" && <ResetColumnsButton onReset={roomListCols.reset} />}
                 </div>
               </div>
 
@@ -3997,102 +4017,94 @@ export default function Home() {
                 </div>
               ) : (
                 <>
-                  <div className="scroll-x" style={{ marginTop: 14 }}>
-                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 620 }}>
-                      <thead>
-                        <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
-                          <th style={th}>Hotel</th>
-                          <th style={th}>Where</th>
-                          <th style={th}>Nights</th>
-                          <th style={th}>Rooms</th>
-                          <th style={th}>{roomNight ? "In use that night" : "Room-nights filled"}</th>
-                          <th style={th}>Who&rsquo;s staying</th>
-                          <th style={th}></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {pagedRoomBookings.pageItems
-                          .filter((b) => !roomNight || bookingCovers(b, roomNight))
-                          .map((b) => {
-                            const hotel = hotelById[b.hotel_id];
-                            const nights = dateRangeISO(b.start_date, b.end_date);
-                            const t = roomNightTotals([b], occupancy, headcountOf, roomNight);
-                            const isFull = t.roomNights > 0 && t.empty === 0;
-                            const names = Array.from(
-                              new Set(
-                                Array.from({ length: b.rooms_booked }, (_, i) => i + 1).flatMap((slot) =>
-                                  rowsInRoom(occupancy, b.id, slot)
-                                    .filter((a) => !roomNight || assignmentCovers(a, b, roomNight))
-                                    .map(occupantName)
-                                )
-                              )
-                            );
-                            return (
-                              <tr key={b.id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                                <td style={td}>
-                                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                                    <HotelIcon size={14} color="var(--color-primary)" />
-                                    {hotel?.name || "—"}
-                                  </span>
-                                </td>
-                                <td style={td}>
-                                  {hotel?.location ? (
-                                    <a
-                                      href={mapsUrl(hotel.location)}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 4 }}
-                                    >
-                                      <MapPin size={12} />
-                                      {hotel.location}
-                                    </a>
-                                  ) : (
-                                    <span style={{ color: "var(--color-text-faint)" }}>no address set</span>
-                                  )}
-                                </td>
-                                <td style={td}>
-                                  <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                                    <CalendarRange size={13} color="var(--color-text-faint)" />
-                                    {describeNights(nights)} ({nights.length})
-                                  </span>
-                                </td>
-                                <td style={td}>
-                                  {b.rooms_booked} × {bookingCapacity(b)} beds
-                                </td>
-                                <td style={td}>
-                                  <span className="room-fill-badge" data-state={isFull ? "full" : t.filled > 0 ? "part" : "empty"}>
-                                    {isFull && <CheckCircle2 size={12} />}
-                                    {t.filled}/{t.roomNights}
-                                  </span>
-                                </td>
-                                <td style={td}>
-                                  {names.length > 0 ? (
-                                    <span style={{ display: "inline-flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
-                                      <Users2 size={12} color="var(--color-text-faint)" />
-                                      {names.join(", ")}
-                                    </span>
-                                  ) : (
-                                    <span style={{ color: "var(--color-text-faint)" }}>nobody yet</span>
-                                  )}
-                                </td>
-                                <td style={td}>
-                                  <button
-                                    className="btn-anim"
-                                    style={btn}
-                                    onClick={() => {
-                                      setRoomView("map");
-                                      setRoomQuery(hotel?.name || "");
-                                    }}
-                                  >
-                                    <DoorOpen size={13} /> Rooms
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                      </tbody>
-                    </table>
-                  </div>
+                  <DataTable
+                    label="Booked rooms"
+                    columns={ROOM_LIST_COLUMNS}
+                    cols={roomListCols}
+                    pinned={{ hotel: 0 }}
+                    heads={{ filled: roomNight ? "In use that night" : "Room-nights filled" }}
+                  >
+                    {pagedRoomBookings.pageItems
+                      .filter((b) => !roomNight || bookingCovers(b, roomNight))
+                      .map((b) => {
+                        const hotel = hotelById[b.hotel_id];
+                        const nights = dateRangeISO(b.start_date, b.end_date);
+                        const t = roomNightTotals([b], occupancy, headcountOf, roomNight);
+                        const isFull = t.roomNights > 0 && t.empty === 0;
+                        const names = Array.from(
+                          new Set(
+                            Array.from({ length: b.rooms_booked }, (_, i) => i + 1).flatMap((slot) =>
+                              rowsInRoom(occupancy, b.id, slot)
+                                .filter((a) => !roomNight || assignmentCovers(a, b, roomNight))
+                                .map(occupantName)
+                            )
+                          )
+                        );
+                        return (
+                          <tr key={b.id} className="table-row">
+                            <td className="sticky-col" style={stickyColStyle(0)} title={hotel?.name || undefined}>
+                              <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                                <HotelIcon size={14} color="var(--color-primary)" />
+                                <span className="cell-clip" style={{ fontWeight: 600 }}>{hotel?.name || "—"}</span>
+                              </span>
+                            </td>
+                            <td title={hotel?.location || undefined}>
+                              {hotel?.location ? (
+                                <a
+                                  href={mapsUrl(hotel.location)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 4 }}
+                                >
+                                  <MapPin size={12} />
+                                  {hotel.location}
+                                </a>
+                              ) : (
+                                <span style={{ color: "var(--color-text-faint)" }}>no address set</span>
+                              )}
+                            </td>
+                            <td title={`${describeNights(nights)} (${nights.length})`}>
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                                <CalendarRange size={13} color="var(--color-text-faint)" />
+                                {describeNights(nights)} ({nights.length})
+                              </span>
+                            </td>
+                            <td>
+                              {b.rooms_booked} × {bookingCapacity(b)} beds
+                            </td>
+                            <td>
+                              <span className="room-fill-badge" data-state={isFull ? "full" : t.filled > 0 ? "part" : "empty"}>
+                                {isFull && <CheckCircle2 size={12} />}
+                                {t.filled}/{t.roomNights}
+                              </span>
+                            </td>
+                            <td title={names.join(", ") || undefined}>
+                              {names.length > 0 ? (
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                                  <Users2 size={12} color="var(--color-text-faint)" />
+                                  {names.join(", ")}
+                                </span>
+                              ) : (
+                                <span style={{ color: "var(--color-text-faint)" }}>nobody yet</span>
+                              )}
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="btn-anim"
+                                style={{ ...btn, padding: "5px 10px", fontSize: 12.5 }}
+                                onClick={() => {
+                                  setRoomView("map");
+                                  setRoomQuery(hotel?.name || "");
+                                }}
+                              >
+                                <DoorOpen size={13} /> Rooms
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </DataTable>
                   <Pager page={pagedRoomBookings.page} totalPages={pagedRoomBookings.totalPages} totalItems={pagedRoomBookings.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedRoomBookings.setPage} />
                 </>
               )}
@@ -4358,11 +4370,14 @@ export default function Home() {
                   title="Events"
                   help="A parent event holds the ceremonies inside it. Venue, date, time, dress code and the guest note are exactly what each invited guest sees on their RSVP link — edit here and their page shows it on its next load."
                 />
-                {canEdit && (
-                  <button className="btn-anim" style={btn} onClick={() => startNewEvent()}>
-                    <Plus size={14} /> Add event
-                  </button>
-                )}
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  {canEdit && (
+                    <button className="btn-anim" style={btn} onClick={() => startNewEvent()}>
+                      <Plus size={14} /> Add event
+                    </button>
+                  )}
+                  <ResetColumnsButton onReset={eventCols.reset} />
+                </div>
               </div>
 
               {timelineEvents.length === 0 ? (
@@ -4422,105 +4437,89 @@ export default function Home() {
                           </div>
                         </div>
                         {children.length > 0 && (
-                          <div className="scroll-x">
-                            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 760 }}>
-                              <thead>
-                                <tr>
-                                  <th style={{ ...th, width: 64 }}>Photo</th>
-                                  <th style={th}>Event</th>
-                                  <th style={th}>Date</th>
-                                  <th style={th}>Time</th>
-                                  <th style={th}>Venue</th>
-                                  <th style={th}>Dress code</th>
-                                  <th style={th}>Invited</th>
-                                  <th style={th}></th>
+                          <DataTable label="Ceremonies" columns={EVENT_COLUMNS} cols={eventCols} pinned={{ photo: 0, event: 64 }} special={{ photo: "Photo" }}>
+                            {children.map((ev) => {
+                              const invited = guests.filter((g) => (g.events_invited || []).includes(ev.event_id)).length;
+                              return (
+                                <tr key={ev.event_id} className="table-row">
+                                  <td className="sticky-col" style={stickyColStyle(0)}>
+                                    {/* A blank cell here means the guest page falls back to the
+                                        ceremony's illustration — fine, but visible at a glance. */}
+                                    {ev.hero_image_url ? (
+                                      // eslint-disable-next-line @next/next/no-img-element
+                                      <img
+                                        src={ev.hero_image_url}
+                                        alt=""
+                                        width={44}
+                                        height={30}
+                                        loading="lazy"
+                                        style={{
+                                          width: 44,
+                                          height: 30,
+                                          objectFit: "cover",
+                                          borderRadius: "var(--radius-sm)",
+                                          border: "1px solid var(--color-border)",
+                                          display: "block",
+                                        }}
+                                      />
+                                    ) : (
+                                      <span
+                                        title="No photo — guests see the illustration for this ceremony"
+                                        style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}
+                                      >
+                                        drawn
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td
+                                    className="sticky-col"
+                                    style={stickyColStyle(64)}
+                                    title={[ev.name, ev.event_id, ev.guest_note ? `Note to guests: ${ev.guest_note}` : null].filter(Boolean).join("\n")}
+                                  >
+                                    <span className="cell-clip" style={{ fontWeight: 600 }}>{ev.name}</span>
+                                    <span className="cell-sub">{ev.guest_note || ev.event_id}</span>
+                                  </td>
+                                  <td>{ev.event_date || "—"}</td>
+                                  <td>
+                                    {ev.start_time
+                                      ? `${ev.start_time.slice(0, 5)}${ev.end_time ? `–${ev.end_time.slice(0, 5)}` : ""}`
+                                      : "—"}
+                                  </td>
+                                  <td title={[ev.venue_name, ev.venue_address].filter(Boolean).join("\n") || undefined}>
+                                    <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                                      <span className="cell-clip">{ev.venue_name || "—"}</span>
+                                      {ev.venue_map_url && (
+                                        <a
+                                          href={ev.venue_map_url}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          style={{ fontSize: 11.5, color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 3, flexShrink: 0 }}
+                                        >
+                                          <MapPin size={11} /> map
+                                        </a>
+                                      )}
+                                    </span>
+                                    {ev.venue_address && <span className="cell-sub">{ev.venue_address}</span>}
+                                  </td>
+                                  <td title={ev.dress_code || undefined}>{ev.dress_code || "—"}</td>
+                                  <td>{invited}</td>
+                                  <td>
+                                    {canEdit && (
+                                      <button
+                                        type="button"
+                                        className="btn-anim"
+                                        style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }}
+                                        onClick={() => startEditEvent(ev)}
+                                        aria-label={`Edit ${ev.name}`}
+                                      >
+                                        <Pencil size={12} /> Edit
+                                      </button>
+                                    )}
+                                  </td>
                                 </tr>
-                              </thead>
-                              <tbody>
-                                {children.map((ev) => {
-                                  const invited = guests.filter((g) => (g.events_invited || []).includes(ev.event_id)).length;
-                                  return (
-                                    <tr key={ev.event_id} className="row-hover">
-                                      <td style={td}>
-                                        {/* A blank cell here means the guest page falls back to the
-                                            ceremony's illustration — fine, but visible at a glance. */}
-                                        {ev.hero_image_url ? (
-                                          // eslint-disable-next-line @next/next/no-img-element
-                                          <img
-                                            src={ev.hero_image_url}
-                                            alt=""
-                                            width={52}
-                                            height={36}
-                                            loading="lazy"
-                                            style={{
-                                              width: 52,
-                                              height: 36,
-                                              objectFit: "cover",
-                                              borderRadius: "var(--radius-sm)",
-                                              border: "1px solid var(--color-border)",
-                                              display: "block",
-                                            }}
-                                          />
-                                        ) : (
-                                          <span
-                                            title="No photo — guests see the illustration for this ceremony"
-                                            style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}
-                                          >
-                                            drawn
-                                          </span>
-                                        )}
-                                      </td>
-                                      <td style={td}>
-                                        <strong>{ev.name}</strong>
-                                        <div style={{ fontSize: 11, color: "var(--color-text-faint)" }}>{ev.event_id}</div>
-                                        {ev.guest_note && (
-                                          <div style={{ fontSize: 11.5, color: "var(--color-text-muted)", marginTop: 3, maxWidth: 260 }}>
-                                            {ev.guest_note}
-                                          </div>
-                                        )}
-                                      </td>
-                                      <td style={td}>{ev.event_date || "—"}</td>
-                                      <td style={td}>
-                                        {ev.start_time
-                                          ? `${ev.start_time.slice(0, 5)}${ev.end_time ? `–${ev.end_time.slice(0, 5)}` : ""}`
-                                          : "—"}
-                                      </td>
-                                      <td style={td}>
-                                        {ev.venue_name || "—"}
-                                        {ev.venue_address && (
-                                          <div style={{ fontSize: 11.5, color: "var(--color-text-muted)", maxWidth: 240 }}>{ev.venue_address}</div>
-                                        )}
-                                        {ev.venue_map_url && (
-                                          <a
-                                            href={ev.venue_map_url}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            style={{ fontSize: 11.5, color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 3 }}
-                                          >
-                                            <MapPin size={11} /> map
-                                          </a>
-                                        )}
-                                      </td>
-                                      <td style={td}>{ev.dress_code || "—"}</td>
-                                      <td style={td}>{invited}</td>
-                                      <td style={td}>
-                                        {canEdit && (
-                                          <button
-                                            type="button"
-                                            className="btn-anim"
-                                            style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }}
-                                            onClick={() => startEditEvent(ev)}
-                                          >
-                                            <Pencil size={12} /> Edit
-                                          </button>
-                                        )}
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
+                              );
+                            })}
+                          </DataTable>
                         )}
                       </div>
                     );
@@ -5173,412 +5172,405 @@ export default function Home() {
                   onClear={() => setSelectedGuestIds(new Set())}
                 />
               </div>
-              <div className="table-box" tabIndex={0} role="region" aria-label="Guest list">
-                <table className="data-table" style={{ width: guestCols.total, minWidth: "100%" }}>
-                  <ColGroup columns={guestColumns} widths={guestCols.widths} />
-                  <thead>
-                    <ResizableHeadRow
-                      columns={guestColumns}
-                      cols={guestCols}
-                      pinned={guestSelectMode ? { select: 0, name: guestCols.widths.select } : { name: 0 }}
-                      special={{
-                        select: (
-                          <input
-                            className="checkbox-input"
-                            type="checkbox"
-                            aria-label="Select every guest on this page"
-                            checked={focusedGuests.length > 0 && selectedGuestIds.size === focusedGuests.length}
-                            onChange={toggleAllGuestsSelect}
-                          />
-                        ),
-                      }}
+              <DataTable
+                label="Guest list"
+                columns={guestColumns}
+                cols={guestCols}
+                pinned={guestSelectMode ? { select: 0, name: guestCols.widths.select } : { name: 0 }}
+                special={{
+                  select: (
+                    <input
+                      className="checkbox-input"
+                      type="checkbox"
+                      aria-label="Select every guest on this page"
+                      checked={focusedGuests.length > 0 && selectedGuestIds.size === focusedGuests.length}
+                      onChange={toggleAllGuestsSelect}
                     />
-                  </thead>
-                  <tbody>
-                    {pagedGuests.pageItems.map((g) => {
-                      const needed = neededDatesForGuest(g);
-                      const guestAssignments = assignmentsByGuest[g.id] || [];
-                      const chosenBooking = gaBookingId ? bookingById[gaBookingId] : undefined;
-                      const party = g.party_id ? partyById[g.party_id] : undefined;
-                      // Every room the party holds — one per hotel, room and run of nights.
-                      const partySlotAssignments = party ? assignments.filter((a) => a.party_id === party.id && a.slot_number != null) : [];
-                      const waUrl = guestWhatsAppUrl(g);
-                      return (
-                        <React.Fragment key={g.id}>
-                          <tr className="table-row">
-                            {guestSelectMode && (
-                              <td className="sticky-col cell-check" style={stickyColStyle(0)}>
-                                <input
-                                  className="checkbox-input"
-                                  type="checkbox"
-                                  aria-label={`Select ${g.name}`}
-                                  checked={selectedGuestIds.has(g.id)}
-                                  onChange={() => toggleGuestSelect(g.id)}
-                                />
-                              </td>
+                  ),
+                }}
+              >
+                {pagedGuests.pageItems.map((g) => {
+                  const needed = neededDatesForGuest(g);
+                  const guestAssignments = assignmentsByGuest[g.id] || [];
+                  const chosenBooking = gaBookingId ? bookingById[gaBookingId] : undefined;
+                  const party = g.party_id ? partyById[g.party_id] : undefined;
+                  // Every room the party holds — one per hotel, room and run of nights.
+                  const partySlotAssignments = party ? assignments.filter((a) => a.party_id === party.id && a.slot_number != null) : [];
+                  const waUrl = guestWhatsAppUrl(g);
+                  return (
+                    <React.Fragment key={g.id}>
+                      <tr className="table-row">
+                        {guestSelectMode && (
+                          <td className="sticky-col cell-check" style={stickyColStyle(0)}>
+                            <input
+                              className="checkbox-input"
+                              type="checkbox"
+                              aria-label={`Select ${g.name}`}
+                              checked={selectedGuestIds.has(g.id)}
+                              onChange={() => toggleGuestSelect(g.id)}
+                            />
+                          </td>
+                        )}
+                        <td className="sticky-col" style={stickyColStyle(guestSelectMode ? guestCols.widths.select : 0)}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                            <Avatar name={g.name} seed={g.name + (g.contact || "")} size={24} />
+                            <div style={{ minWidth: 0, flex: 1 }} title={`${g.name}${g.contact ? ` · ${g.contact}` : ""}`}>
+                              <div className="cell-clip" style={{ fontWeight: 600 }}>{g.name}</div>
+                              <div className="cell-clip" style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>{g.contact || "no contact"}</div>
+                            </div>
+                            {waUrl ? (
+                              <a
+                                href={waUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                title="Message on WhatsApp"
+                                style={{ color: "var(--color-success-fg)", display: "inline-flex", flexShrink: 0 }}
+                              >
+                                <MessageCircle size={15} />
+                              </a>
+                            ) : (
+                              <span title="No usable phone number in Contact" style={{ color: "var(--color-text-faint)", flexShrink: 0 }}>
+                                <MessageCircle size={15} opacity={0.3} />
+                              </span>
                             )}
-                            <td className="sticky-col" style={stickyColStyle(guestSelectMode ? guestCols.widths.select : 0)}>
-                              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                                <Avatar name={g.name} seed={g.name + (g.contact || "")} size={24} />
-                                <div style={{ minWidth: 0, flex: 1 }} title={`${g.name}${g.contact ? ` · ${g.contact}` : ""}`}>
-                                  <div className="cell-clip" style={{ fontWeight: 600 }}>{g.name}</div>
-                                  <div className="cell-clip" style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>{g.contact || "no contact"}</div>
-                                </div>
-                                {waUrl ? (
-                                  <a
-                                    href={waUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    title="Message on WhatsApp"
-                                    style={{ color: "var(--color-success-fg)", display: "inline-flex", flexShrink: 0 }}
-                                  >
-                                    <MessageCircle size={15} />
-                                  </a>
-                                ) : (
-                                  <span title="No usable phone number in Contact" style={{ color: "var(--color-text-faint)", flexShrink: 0 }}>
-                                    <MessageCircle size={15} opacity={0.3} />
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td>
-                              {party ? (
-                                (() => {
-                                  const size = partyHeadcount(party.id);
-                                  const placed = partyPlaced(party.id);
-                                  return (
-                                    <button type="button" className="party-chip btn-anim" style={{ fontSize: 11.5 }} onClick={() => canEdit && startEditParty(party)}>
-                                      <Users2 size={11} /> {party.name}
-                                      <span style={{ color: "var(--color-text-faint)" }}>· {size}</span>
-                                      {placed > 0 && placed < size && (
-                                        <span style={{ color: "var(--color-warning-fg)" }} title={`${placed} of ${size} have a bed`}>
-                                          {placed}/{size}
-                                        </span>
-                                      )}
-                                      {size > 0 && placed >= size && (
-                                        <CheckCircle2 size={11} color="var(--color-success-fg)" />
-                                      )}
-                                    </button>
-                                  );
-                                })()
-                              ) : (
-                                canEdit ? (
-                                  <button
-                                    type="button"
-                                    className="btn-anim"
-                                    style={{ ...btnGhost, padding: "3px 8px", fontSize: 11.5 }}
-                                    onClick={() => startNewParty([g.id])}
-                                  >
-                                    <Plus size={11} /> Add to party
-                                  </button>
-                                ) : (
-                                  <span style={{ color: "var(--color-text-faint)" }}>—</span>
-                                )
-                              )}
-                            </td>
-                            <td title={g.side || undefined}>{g.side || "—"}</td>
-                            <td title={g.category || undefined}>{g.category || "—"}</td>
-                            <td>{g.out_of_station ? "yes" : "no"}</td>
-                            <td>{g.invited_count ?? 1}</td>
-                            <td
-                              title={
-                                [
-                                  !g.rsvp_submitted_at ? describeReminders(g) : null,
-                                  g.rsvp_submitted_at
-                                    ? `self-replied ${formatShortDate(g.rsvp_submitted_at)}${
-                                        g.rsvp_attending_count != null ? ` · ${g.rsvp_attending_count} coming` : ""
-                                      }${g.arrival_date ? ` · ${g.arrival_date}→${g.departure_date || "?"}` : ""}`
-                                    : null,
-                                  g.rsvp_message ? `“${g.rsvp_message}”` : null,
-                                ]
-                                  .filter(Boolean)
-                                  .join("\n") || undefined
-                              }
-                            >
+                          </div>
+                        </td>
+                        <td>
+                          {party ? (
+                            (() => {
+                              const size = partyHeadcount(party.id);
+                              const placed = partyPlaced(party.id);
+                              return (
+                                <button type="button" className="party-chip btn-anim" style={{ fontSize: 11.5 }} onClick={() => canEdit && startEditParty(party)}>
+                                  <Users2 size={11} /> {party.name}
+                                  <span style={{ color: "var(--color-text-faint)" }}>· {size}</span>
+                                  {placed > 0 && placed < size && (
+                                    <span style={{ color: "var(--color-warning-fg)" }} title={`${placed} of ${size} have a bed`}>
+                                      {placed}/{size}
+                                    </span>
+                                  )}
+                                  {size > 0 && placed >= size && (
+                                    <CheckCircle2 size={11} color="var(--color-success-fg)" />
+                                  )}
+                                </button>
+                              );
+                            })()
+                          ) : (
+                            canEdit ? (
+                              <button
+                                type="button"
+                                className="btn-anim"
+                                style={{ ...btnGhost, padding: "3px 8px", fontSize: 11.5 }}
+                                onClick={() => startNewParty([g.id])}
+                              >
+                                <Plus size={11} /> Add to party
+                              </button>
+                            ) : (
+                              <span style={{ color: "var(--color-text-faint)" }}>—</span>
+                            )
+                          )}
+                        </td>
+                        <td title={g.side || undefined}>{g.side || "—"}</td>
+                        <td title={g.category || undefined}>{g.category || "—"}</td>
+                        <td>{g.out_of_station ? "yes" : "no"}</td>
+                        <td>{g.invited_count ?? 1}</td>
+                        <td
+                          title={
+                            [
+                              !g.rsvp_submitted_at ? describeReminders(g) : null,
+                              g.rsvp_submitted_at
+                                ? `self-replied ${formatShortDate(g.rsvp_submitted_at)}${
+                                    g.rsvp_attending_count != null ? ` · ${g.rsvp_attending_count} coming` : ""
+                                  }${g.arrival_date ? ` · ${g.arrival_date}→${g.departure_date || "?"}` : ""}`
+                                : null,
+                              g.rsvp_message ? `“${g.rsvp_message}”` : null,
+                            ]
+                              .filter(Boolean)
+                              .join("\n") || undefined
+                          }
+                        >
+                          <span
+                            className="status-pill"
+                            title={rsvpStatus(g) === "draft" ? "Their invitation hasn't been sent yet" : undefined}
+                            style={{
+                              background: (RSVP_TONES[rsvpStatus(g)] || RSVP_TONES.pending).bg,
+                              color: (RSVP_TONES[rsvpStatus(g)] || RSVP_TONES.pending).fg,
+                            }}
+                          >
+                            {rsvpStatus(g)}
+                          </span>
+                          {!g.rsvp_submitted_at && describeReminders(g) && (
+                            <span className="cell-note">{describeReminders(g)}</span>
+                          )}
+                          {g.rsvp_submitted_at && (
+                            <span className="cell-note">
+                              replied {formatShortDate(g.rsvp_submitted_at)}
+                              {g.rsvp_attending_count != null ? ` · ${g.rsvp_attending_count} coming` : ""}
+                            </span>
+                          )}
+                          {(() => {
+                            const delta = invitedDelta(g);
+                            if (delta === null || delta === 0) return null;
+                            const over = delta > 0;
+                            return (
                               <span
-                                className="status-pill"
-                                title={rsvpStatus(g) === "draft" ? "Their invitation hasn't been sent yet" : undefined}
+                                title={
+                                  over
+                                    ? `They replied with ${g.rsvp_attending_count}, but only ${g.invited_count ?? 1} ${
+                                        (g.invited_count ?? 1) === 1 ? "seat is" : "seats are"
+                                      } set aside. Rooms and plates are sized from Invited, so raise it if you're happy to host them.`
+                                    : `They replied with ${g.rsvp_attending_count} of the ${g.invited_count ?? 1} seats set aside — ${-delta} spare.`
+                                }
                                 style={{
-                                  background: (RSVP_TONES[rsvpStatus(g)] || RSVP_TONES.pending).bg,
-                                  color: (RSVP_TONES[rsvpStatus(g)] || RSVP_TONES.pending).fg,
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                  marginLeft: 6,
+                                  verticalAlign: "middle",
+                                  padding: "1px 7px",
+                                  borderRadius: 12,
+                                  fontSize: 11,
+                                  background: over ? "var(--color-warning-bg)" : "var(--color-surface-alt)",
+                                  color: over ? "var(--color-warning-fg)" : "var(--color-text-muted)",
+                                  border: over ? "none" : "1px solid var(--color-border)",
                                 }}
                               >
-                                {rsvpStatus(g)}
+                                {over && <AlertCircle size={11} />}
+                                {over ? `+${delta} over` : `${-delta} fewer`}
                               </span>
-                              {!g.rsvp_submitted_at && describeReminders(g) && (
-                                <span className="cell-note">{describeReminders(g)}</span>
-                              )}
-                              {g.rsvp_submitted_at && (
-                                <span className="cell-note">
-                                  replied {formatShortDate(g.rsvp_submitted_at)}
-                                  {g.rsvp_attending_count != null ? ` · ${g.rsvp_attending_count} coming` : ""}
-                                </span>
-                              )}
-                              {(() => {
-                                const delta = invitedDelta(g);
-                                if (delta === null || delta === 0) return null;
-                                const over = delta > 0;
+                            );
+                          })()}
+                        </td>
+                        <td title={(g.events_invited || []).map((ev) => eventById[ev]?.name || ev).join(", ") || undefined}>
+                          {(g.events_invited || []).map((ev) => eventById[ev]?.name || ev).join(", ") || "—"}
+                        </td>
+                        <td>
+                          {g.accommodation_needed === null || g.accommodation_needed === undefined
+                            ? "—"
+                            : g.accommodation_needed
+                            ? "yes"
+                            : "no"}
+                        </td>
+                        <td>
+                          {needed.length === 0
+                            ? "—"
+                            : needed.length === 1
+                            ? needed[0]
+                            : `${needed[0]} → ${needed[needed.length - 1]} (${needed.length} nights)`}
+                        </td>
+                        <td
+                          title={
+                            [...partySlotAssignments, ...guestAssignments].map((a) => roomStayLabel(a)).join("\n") || undefined
+                          }
+                        >
+                          {partySlotAssignments.map((pa) => {
+                            const pWaUrl = partyWhatsAppUrl(pa);
+                            return (
+                              <span key={pa.id} className="cell-item">
+                                {roomStayLabel(pa)}
+                                {pWaUrl && (
+                                  <a href={pWaUrl} target="_blank" rel="noreferrer" title="Share room details on WhatsApp" style={{ color: "var(--color-success-fg)", marginLeft: 6, display: "inline-flex", verticalAlign: "middle" }}>
+                                    <MessageCircle size={12} />
+                                  </a>
+                                )}
+                              </span>
+                            );
+                          })}
+                          {guestAssignments.length > 0 && (
+                            <>
+                              {guestAssignments.map((a) => {
+                                const legacyWaUrl = assignmentWhatsAppUrl(a);
                                 return (
-                                  <span
-                                    title={
-                                      over
-                                        ? `They replied with ${g.rsvp_attending_count}, but only ${g.invited_count ?? 1} ${
-                                            (g.invited_count ?? 1) === 1 ? "seat is" : "seats are"
-                                          } set aside. Rooms and plates are sized from Invited, so raise it if you're happy to host them.`
-                                        : `They replied with ${g.rsvp_attending_count} of the ${g.invited_count ?? 1} seats set aside — ${-delta} spare.`
-                                    }
-                                    style={{
-                                      display: "inline-flex",
-                                      alignItems: "center",
-                                      gap: 4,
-                                      marginLeft: 6,
-                                      verticalAlign: "middle",
-                                      padding: "1px 7px",
-                                      borderRadius: 12,
-                                      fontSize: 11,
-                                      background: over ? "var(--color-warning-bg)" : "var(--color-surface-alt)",
-                                      color: over ? "var(--color-warning-fg)" : "var(--color-text-muted)",
-                                      border: over ? "none" : "1px solid var(--color-border)",
-                                    }}
-                                  >
-                                    {over && <AlertCircle size={11} />}
-                                    {over ? `+${delta} over` : `${-delta} fewer`}
-                                  </span>
-                                );
-                              })()}
-                            </td>
-                            <td title={(g.events_invited || []).map((ev) => eventById[ev]?.name || ev).join(", ") || undefined}>
-                              {(g.events_invited || []).map((ev) => eventById[ev]?.name || ev).join(", ") || "—"}
-                            </td>
-                            <td>
-                              {g.accommodation_needed === null || g.accommodation_needed === undefined
-                                ? "—"
-                                : g.accommodation_needed
-                                ? "yes"
-                                : "no"}
-                            </td>
-                            <td>
-                              {needed.length === 0
-                                ? "—"
-                                : needed.length === 1
-                                ? needed[0]
-                                : `${needed[0]} → ${needed[needed.length - 1]} (${needed.length} nights)`}
-                            </td>
-                            <td
-                              title={
-                                [...partySlotAssignments, ...guestAssignments].map((a) => roomStayLabel(a)).join("\n") || undefined
-                              }
-                            >
-                              {partySlotAssignments.map((pa) => {
-                                const pWaUrl = partyWhatsAppUrl(pa);
-                                return (
-                                  <span key={pa.id} className="cell-item">
-                                    {roomStayLabel(pa)}
-                                    {pWaUrl && (
-                                      <a href={pWaUrl} target="_blank" rel="noreferrer" title="Share room details on WhatsApp" style={{ color: "var(--color-success-fg)", marginLeft: 6, display: "inline-flex", verticalAlign: "middle" }}>
+                                  <span key={a.id} className="cell-item">
+                                    {roomStayLabel(a)}{" "}
+                                    {legacyWaUrl && (
+                                      <a
+                                        href={legacyWaUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        title="Share room details on WhatsApp"
+                                        style={{ color: "var(--color-success-fg)", marginRight: 6, display: "inline-flex", verticalAlign: "middle" }}
+                                      >
                                         <MessageCircle size={12} />
                                       </a>
+                                    )}
+                                    {canEdit && (
+                                      <button
+                                        style={{ border: "none", background: "none", color: "var(--color-danger-fg)", cursor: "pointer", fontSize: 11 }}
+                                        onClick={() => removeAssignment(a.id)}
+                                      >
+                                        remove
+                                      </button>
                                     )}
                                   </span>
                                 );
                               })}
-                              {guestAssignments.length > 0 && (
-                                <>
-                                  {guestAssignments.map((a) => {
-                                    const legacyWaUrl = assignmentWhatsAppUrl(a);
-                                    return (
-                                      <span key={a.id} className="cell-item">
-                                        {roomStayLabel(a)}{" "}
-                                        {legacyWaUrl && (
-                                          <a
-                                            href={legacyWaUrl}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            title="Share room details on WhatsApp"
-                                            style={{ color: "var(--color-success-fg)", marginRight: 6, display: "inline-flex", verticalAlign: "middle" }}
-                                          >
-                                            <MessageCircle size={12} />
-                                          </a>
-                                        )}
-                                        {canEdit && (
-                                          <button
-                                            style={{ border: "none", background: "none", color: "var(--color-danger-fg)", cursor: "pointer", fontSize: 11 }}
-                                            onClick={() => removeAssignment(a.id)}
-                                          >
-                                            remove
-                                          </button>
-                                        )}
-                                      </span>
-                                    );
-                                  })}
-                                </>
-                              )}
-                              {partySlotAssignments.length === 0 && guestAssignments.length === 0 && <span style={{ color: "var(--color-text-faint)" }}>—</span>}
-                            </td>
-                            <td title={g.plate_preference || undefined}>{g.plate_preference || "—"}</td>
-                            <td style={{ overflow: "visible" }}>
-                              <DropdownMenu
-                                align="right"
-                                trigger={(_open, toggle) => (
-                                  <button type="button" className="btn-anim" style={{ ...btnGhost, padding: 5 }} onClick={toggle} aria-label={`Actions for ${g.name}`}>
-                                    <MoreVertical size={15} />
-                                  </button>
-                                )}
-                                items={[
-                                  // Sharing an RSVP link is a read; everything that
-                                  // changes a row is behind edit access.
-                                  ...(canEdit
-                                    ? [
-                                        { label: "Edit guest", icon: Pencil, onClick: () => startEditGuest(g) },
-                                        {
-                                          label: party ? "Manage party" : "Add to a party",
-                                          icon: Users2,
-                                          onClick: () => (party ? startEditParty(party) : startNewParty([g.id])),
-                                        },
-                                        {
-                                          label: guestAssignOpenId === g.id ? "Cancel assignment" : "Assign to a booking (individual)",
-                                          icon: UserPlus,
-                                          onClick: () => openGuestAssign(g.id),
-                                        },
-                                      ]
-                                    : []),
-                                  { label: "Copy RSVP link", icon: Copy, onClick: () => copyRsvpLink(g) },
-                                  ...(rsvpWhatsAppUrl(g)
-                                    ? [
-                                        {
-                                          // Sending it is also what takes them off draft.
-                                          label: "Send RSVP link on WhatsApp",
-                                          icon: MessageCircle,
-                                          onClick: () => sendRsvpOnWhatsApp(g),
-                                        },
-                                      ]
-                                    : []),
-                                  ...(reminderState(g).kind === "due" && reminderWhatsAppUrl(g)
-                                    ? [
-                                        {
-                                          label: g.reminder_count ? "Send a second reminder on WhatsApp" : "Send a reminder on WhatsApp",
-                                          icon: BellRing,
-                                          onClick: () => sendReminder(g),
-                                        },
-                                      ]
-                                    : []),
-                                  ...(rsvpLink(g)
-                                    ? [
-                                        {
-                                          label: "Preview their RSVP page",
-                                          icon: Link2,
-                                          onClick: () => window.open(rsvpLink(g)!, "_blank", "noreferrer"),
-                                        },
-                                      ]
-                                    : []),
-                                ]}
-                              />
-                            </td>
-                          </tr>
-                          {guestAssignOpenId === g.id && (
-                            <tr>
-                              <td colSpan={guestColumns.length} className="cell-detail fade-slide-down" style={{ background: "var(--color-surface-alt)", padding: 12 }}>
-                                <form
-                                  className="cell-detail-inner"
-                                  onSubmit={(e) => submitGuestAssign(e, g.id)}
-                                  style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}
-                                >
-                                  <select
-                                    style={input}
-                                    required
-                                    value={gaBookingId}
-                                    onChange={(e) => {
-                                      setGaBookingId(e.target.value);
-                                      setGaDates([]);
-                                      setGaAllNights(false);
-                                    }}
-                                  >
-                                    <option value="">— choose booking —</option>
-                                    {bookings.map((b) => (
-                                      <option key={b.id} value={b.id}>
-                                        {hotelById[b.hotel_id]?.name} · {b.start_date} → {b.end_date} ({b.rooms_booked} rooms)
-                                      </option>
-                                    ))}
-                                  </select>
-                                  {chosenBooking && (
-                                    <>
-                                      <label style={{ fontSize: 13, display: "flex", gap: 4, alignItems: "center" }}>
-                                        <input
-                                          className="checkbox-input"
-                                          type="checkbox"
-                                          checked={gaAllNights}
-                                          onChange={(e) => {
-                                            setGaAllNights(e.target.checked);
-                                            if (e.target.checked) setGaDates([]);
-                                          }}
-                                        />
-                                        whole stay
-                                      </label>
-                                      {!gaAllNights && (
-                                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                                          {dateRangeISO(chosenBooking.start_date, chosenBooking.end_date).map((d) => (
-                                            <label key={d} style={{ fontSize: 12, display: "flex", gap: 3, alignItems: "center" }}>
-                                              <input
-                                                className="checkbox-input"
-                                                type="checkbox"
-                                                checked={gaDates.includes(d)}
-                                                onChange={() => toggleGaDate(d)}
-                                              />
-                                              {d}
-                                            </label>
-                                          ))}
-                                        </div>
-                                      )}
-                                      <button
-                                        type="button"
-                                        className="btn-anim"
-                                        style={btnGhost}
-                                        onClick={() => selectGaNeededNights(g, chosenBooking)}
-                                      >
-                                        select needed nights
-                                      </button>
-                                    </>
-                                  )}
-                                  <input
-                                    style={{ ...input, width: 110 }}
-                                    aria-label="Room label"
-                                    placeholder="room label"
-                                    value={gaRoomLabel}
-                                    onChange={(e) => setGaRoomLabel(e.target.value)}
-                                  />
-                                  <input
-                                    style={input}
-                                    aria-label="Notes for this assignment — the hotel sees these on its arrivals list"
-                                    placeholder="notes (the hotel sees these)"
-                                    value={gaNotes}
-                                    onChange={(e) => setGaNotes(e.target.value)}
-                                  />
-                                  <button className="btn-anim" style={btn} type="submit">
-                                    <UserPlus size={13} /> Assign
-                                  </button>
-                                </form>
-                              </td>
-                            </tr>
+                            </>
                           )}
-                        </React.Fragment>
-                      );
-                    })}
-                    {guests.length > 0 && filteredGuests.length === 0 && (
-                      <NoMatches colSpan={guestColumns.length} query={guestQuery} />
-                    )}
-                    {guestFocus && filteredGuests.length > 0 && focusedGuests.length === 0 && (
-                      <tr>
-                        <td className="cell-detail" style={{ color: "var(--color-text-muted)" }} colSpan={guestColumns.length}>
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                            <Filter size={14} />
-                            Nobody matches that tile — clear it to see the rest.
-                          </span>
+                          {partySlotAssignments.length === 0 && guestAssignments.length === 0 && <span style={{ color: "var(--color-text-faint)" }}>—</span>}
+                        </td>
+                        <td title={g.plate_preference || undefined}>{g.plate_preference || "—"}</td>
+                        <td style={{ overflow: "visible" }}>
+                          <DropdownMenu
+                            align="right"
+                            trigger={(_open, toggle) => (
+                              <button type="button" className="btn-anim" style={{ ...btnGhost, padding: 5 }} onClick={toggle} aria-label={`Actions for ${g.name}`}>
+                                <MoreVertical size={15} />
+                              </button>
+                            )}
+                            items={[
+                              // Sharing an RSVP link is a read; everything that
+                              // changes a row is behind edit access.
+                              ...(canEdit
+                                ? [
+                                    { label: "Edit guest", icon: Pencil, onClick: () => startEditGuest(g) },
+                                    {
+                                      label: party ? "Manage party" : "Add to a party",
+                                      icon: Users2,
+                                      onClick: () => (party ? startEditParty(party) : startNewParty([g.id])),
+                                    },
+                                    {
+                                      label: guestAssignOpenId === g.id ? "Cancel assignment" : "Assign to a booking (individual)",
+                                      icon: UserPlus,
+                                      onClick: () => openGuestAssign(g.id),
+                                    },
+                                  ]
+                                : []),
+                              { label: "Copy RSVP link", icon: Copy, onClick: () => copyRsvpLink(g) },
+                              ...(rsvpWhatsAppUrl(g)
+                                ? [
+                                    {
+                                      // Sending it is also what takes them off draft.
+                                      label: "Send RSVP link on WhatsApp",
+                                      icon: MessageCircle,
+                                      onClick: () => sendRsvpOnWhatsApp(g),
+                                    },
+                                  ]
+                                : []),
+                              ...(reminderState(g).kind === "due" && reminderWhatsAppUrl(g)
+                                ? [
+                                    {
+                                      label: g.reminder_count ? "Send a second reminder on WhatsApp" : "Send a reminder on WhatsApp",
+                                      icon: BellRing,
+                                      onClick: () => sendReminder(g),
+                                    },
+                                  ]
+                                : []),
+                              ...(rsvpLink(g)
+                                ? [
+                                    {
+                                      label: "Preview their RSVP page",
+                                      icon: Link2,
+                                      onClick: () => window.open(rsvpLink(g)!, "_blank", "noreferrer"),
+                                    },
+                                  ]
+                                : []),
+                            ]}
+                          />
                         </td>
                       </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                      {guestAssignOpenId === g.id && (
+                        <tr>
+                          <td colSpan={guestColumns.length} className="cell-detail fade-slide-down" style={{ background: "var(--color-surface-alt)", padding: 12 }}>
+                            <form
+                              className="cell-detail-inner"
+                              onSubmit={(e) => submitGuestAssign(e, g.id)}
+                              style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}
+                            >
+                              <select
+                                style={input}
+                                required
+                                value={gaBookingId}
+                                onChange={(e) => {
+                                  setGaBookingId(e.target.value);
+                                  setGaDates([]);
+                                  setGaAllNights(false);
+                                }}
+                              >
+                                <option value="">— choose booking —</option>
+                                {bookings.map((b) => (
+                                  <option key={b.id} value={b.id}>
+                                    {hotelById[b.hotel_id]?.name} · {b.start_date} → {b.end_date} ({b.rooms_booked} rooms)
+                                  </option>
+                                ))}
+                              </select>
+                              {chosenBooking && (
+                                <>
+                                  <label style={{ fontSize: 13, display: "flex", gap: 4, alignItems: "center" }}>
+                                    <input
+                                      className="checkbox-input"
+                                      type="checkbox"
+                                      checked={gaAllNights}
+                                      onChange={(e) => {
+                                        setGaAllNights(e.target.checked);
+                                        if (e.target.checked) setGaDates([]);
+                                      }}
+                                    />
+                                    whole stay
+                                  </label>
+                                  {!gaAllNights && (
+                                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                      {dateRangeISO(chosenBooking.start_date, chosenBooking.end_date).map((d) => (
+                                        <label key={d} style={{ fontSize: 12, display: "flex", gap: 3, alignItems: "center" }}>
+                                          <input
+                                            className="checkbox-input"
+                                            type="checkbox"
+                                            checked={gaDates.includes(d)}
+                                            onChange={() => toggleGaDate(d)}
+                                          />
+                                          {d}
+                                        </label>
+                                      ))}
+                                    </div>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="btn-anim"
+                                    style={btnGhost}
+                                    onClick={() => selectGaNeededNights(g, chosenBooking)}
+                                  >
+                                    select needed nights
+                                  </button>
+                                </>
+                              )}
+                              <input
+                                style={{ ...input, width: 110 }}
+                                aria-label="Room label"
+                                placeholder="room label"
+                                value={gaRoomLabel}
+                                onChange={(e) => setGaRoomLabel(e.target.value)}
+                              />
+                              <input
+                                style={input}
+                                aria-label="Notes for this assignment — the hotel sees these on its arrivals list"
+                                placeholder="notes (the hotel sees these)"
+                                value={gaNotes}
+                                onChange={(e) => setGaNotes(e.target.value)}
+                              />
+                              <button className="btn-anim" style={btn} type="submit">
+                                <UserPlus size={13} /> Assign
+                              </button>
+                            </form>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+                {guests.length > 0 && filteredGuests.length === 0 && (
+                  <NoMatches colSpan={guestColumns.length} query={guestQuery} />
+                )}
+                {guestFocus && filteredGuests.length > 0 && focusedGuests.length === 0 && (
+                  <tr>
+                    <td className="cell-detail" style={{ color: "var(--color-text-muted)" }} colSpan={guestColumns.length}>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <Filter size={14} />
+                        Nobody matches that tile — clear it to see the rest.
+                      </span>
+                    </td>
+                  </tr>
+                )}
+              </DataTable>
               <Pager page={pagedGuests.page} totalPages={pagedGuests.totalPages} totalItems={pagedGuests.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedGuests.setPage} />
             </div>
           </div>
@@ -5654,146 +5646,139 @@ export default function Home() {
                   onClear={() => setSelectedVendorIds(new Set())}
                 />
               </div>
-              <div className="table-box" tabIndex={0} role="region" aria-label="Vendor list">
-                <table className="data-table" style={{ width: vendorCols.total, minWidth: "100%" }}>
-                  <ColGroup columns={VENDOR_COLUMNS} widths={vendorCols.widths} />
-                  <thead>
-                    <ResizableHeadRow
-                      columns={VENDOR_COLUMNS}
-                      cols={vendorCols}
-                      pinned={{ select: 0, name: vendorCols.widths.select }}
-                      special={{
-                        select: (
-                          <input
-                            className="checkbox-input"
-                            type="checkbox"
-                            aria-label="Select every vendor on this page"
-                            checked={filteredVendors.length > 0 && selectedVendorIds.size === filteredVendors.length}
-                            onChange={toggleAllVendorsSelect}
-                          />
-                        ),
-                      }}
+              <DataTable
+                label="Vendor list"
+                columns={VENDOR_COLUMNS}
+                cols={vendorCols}
+                pinned={{ select: 0, name: vendorCols.widths.select }}
+                special={{
+                  select: (
+                    <input
+                      className="checkbox-input"
+                      type="checkbox"
+                      aria-label="Select every vendor on this page"
+                      checked={filteredVendors.length > 0 && selectedVendorIds.size === filteredVendors.length}
+                      onChange={toggleAllVendorsSelect}
                     />
-                  </thead>
-                  <tbody>
-                    {pagedVendors.pageItems.map((v) => {
-                      const vRemaining = (v.total_cost || 0) - (v.amount_paid || 0);
-                      const vStatus = derivePaymentStatus(v.total_cost, v.amount_paid || 0);
-                      return (
-                        <tr key={v.id} className="table-row">
-                          <td className="sticky-col cell-check" style={stickyColStyle(0)}>
-                            <input
-                              className="checkbox-input"
-                              type="checkbox"
-                              aria-label={`Select ${v.name}`}
-                              checked={selectedVendorIds.has(v.id)}
-                              onChange={() => toggleVendorSelect(v.id)}
-                            />
-                          </td>
-                          <td className="sticky-col" style={stickyColStyle(vendorCols.widths.select)} title={v.name}>
-                            <span style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
-                              <Avatar name={v.name} seed={"vendor:" + v.name} size={24} />
-                              <span className="cell-clip" style={{ fontWeight: 600 }}>{v.name}</span>
-                            </span>
-                          </td>
-                          <td title={VENDOR_CATEGORY_LABELS[v.category] || v.category}>
-                            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                              {(() => {
-                                const CatIcon = VENDOR_CATEGORY_ICONS[v.category] || Store;
-                                return <CatIcon size={14} color="var(--color-primary)" />;
-                              })()}
-                              {VENDOR_CATEGORY_LABELS[v.category] || v.category}
-                            </span>
-                          </td>
-                          <td title={v.platform || undefined}>
-                            {v.platform ? (
-                              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                                <Link2 size={12} color="var(--color-text-faint)" />
-                                {v.platform}
-                              </span>
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td title={[v.contact_name, v.contact_phone].filter(Boolean).join(" · ") || undefined}>
-                            {v.contact_name || v.contact_phone ? (
-                              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                                <Phone size={12} color="var(--color-text-faint)" />
-                                {[v.contact_name, v.contact_phone].filter(Boolean).join(" · ")}
-                              </span>
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td>
-                            {v.booking_link ? (
-                              <a
-                                href={v.booking_link}
-                                target="_blank"
-                                rel="noreferrer"
-                                style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 3 }}
-                              >
-                                link <ExternalLink size={11} />
-                              </a>
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td
-                            title={
-                              v.total_cost
-                                ? `${formatINR(v.total_cost)} total · ${formatINR(v.amount_paid || 0)} paid · ${formatINR(Math.max(vRemaining, 0))} left`
-                                : undefined
-                            }
+                  ),
+                }}
+              >
+                {pagedVendors.pageItems.map((v) => {
+                  const vRemaining = (v.total_cost || 0) - (v.amount_paid || 0);
+                  const vStatus = derivePaymentStatus(v.total_cost, v.amount_paid || 0);
+                  return (
+                    <tr key={v.id} className="table-row">
+                      <td className="sticky-col cell-check" style={stickyColStyle(0)}>
+                        <input
+                          className="checkbox-input"
+                          type="checkbox"
+                          aria-label={`Select ${v.name}`}
+                          checked={selectedVendorIds.has(v.id)}
+                          onChange={() => toggleVendorSelect(v.id)}
+                        />
+                      </td>
+                      <td className="sticky-col" style={stickyColStyle(vendorCols.widths.select)} title={v.name}>
+                        <span style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                          <Avatar name={v.name} seed={"vendor:" + v.name} size={24} />
+                          <span className="cell-clip" style={{ fontWeight: 600 }}>{v.name}</span>
+                        </span>
+                      </td>
+                      <td title={VENDOR_CATEGORY_LABELS[v.category] || v.category}>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          {(() => {
+                            const CatIcon = VENDOR_CATEGORY_ICONS[v.category] || Store;
+                            return <CatIcon size={14} color="var(--color-primary)" />;
+                          })()}
+                          {VENDOR_CATEGORY_LABELS[v.category] || v.category}
+                        </span>
+                      </td>
+                      <td title={v.platform || undefined}>
+                        {v.platform ? (
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                            <Link2 size={12} color="var(--color-text-faint)" />
+                            {v.platform}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td title={[v.contact_name, v.contact_phone].filter(Boolean).join(" · ") || undefined}>
+                        {v.contact_name || v.contact_phone ? (
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                            <Phone size={12} color="var(--color-text-faint)" />
+                            {[v.contact_name, v.contact_phone].filter(Boolean).join(" · ")}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td>
+                        {v.booking_link ? (
+                          <a
+                            href={v.booking_link}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 3 }}
                           >
-                            {v.total_cost ? (
-                              <>
-                                <span
-                                  className="status-pill"
-                                  style={{
-                                    background: paymentBg(vStatus),
-                                    color: paymentFg(vStatus),
-                                  }}
-                                >
-                                  {vStatus}
-                                </span>
-                                <span className="cell-note">
-                                  {formatINR(v.amount_paid || 0)} of {formatINR(v.total_cost)} · {formatINR(Math.max(vRemaining, 0))} left
-                                </span>
-                              </>
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td title={v.notes || undefined}>{v.notes || "—"}</td>
-                          <td>
-                            {canEdit && (
-                              <button
-                                type="button"
-                                className="btn-anim"
-                                style={{ ...btnGhost, padding: 5 }}
-                                onClick={() => startEditVendor(v)}
-                                aria-label={`Edit ${v.name}`}
-                                title="Edit vendor"
-                              >
-                                <Pencil size={13} />
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                    {vendors.length === 0 && (
-                      <tr>
-                        <td className="cell-detail" colSpan={VENDOR_COLUMNS.length}>
-                          No vendors yet — add your first Airbnb host, wedding hall, or caterer above.
-                        </td>
-                      </tr>
-                    )}
-                    {vendors.length > 0 && filteredVendors.length === 0 && <NoMatches colSpan={VENDOR_COLUMNS.length} query={vendorQuery} />}
-                  </tbody>
-                </table>
-              </div>
+                            link <ExternalLink size={11} />
+                          </a>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td
+                        title={
+                          v.total_cost
+                            ? `${formatINR(v.total_cost)} total · ${formatINR(v.amount_paid || 0)} paid · ${formatINR(Math.max(vRemaining, 0))} left`
+                            : undefined
+                        }
+                      >
+                        {v.total_cost ? (
+                          <>
+                            <span
+                              className="status-pill"
+                              style={{
+                                background: paymentBg(vStatus),
+                                color: paymentFg(vStatus),
+                              }}
+                            >
+                              {vStatus}
+                            </span>
+                            <span className="cell-note">
+                              {formatINR(v.amount_paid || 0)} of {formatINR(v.total_cost)} · {formatINR(Math.max(vRemaining, 0))} left
+                            </span>
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td title={v.notes || undefined}>{v.notes || "—"}</td>
+                      <td>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            className="btn-anim"
+                            style={{ ...btnGhost, padding: 5 }}
+                            onClick={() => startEditVendor(v)}
+                            aria-label={`Edit ${v.name}`}
+                            title="Edit vendor"
+                          >
+                            <Pencil size={13} />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {vendors.length === 0 && (
+                  <tr>
+                    <td className="cell-detail" colSpan={VENDOR_COLUMNS.length}>
+                      No vendors yet — add your first Airbnb host, wedding hall, or caterer above.
+                    </td>
+                  </tr>
+                )}
+                {vendors.length > 0 && filteredVendors.length === 0 && <NoMatches colSpan={VENDOR_COLUMNS.length} query={vendorQuery} />}
+              </DataTable>
               <Pager page={pagedVendors.page} totalPages={pagedVendors.totalPages} totalItems={pagedVendors.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedVendors.setPage} />
             </div>
 
@@ -5997,200 +5982,193 @@ export default function Home() {
                   onClear={() => setSelectedBookingIds(new Set())}
                 />
               </div>
-              <div className="table-box" tabIndex={0} role="region" aria-label="Accommodation bookings">
-                <table className="data-table" style={{ width: bookingCols.total, minWidth: "100%" }}>
-                  <ColGroup columns={bookingColumns} widths={bookingCols.widths} />
-                  <thead>
-                    <ResizableHeadRow
-                      columns={bookingColumns}
-                      cols={bookingCols}
-                      pinned={bookingSelectMode ? { select: 0, hotel: bookingCols.widths.select } : { hotel: 0 }}
-                      special={{
-                        select: (
+              <DataTable
+                label="Accommodation bookings"
+                columns={bookingColumns}
+                cols={bookingCols}
+                pinned={bookingSelectMode ? { select: 0, hotel: bookingCols.widths.select } : { hotel: 0 }}
+                special={{
+                  select: (
+                    <input
+                      className="checkbox-input"
+                      type="checkbox"
+                      aria-label="Select every booking on this page"
+                      checked={filteredBookings.length > 0 && selectedBookingIds.size === filteredBookings.length}
+                      onChange={toggleAllBookingsSelect}
+                    />
+                  ),
+                }}
+              >
+                {pagedBookings.pageItems.map((b) => {
+                  const bAssignments = assignmentsByBooking[b.id] || [];
+                  const legacyGuestAssignments = bAssignments.filter((a) => a.slot_number === null || a.slot_number === undefined);
+                  const vendor = vendorById[b.vendor_id || ""];
+                  const nights = dateRangeISO(b.start_date, b.end_date);
+                  const hotel = hotelById[b.hotel_id];
+                  const filled = roomsInUse(b.id);
+                  const isFull = b.rooms_booked > 0 && filled >= b.rooms_booked;
+                  return (
+                    <tr key={b.id} className="table-row">
+                      {bookingSelectMode && (
+                        <td className="sticky-col cell-check" style={stickyColStyle(0)}>
                           <input
                             className="checkbox-input"
                             type="checkbox"
-                            aria-label="Select every booking on this page"
-                            checked={filteredBookings.length > 0 && selectedBookingIds.size === filteredBookings.length}
-                            onChange={toggleAllBookingsSelect}
+                            aria-label={`Select the booking at ${hotel?.name || "this hotel"}`}
+                            checked={selectedBookingIds.has(b.id)}
+                            onChange={() => toggleBookingSelect(b.id)}
                           />
-                        ),
-                      }}
-                    />
-                  </thead>
-                  <tbody>
-                    {pagedBookings.pageItems.map((b) => {
-                      const bAssignments = assignmentsByBooking[b.id] || [];
-                      const legacyGuestAssignments = bAssignments.filter((a) => a.slot_number === null || a.slot_number === undefined);
-                      const vendor = vendorById[b.vendor_id || ""];
-                      const nights = dateRangeISO(b.start_date, b.end_date);
-                      const hotel = hotelById[b.hotel_id];
-                      const filled = roomsInUse(b.id);
-                      const isFull = b.rooms_booked > 0 && filled >= b.rooms_booked;
-                      return (
-                        <tr key={b.id} className="table-row">
-                          {bookingSelectMode && (
-                            <td className="sticky-col cell-check" style={stickyColStyle(0)}>
-                              <input
-                                className="checkbox-input"
-                                type="checkbox"
-                                aria-label={`Select the booking at ${hotel?.name || "this hotel"}`}
-                                checked={selectedBookingIds.has(b.id)}
-                                onChange={() => toggleBookingSelect(b.id)}
-                              />
-                            </td>
-                          )}
-                          <td
-                            className="sticky-col"
-                            style={stickyColStyle(bookingSelectMode ? bookingCols.widths.select : 0)}
-                            title={[hotel?.name, hotel?.location].filter(Boolean).join(" · ") || undefined}
-                          >
-                            <span className="cell-clip" style={{ fontWeight: 600 }}>{hotel?.name || "—"}</span>
-                            {hotel?.location && (
-                              <span className="cell-clip" style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>{hotel.location}</span>
-                            )}
-                          </td>
-                          <td>
-                            {b.start_date === b.end_date
-                              ? b.start_date
-                              : `${b.start_date} → ${b.end_date} (${nights.length} nights)`}
-                          </td>
-                          <td title={`${b.rooms_booked} rooms, ${bookingCapacity(b)} bed${bookingCapacity(b) === 1 ? "" : "s"} each`}>
-                            {b.rooms_booked}
-                            <span className="cell-note">
-                              × {bookingCapacity(b)} bed{bookingCapacity(b) === 1 ? "" : "s"}
+                        </td>
+                      )}
+                      <td
+                        className="sticky-col"
+                        style={stickyColStyle(bookingSelectMode ? bookingCols.widths.select : 0)}
+                        title={[hotel?.name, hotel?.location].filter(Boolean).join(" · ") || undefined}
+                      >
+                        <span className="cell-clip" style={{ fontWeight: 600 }}>{hotel?.name || "—"}</span>
+                        {hotel?.location && (
+                          <span className="cell-clip" style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>{hotel.location}</span>
+                        )}
+                      </td>
+                      <td>
+                        {b.start_date === b.end_date
+                          ? b.start_date
+                          : `${b.start_date} → ${b.end_date} (${nights.length} nights)`}
+                      </td>
+                      <td title={`${b.rooms_booked} rooms, ${bookingCapacity(b)} bed${bookingCapacity(b) === 1 ? "" : "s"} each`}>
+                        {b.rooms_booked}
+                        <span className="cell-note">
+                          × {bookingCapacity(b)} bed{bookingCapacity(b) === 1 ? "" : "s"}
+                        </span>
+                      </td>
+                      <td
+                        title={
+                          vendor
+                            ? [
+                                `${vendor.name}${vendor.platform ? ` (${vendor.platform})` : ""}`,
+                                [vendor.contact_name, vendor.contact_phone].filter(Boolean).join(" · "),
+                              ]
+                                .filter(Boolean)
+                                .join("\n")
+                            : undefined
+                        }
+                      >
+                        {vendor ? (
+                          <>
+                            <span className="cell-clip">
+                              {vendor.name}
+                              {vendor.platform ? ` (${vendor.platform})` : ""}
                             </span>
-                          </td>
-                          <td
-                            title={
-                              vendor
-                                ? [
-                                    `${vendor.name}${vendor.platform ? ` (${vendor.platform})` : ""}`,
-                                    [vendor.contact_name, vendor.contact_phone].filter(Boolean).join(" · "),
-                                  ]
-                                    .filter(Boolean)
-                                    .join("\n")
-                                : undefined
-                            }
-                          >
-                            {vendor ? (
-                              <>
-                                <span className="cell-clip">
-                                  {vendor.name}
-                                  {vendor.platform ? ` (${vendor.platform})` : ""}
-                                </span>
-                                {vendor.booking_link && (
-                                  <a
-                                    href={vendor.booking_link}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11.5 }}
-                                  >
-                                    check status <ExternalLink size={11} />
-                                  </a>
-                                )}
-                              </>
-                            ) : (
-                              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                                <span
-                                  className="status-pill"
-                                  style={{
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    gap: 4,
-                                    background: "var(--color-warning-bg)",
-                                    color: "var(--color-warning-fg)",
-                                  }}
-                                >
-                                  <AlertCircle size={11} /> vendor needed
-                                </span>
-                                {canEdit && (
-                                  <button
-                                    type="button"
-                                    className="btn-anim"
-                                    style={{ ...btnGhost, padding: "4px 8px", fontSize: 11.5 }}
-                                    disabled={linkingVendorFor !== null}
-                                    onClick={() => linkVendor(b)}
-                                    title="Create an accommodation vendor from this hotel's name and link it"
-                                  >
-                                    {linkingVendorFor === b.id ? <Loader2 size={11} className="spin" /> : <Link2 size={11} />}
-                                    Link vendor
-                                  </button>
-                                )}
-                              </div>
+                            {vendor.booking_link && (
+                              <a
+                                href={vendor.booking_link}
+                                target="_blank"
+                                rel="noreferrer"
+                                style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11.5 }}
+                              >
+                                check status <ExternalLink size={11} />
+                              </a>
                             )}
-                          </td>
-                          <td
-                            title={
-                              legacyGuestAssignments.length > 0
-                                ? `+${legacyGuestAssignments.length} individual guest assignment${legacyGuestAssignments.length === 1 ? "" : "s"}`
-                                : undefined
-                            }
-                          >
+                          </>
+                        ) : (
+                          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                             <span
                               className="status-pill"
                               style={{
-                                fontWeight: isFull ? 700 : 400,
-                                background: isFull ? "var(--color-success-bg)" : b.rooms_booked > 0 ? "var(--color-warning-bg)" : "var(--color-surface-alt)",
-                                color: isFull ? "var(--color-success-fg)" : b.rooms_booked > 0 ? "var(--color-warning-fg)" : "var(--color-text-faint)",
                                 display: "inline-flex",
                                 alignItems: "center",
                                 gap: 4,
+                                background: "var(--color-warning-bg)",
+                                color: "var(--color-warning-fg)",
                               }}
                             >
-                              {isFull && <CheckCircle2 size={12} />}
-                              {filled}/{b.rooms_booked} {isFull ? "· Full" : ""}
+                              <AlertCircle size={11} /> vendor needed
                             </span>
-                            {legacyGuestAssignments.length > 0 && (
-                              <span className="cell-note">+{legacyGuestAssignments.length} individual</span>
-                            )}
-                          </td>
-                          <td>
-                            <div style={{ display: "flex", gap: 6 }}>
-                              {canEdit && (
-                                <button
-                                  type="button"
-                                  className="btn-anim"
-                                  style={{ ...btnGhost, padding: "5px 8px" }}
-                                  onClick={() => startEdit(b)}
-                                  title="Edit booking"
-                                  aria-label={`Edit the booking at ${hotel?.name || "this hotel"}`}
-                                >
-                                  <Pencil size={13} />
-                                </button>
-                              )}
+                            {canEdit && (
                               <button
                                 type="button"
                                 className="btn-anim"
-                                style={{ ...btn, padding: "5px 10px", fontSize: 12.5 }}
-                                onClick={() => {
-                                  setTab("rooms");
-                                  setRoomView("map");
-                                  setRoomNight(null);
-                                  setRoomQuery(hotel?.name || "");
-                                }}
-                                title="Open this booking's room map"
+                                style={{ ...btnGhost, padding: "4px 8px", fontSize: 11.5 }}
+                                disabled={linkingVendorFor !== null}
+                                onClick={() => linkVendor(b)}
+                                title="Create an accommodation vendor from this hotel's name and link it"
                               >
-                                <DoorOpen size={13} /> Rooms
+                                {linkingVendorFor === b.id ? <Loader2 size={11} className="spin" /> : <Link2 size={11} />}
+                                Link vendor
                               </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                    {bookings.length === 0 && (
-                      <tr>
-                        <td className="cell-detail" colSpan={bookingColumns.length}>
-                          No bookings yet — add your first hotel booking above.
-                        </td>
-                      </tr>
-                    )}
-                    {bookings.length > 0 && filteredBookings.length === 0 && (
-                      <NoMatches colSpan={bookingColumns.length} query={bookingQuery} />
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td
+                        title={
+                          legacyGuestAssignments.length > 0
+                            ? `+${legacyGuestAssignments.length} individual guest assignment${legacyGuestAssignments.length === 1 ? "" : "s"}`
+                            : undefined
+                        }
+                      >
+                        <span
+                          className="status-pill"
+                          style={{
+                            fontWeight: isFull ? 700 : 400,
+                            background: isFull ? "var(--color-success-bg)" : b.rooms_booked > 0 ? "var(--color-warning-bg)" : "var(--color-surface-alt)",
+                            color: isFull ? "var(--color-success-fg)" : b.rooms_booked > 0 ? "var(--color-warning-fg)" : "var(--color-text-faint)",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                          }}
+                        >
+                          {isFull && <CheckCircle2 size={12} />}
+                          {filled}/{b.rooms_booked} {isFull ? "· Full" : ""}
+                        </span>
+                        {legacyGuestAssignments.length > 0 && (
+                          <span className="cell-note">+{legacyGuestAssignments.length} individual</span>
+                        )}
+                      </td>
+                      <td>
+                        <div style={{ display: "flex", gap: 6 }}>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              className="btn-anim"
+                              style={{ ...btnGhost, padding: "5px 8px" }}
+                              onClick={() => startEdit(b)}
+                              title="Edit booking"
+                              aria-label={`Edit the booking at ${hotel?.name || "this hotel"}`}
+                            >
+                              <Pencil size={13} />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn-anim"
+                            style={{ ...btn, padding: "5px 10px", fontSize: 12.5 }}
+                            onClick={() => {
+                              setTab("rooms");
+                              setRoomView("map");
+                              setRoomNight(null);
+                              setRoomQuery(hotel?.name || "");
+                            }}
+                            title="Open this booking's room map"
+                          >
+                            <DoorOpen size={13} /> Rooms
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {bookings.length === 0 && (
+                  <tr>
+                    <td className="cell-detail" colSpan={bookingColumns.length}>
+                      No bookings yet — add your first hotel booking above.
+                    </td>
+                  </tr>
+                )}
+                {bookings.length > 0 && filteredBookings.length === 0 && (
+                  <NoMatches colSpan={bookingColumns.length} query={bookingQuery} />
+                )}
+              </DataTable>
               <Pager page={pagedBookings.page} totalPages={pagedBookings.totalPages} totalItems={pagedBookings.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedBookings.setPage} />
             </CollapsibleSection>
 
@@ -6202,97 +6180,86 @@ export default function Home() {
             >
               <div style={{ display: "flex", justifyContent: "flex-end", flexWrap: "wrap", gap: 10 }}>
                 <SearchInput value={hotelQuery} onChange={setHotelQuery} placeholder="Search hotels…" width={200} />
+                <ResetColumnsButton onReset={hotelCols.reset} />
               </div>
-              <div className="scroll-x" style={{ marginTop: 14 }}>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 560 }}>
-                  <thead>
-                    <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
-                      <th style={th}>Hotel</th>
-                      <th style={th}>Location / address</th>
-                      <th style={th}>Map</th>
-                      <th style={th}>Contact</th>
-                      <th style={th}></th>
+              <DataTable label="Hotels" columns={HOTEL_COLUMNS} cols={hotelCols} pinned={{ hotel: 0 }}>
+                {filteredHotels.map((h) => {
+                  const draft = hotelLocationEdits[h.id];
+                  const value = draft === undefined ? h.location || "" : draft;
+                  const dirty = draft !== undefined && draft !== (h.location || "");
+                  return (
+                    <tr key={h.id} className="table-row">
+                      <td className="sticky-col" style={stickyColStyle(0)} title={h.name}>
+                        <span style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                          <Avatar name={h.name} seed={"hotel:" + h.name} size={24} />
+                          <span className="cell-clip" style={{ fontWeight: 600 }}>{h.name}</span>
+                        </span>
+                      </td>
+                      <td title={value || undefined}>
+                        {canEdit ? (
+                          <input
+                            style={{ ...input, width: "100%", padding: "5px 8px" }}
+                            aria-label={`Location for ${h.name}`}
+                            placeholder="address / area / map link"
+                            value={value}
+                            onChange={(e) => setHotelLocationEdits((prev) => ({ ...prev, [h.id]: e.target.value }))}
+                          />
+                        ) : (
+                          <span>{value || "—"}</span>
+                        )}
+                      </td>
+                      <td>
+                        {value.trim() ? (
+                          <a
+                            href={mapsUrl(value)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn-anim"
+                            style={{ ...btnGhost, padding: "5px 10px", fontSize: 12, textDecoration: "none" }}
+                            title="Open on Google Maps"
+                          >
+                            <Navigation size={12} /> Open
+                          </a>
+                        ) : (
+                          <span style={{ color: "var(--color-text-faint)" }}>—</span>
+                        )}
+                      </td>
+                      <td title={[h.contact_name, h.contact_phone].filter(Boolean).join(" · ") || undefined}>
+                        {h.contact_name || h.contact_phone ? (
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                            <Phone size={12} color="var(--color-text-faint)" />
+                            {[h.contact_name, h.contact_phone].filter(Boolean).join(" · ")}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td>
+                        {dirty && (
+                          <button
+                            type="button"
+                            className="btn-anim"
+                            style={{ ...btn, padding: "5px 10px", fontSize: 12.5 }}
+                            disabled={savingHotelId === h.id}
+                            onClick={() => saveHotelLocation(h.id)}
+                          >
+                            {savingHotelId === h.id ? <Loader2 size={13} className="spin" /> : <CheckCircle2 size={13} />}
+                            Save
+                          </button>
+                        )}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {filteredHotels.map((h) => {
-                      const draft = hotelLocationEdits[h.id];
-                      const value = draft === undefined ? h.location || "" : draft;
-                      const dirty = draft !== undefined && draft !== (h.location || "");
-                      return (
-                        <tr key={h.id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                          <td style={td}>
-                            <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-                              <Avatar name={h.name} seed={"hotel:" + h.name} size={26} />
-                              {h.name}
-                            </span>
-                          </td>
-                          <td style={td}>
-                            {canEdit ? (
-                              <input
-                                style={{ ...input, minWidth: 260 }}
-                                aria-label={`Location for ${h.name}`}
-                                placeholder="address / area / map link"
-                                value={value}
-                                onChange={(e) => setHotelLocationEdits((prev) => ({ ...prev, [h.id]: e.target.value }))}
-                              />
-                            ) : (
-                              <span>{value || "—"}</span>
-                            )}
-                          </td>
-                          <td style={td}>
-                            {value.trim() ? (
-                              <a
-                                href={mapsUrl(value)}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="btn-anim"
-                                style={{ ...btnGhost, padding: "5px 10px", fontSize: 12, textDecoration: "none" }}
-                                title="Open on Google Maps"
-                              >
-                                <Navigation size={12} /> Open
-                              </a>
-                            ) : (
-                              <span style={{ color: "var(--color-text-faint)" }}>—</span>
-                            )}
-                          </td>
-                          <td style={td}>
-                            {h.contact_name || h.contact_phone ? (
-                              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                                <Phone size={12} color="var(--color-text-faint)" />
-                                {[h.contact_name, h.contact_phone].filter(Boolean).join(" · ")}
-                              </span>
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td style={td}>
-                            {dirty && (
-                              <button
-                                className="btn-anim"
-                                style={btn}
-                                disabled={savingHotelId === h.id}
-                                onClick={() => saveHotelLocation(h.id)}
-                              >
-                                {savingHotelId === h.id ? <Loader2 size={13} className="spin" /> : <CheckCircle2 size={13} />}
-                                Save
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                    {hotels.length === 0 && (
-                      <tr>
-                        <td style={td} colSpan={5}>
-                          No hotels yet — a hotel is created the first time you add a booking above.
-                        </td>
-                      </tr>
-                    )}
-                    {hotels.length > 0 && filteredHotels.length === 0 && <NoMatches colSpan={5} query={hotelQuery} />}
-                  </tbody>
-                </table>
-              </div>
+                  );
+                })}
+                {hotels.length === 0 && (
+                  <tr>
+                    <td className="cell-detail" colSpan={HOTEL_COLUMNS.length}>
+                      No hotels yet — a hotel is created the first time you add a booking above.
+                    </td>
+                  </tr>
+                )}
+                {hotels.length > 0 && filteredHotels.length === 0 && <NoMatches colSpan={HOTEL_COLUMNS.length} query={hotelQuery} />}
+              </DataTable>
             </CollapsibleSection>
           </div>
         )}
@@ -6327,7 +6294,7 @@ export default function Home() {
             event={activeEvent}
             role={role}
             currentUserId={session.user.id}
-            renderAvatar={(name, email) => <Avatar name={name} seed={email} email={email} size={34} />}
+            renderAvatar={(name, email) => <Avatar name={name} seed={email} email={email} size={28} />}
             onChanged={refreshEvents}
             onLeft={async () => {
               setActiveEventId(null);
