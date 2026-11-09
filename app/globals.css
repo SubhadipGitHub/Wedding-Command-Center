@@ -906,10 +906,12 @@ table {
     display: none !important;
   }
 }
-/* A short laptop screen: eleven tabs plus the footer stop fitting, so the
-   whole rail scrolls. Tooltips would be clipped by that, so it is only done
-   when it has to be. */
-@media (max-height: 680px) {
+/* A short screen: in the icon rail, eleven tabs plus the footer stop fitting
+   below ~830px, so the whole rail scrolls. Tooltips would be clipped by that,
+   so it is only done when it has to be. The wide sidebar never gets here: its
+   tab list scrolls on its own (see .rail-nav), so the rail itself never
+   overflows. */
+@media (max-height: 860px) {
   .app-rail {
     overflow-y: auto;
     scrollbar-width: none;
@@ -917,6 +919,7 @@ table {
 }
 
 .rail-brand {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -940,6 +943,7 @@ table {
 
 .rail-event {
   position: relative;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -993,6 +997,18 @@ table {
   flex: 1;
   min-height: 0;
 }
+/* The wide sidebar: when the tabs outgrow the space, the list scrolls inside
+   itself and the footer stays put below it. Not in the icon rail, whose
+   tooltips hang outside the list and would be clipped by an overflow. */
+@container rail (min-width: 121px) {
+  .rail-nav {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    margin-right: -6px;
+    padding-right: 6px;
+  }
+}
 .rail-item {
   position: relative;
   display: flex;
@@ -1035,6 +1051,7 @@ table {
 }
 
 .rail-footer {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1120,6 +1137,11 @@ table {
   .rail-nav,
   .rail-footer {
     align-items: center;
+  }
+  /* Never squeezed under its own icons: if they do not fit, the rail as a
+     whole scrolls instead (the max-height media query above). */
+  .rail-nav {
+    flex: 1 0 auto;
   }
   .rail-item {
     width: 44px;
@@ -1594,10 +1616,13 @@ table {
   }
 }
 
-/* Nothing should ever push the page sideways. */
+/* Nothing should ever push the page sideways. `clip`, not `hidden`: with
+   `hidden` on both html and body, body becomes a scroll container that never
+   scrolls, and every `position: sticky` under it (the rail, the top bar)
+   sticks to that instead of the window — so they scrolled away with the page. */
 html,
 body {
-  overflow-x: hidden;
+  overflow-x: clip;
   max-width: 100%;
 }
 img,
