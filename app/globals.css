@@ -1254,6 +1254,14 @@ table {
 .kpi-chip-sub {
   color: var(--color-text-faint);
 }
+/* Below a wide laptop the strip runs out of room before the search box does.
+   The second reading ("11 empty") is the first thing to go. It is still in
+   each chip's tooltip. */
+@media (max-width: 1279px) {
+  .kpi-chip-sub {
+    display: none;
+  }
+}
 .topbar-actions {
   display: flex;
   align-items: center;
@@ -1350,19 +1358,17 @@ table {
   }
 }
 
-/* ---- the page heading: a title, the event under it, and the (i) -----------
+/* ---- the page heading: a title, the event under it, and About -------------
    No gradient band: the title sits on the page, as in any dashboard, and the
-   colour is saved for the one action that matters on the screen. The line
-   saying what the tab is for is an orientation line — worth its room the
-   first time, none of it on the twentieth visit — so on a phone it folds
-   behind the (i). The base rule comes first: a `display: none` declared after
-   the media query would win over it and the button would never appear. */
+   colour is saved for the one action that matters on the screen. What the tab
+   is for is worth its room the first time and none of it on the twentieth
+   visit, so it is in the About panel, not under the title. */
 .page-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin: 4px 0 22px;
+  margin: 4px 0 14px;
 }
 .page-head-text {
   min-width: 0;
@@ -1396,27 +1402,29 @@ table {
   font-weight: 600;
   white-space: nowrap;
 }
-.page-hero-help {
-  margin: 8px 0 0;
-  max-width: 640px;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--color-text-faint);
-}
-.page-hero-info {
-  display: none;
+/* "About": what the page is for and how its numbers are counted, in a side
+   panel. It replaced the paragraph that used to sit under every title. */
+.page-about-btn {
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
+  gap: 6px;
   flex-shrink: 0;
-  border-radius: 50%;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--color-border);
   background: var(--color-surface);
   color: var(--color-text-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
 }
-.page-hero-info[aria-expanded="true"] {
+.page-about-btn:hover {
+  color: var(--color-text);
+  border-color: var(--color-text-faint);
+}
+.page-about-btn[aria-expanded="true"] {
   color: var(--color-primary);
   border-color: var(--color-primary);
 }
@@ -1545,14 +1553,15 @@ table {
   .page-sub-event {
     display: none;
   }
-  .page-hero-help {
+  /* Icon only on a phone: the title needs the width. */
+  .page-about-btn {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    justify-content: center;
+  }
+  .page-about-label {
     display: none;
-  }
-  .page-hero-help.open {
-    display: block;
-  }
-  .page-hero-info {
-    display: inline-flex;
   }
 
   /* Floating, and inset from the edges, so it reads as a control rather than
@@ -1648,7 +1657,7 @@ video {
    The base rule comes first — a `display: none` declared after the media
    query would win over it and the button would never appear. */
 .section-header-info {
-  display: none;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 24px;
@@ -1663,68 +1672,14 @@ video {
 .section-header-info[aria-expanded="true"] {
   color: var(--color-primary);
 }
-@media (max-width: 640px) {
-  .section-header-info {
-    display: inline-flex;
-  }
-  .section-header-help {
-    display: none;
-  }
-  .section-header-help.open {
-    display: block;
-  }
-}
-
-/* ---- the heading over a row of tiles ----------------------------------------
-   Title, the caveat that stops the numbers being read wrong, and whatever
-   switches how they're counted. On a phone the caveat folds behind the (i):
-   see the note in StatBand for why. */
-.stat-band {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 8px;
-}
-.stat-band-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-  color: var(--color-text-muted);
-}
-.stat-band-title svg {
-  color: var(--color-primary);
-  flex-shrink: 0;
-}
-.stat-band-note {
-  font-size: 12px;
-  color: var(--color-text-faint);
-  flex: 1;
-  min-width: 220px;
-}
-.stat-band-info {
+/* Folded at every width, not only on a phone. On a laptop these paragraphs
+   cost a card three or four lines each before its table or map started, and
+   every one of them is also in the page's About panel. */
+.section-header-help {
   display: none;
-  align-items: center;
-  justify-content: center;
-  /* 24px square: a 13px glyph is a thumb-sized target only if it is padded
-     out to one. */
-  min-width: 24px;
-  min-height: 24px;
-  padding: 0;
-  border: none;
-  border-radius: 999px;
-  background: none;
-  color: var(--color-text-faint);
-  cursor: pointer;
-  /* Centred against the title rather than hanging off its baseline. */
-  align-self: center;
 }
-.stat-band-info[aria-expanded="true"] {
-  color: var(--color-primary);
+.section-header-help.open {
+  display: block;
 }
 
 /* ---- one tile: what it counts beside its glyph, then the number, large ----
@@ -1830,19 +1785,6 @@ video {
    everything under it gets out of its way, and the icon carries what the
    label no longer has the width to say. */
 @media (max-width: 640px) {
-  .stat-band-note {
-    display: none;
-  }
-  .stat-band-note.open {
-    display: block;
-    flex-basis: 100%;
-    min-width: 0;
-    margin-top: 2px;
-    line-height: 1.5;
-  }
-  .stat-band-info {
-    display: inline-flex;
-  }
   .stat-tile-head {
     gap: 7px;
   }
@@ -1862,6 +1804,409 @@ video {
   .stat-tile-sub {
     font-size: 10.5px;
   }
+}
+
+/* ---- several numbers in one card (KpiGroup) ---------------------------------
+   One card per group of related numbers, the numbers split by hairlines. The
+   hairline is each segment's own top-left shadow. The row clips its overflow,
+   so the first column's left edge and the first row's top edge disappear, and
+   the lines are right however the segments wrap. The column counts come in
+   as --kpi-n, --kpi-n-md and --kpi-n-sm from KpiGroup, and the container query
+   picks between them by the card's own width, not the screen's. */
+.kpi-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 660px), 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.kpi-group {
+  container-type: inline-size;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+  overflow: hidden;
+}
+.kpi-group {
+  margin-bottom: 16px;
+}
+.kpi-groups > .kpi-group {
+  margin: 0;
+}
+.kpi-group-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 10px 14px 6px;
+  min-height: 40px;
+}
+.kpi-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.kpi-group-title svg {
+  color: var(--color-primary);
+  flex-shrink: 0;
+}
+.kpi-group-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: var(--color-text-faint);
+  cursor: pointer;
+}
+.kpi-group-info[aria-expanded="true"] {
+  color: var(--color-primary);
+}
+.kpi-group-action {
+  margin-left: auto;
+}
+.kpi-group-note {
+  display: none;
+  flex-basis: 100%;
+  margin: 2px 0 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+.kpi-group-note.open {
+  display: block;
+}
+.kpi-group-row {
+  display: grid;
+  grid-template-columns: repeat(var(--kpi-n, 4), minmax(0, 1fr));
+  overflow: hidden;
+  border-top: 1px solid var(--color-border);
+}
+.kpi-seg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 14px 12px;
+  box-shadow: -1px -1px 0 0 var(--color-border);
+  background: var(--color-surface);
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  border: none;
+  border-radius: 0;
+}
+.kpi-seg--button {
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+.kpi-seg--button:hover {
+  background: var(--color-nav-hover, var(--color-surface-alt));
+}
+.kpi-seg--button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -3px;
+}
+.kpi-seg.is-active {
+  background: var(--color-accent-light);
+  box-shadow:
+    -1px -1px 0 0 var(--color-border),
+    inset 0 0 0 2px var(--color-primary);
+}
+.kpi-seg-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.kpi-seg-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+.kpi-seg-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  line-height: 1.25;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kpi-seg-figure {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.kpi-seg-value {
+  font-family: var(--font-heading);
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.kpi-seg-sub {
+  font-size: 11.5px;
+  color: var(--color-text-faint);
+  line-height: 1.3;
+  min-width: 0;
+}
+.kpi-group-footer {
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--color-border);
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+@container (max-width: 719px) {
+  .kpi-group-row {
+    grid-template-columns: repeat(var(--kpi-n-md, 3), minmax(0, 1fr));
+  }
+}
+@container (max-width: 439px) {
+  .kpi-group-row {
+    grid-template-columns: repeat(var(--kpi-n-sm, 2), minmax(0, 1fr));
+  }
+  .kpi-seg {
+    padding: 8px 10px 10px;
+  }
+  .kpi-seg-icon {
+    width: 18px;
+    height: 18px;
+  }
+  .kpi-seg-label {
+    font-size: 11px;
+    white-space: normal;
+  }
+  .kpi-seg-value {
+    font-size: 19px;
+  }
+  .kpi-seg-figure {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+  }
+  .kpi-seg-sub {
+    max-width: 100%;
+    font-size: 10.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .kpi-group-action .view-toggle-btn {
+    padding: 4px 9px;
+  }
+}
+
+/* ---- tables with a fixed box and columns you can drag -----------------------
+   The Guests and Vendors tables. The box has a height of its own, so the page
+   stays the same length whatever the row count. The table scrolls inside it
+   both ways, its header stays put, and each column is as wide as its
+   <colgroup> says. Those widths come from useColumnWidths, and a cell that
+   does not fit is cut off with an ellipsis instead of pushing the row taller.
+   --table-box-offset is how much of the viewport the page above and below
+   the box takes. */
+.table-box {
+  position: relative;
+  width: 100%;
+  max-height: clamp(320px, calc(100dvh - var(--table-box-offset, 240px)), 780px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  margin-top: 10px;
+}
+.data-table {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+.data-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--color-surface-alt);
+  border-bottom: 1px solid var(--color-border);
+  padding: 8px 10px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.deck-scope .app-main .data-table thead th {
+  border-radius: 0;
+}
+.data-table tbody td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-surface-alt);
+  vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A cell that holds controls or chips may wrap onto a second line rather than
+   hide them. */
+.data-table td.cell-wrap {
+  white-space: normal;
+}
+/* An icon beside text in a clipped cell would otherwise be the first thing
+   flexbox shrinks, down to a sliver. */
+.data-table svg {
+  flex-shrink: 0;
+}
+.data-table .cell-check {
+  padding-left: 12px;
+  padding-right: 0;
+  text-overflow: clip;
+}
+.data-table td.cell-detail {
+  white-space: normal;
+  overflow: visible;
+}
+.data-table .cell-clip {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.resizable-th {
+  position: relative;
+}
+.th-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.col-resizer {
+  position: absolute;
+  top: 0;
+  right: -1px;
+  width: 12px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 3;
+}
+.col-resizer::after {
+  content: "";
+  position: absolute;
+  top: 25%;
+  right: 5px;
+  width: 2px;
+  height: 50%;
+  border-radius: 2px;
+  background: var(--color-border);
+  transition: background 120ms ease;
+}
+.col-resizer:hover::after,
+.col-resizer:focus-visible::after,
+.is-col-resizing .col-resizer::after {
+  background: var(--color-primary);
+}
+.col-resizer:focus-visible {
+  outline: none;
+}
+/* A pinned column needs a fill of its own, or the cells scrolling under it
+   show through. On a hovered row it lays the row's tint over that fill. */
+.data-table .sticky-col {
+  background: var(--color-surface);
+}
+.data-table .table-row:hover .sticky-col {
+  background: linear-gradient(var(--color-nav-hover), var(--color-nav-hover)), var(--color-surface);
+}
+.data-table td.sticky-col {
+  box-shadow: inset -1px 0 0 var(--color-surface-alt);
+}
+/* The second reading of a cell, on the same line as the first. */
+.cell-note {
+  margin-left: 6px;
+  font-size: 11.5px;
+  color: var(--color-text-faint);
+}
+.cell-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 10px;
+  font-size: 12px;
+}
+/* A full-width row inside a wide table (the assign form): pinned to the
+   visible part of the box rather than spread across all the columns. */
+.cell-detail-inner {
+  position: sticky;
+  left: 12px;
+  max-width: min(960px, calc(100vw - 64px));
+}
+@media (pointer: coarse) {
+  .col-resizer {
+    width: 22px;
+    right: -6px;
+  }
+  .col-resizer::after {
+    right: 10px;
+  }
+}
+body.is-col-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+@media (max-width: 640px) {
+  .table-box {
+    max-height: clamp(320px, calc(100dvh - 200px), 640px);
+  }
+}
+
+/* ---- the About panel's text ---- */
+.about-panel {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--color-text);
+}
+.about-intro {
+  margin: 0 0 16px;
+  font-size: 14.5px;
+  color: var(--color-text);
+}
+.about-section {
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 1px solid var(--color-border);
+}
+.about-section h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.about-section p {
+  margin: 0 0 8px;
+  color: var(--color-text-muted);
+}
+.about-section p:last-child {
+  margin-bottom: 0;
 }
 
 /* ---- modals: centered dialog on desktop, bottom sheet on mobile ---- */
@@ -1914,6 +2259,40 @@ video {
   align-items: center;
   margin-top: 16px;
   flex-wrap: wrap;
+}
+/* The side panel (Modal side): full height against the right edge, for
+   reading beside the page rather than filling in a form over it. Above 640px
+   only. On a phone it is the same bottom sheet as every other dialog. */
+@media (min-width: 641px) {
+  .modal-overlay--side {
+    justify-content: flex-end;
+    align-items: stretch;
+    padding: 0;
+  }
+  .modal-panel--side {
+    max-height: none;
+    height: 100%;
+    border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+    animation: about-slide-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .modal-panel--side .modal-header {
+    border-radius: var(--radius-lg) 0 0 0;
+  }
+}
+@keyframes about-slide-in {
+  from {
+    transform: translateX(32px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal-panel--side {
+    animation: none;
+  }
 }
 @media (max-width: 640px) {
   .modal-overlay {
@@ -2703,7 +3082,7 @@ video {
   background: var(--color-surface-alt);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  margin-bottom: 22px;
+  margin-bottom: 14px;
   flex-wrap: wrap;
 }
 .subtab-btn {

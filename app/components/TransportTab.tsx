@@ -21,7 +21,9 @@ import {
   NoMatches,
   Pager,
   SearchInput,
+  KpiGroup,
   SectionHeader,
+  Tile,
   usePagedList,
 } from "./ui";
 import { LiveStatus } from "./StateViews";
@@ -71,7 +73,9 @@ import PlannedRideDialog, { type PlannerPrefill } from "./transport/PlannedRideD
 import FleetTimeline from "./transport/FleetTimeline";
 import { RIDE_KIND_ICON, RIDE_KIND_TONE } from "./transport/rideKind";
 import {
+  Activity,
   AlertCircle,
+  AlertTriangle,
   CalendarClock,
   CalendarRange,
   Car,
@@ -96,6 +100,7 @@ import {
   ShieldCheck,
   Trash2,
   Truck,
+  UserCheck,
   UserPlus,
   Users2,
   WifiOff,
@@ -1120,24 +1125,29 @@ export default function TransportTab({
 
   // Not an error and not dismissible: it is the current state of the wedding,
   // and it is the first thing to check when the dispatch queue stays empty.
+  // One line: what is off and where to turn it on. That rides already booked
+  // still run, and that new ones can be raised by hand, is in About Transport.
   const bookingOffNote = !bookingEnabled && (
     <div
+      role="status"
       style={{
-        ...card,
-        marginBottom: 16,
+        border: "1px solid transparent",
+        borderRadius: "var(--radius-md)",
+        padding: "8px 12px",
+        marginBottom: 12,
         background: "var(--color-warning-bg)",
         color: "var(--color-warning-fg)",
         display: "flex",
         gap: 8,
         alignItems: "flex-start",
-        fontSize: 13.5,
+        fontSize: 13,
+        lineHeight: 1.45,
       }}
     >
-      <AlertCircle size={16} style={{ marginTop: 1, flexShrink: 0 }} />
+      <AlertCircle size={15} style={{ marginTop: 1, flexShrink: 0 }} aria-hidden="true" />
       <span>
-        Guests can&apos;t book a cab at the moment — the Travel &amp; cab tab is switched off on their
-        invitation. Turn it back on under <strong>Events → What guests can do</strong>. Everything on
-        this board still works: rides already booked run as normal, and you can raise new ones by hand.
+        Guests can&apos;t book a cab — their Travel &amp; cab tab is off. Turn it on under{" "}
+        <strong>Events → What guests can do</strong>.
       </span>
     </div>
   );
@@ -1147,7 +1157,7 @@ export default function TransportTab({
       {banner}
       {bookingOffNote}
 
-      <div className="subtab-row" style={{ maxWidth: 620 }}>
+      <div className="subtab-row">
         {(
           [
             ["live", "Live"],
@@ -1178,16 +1188,23 @@ export default function TransportTab({
       {/* ---------------- LIVE ---------------- */}
       {sub === "live" && (
         <>
-          <div className="stat-grid stat-grid-4" style={{ marginBottom: 20 }}>
-            {/* On duty is the roster's answer, not the is_active flag: a driver
-                on the fleet but outside their hours cannot be sent a ride, so
-                counting them here was over-promising by exactly the drivers
-                the map then failed to show. */}
-            <Tile label="Drivers on duty" value={onDuty.length} />
-            <Tile label="Trips under way" value={Object.keys(activeRideByDriver).length} />
-            <Tile label="Upcoming trips" value={upcoming.length} />
-            <Tile label="Needs attention" value={needsAttention.length} />
-          </div>
+          {/* On duty is the roster's answer, not the is_active flag: a driver
+              on the fleet but outside their hours cannot be sent a ride, so
+              counting them here was over-promising by exactly the drivers
+              the map then failed to show. */}
+          <KpiGroup icon={Activity} title="Right now">
+            <Tile icon={UserCheck} label="Drivers on duty" value={onDuty.length} tone="success" />
+            <Tile icon={Navigation} label="Trips under way" value={Object.keys(activeRideByDriver).length} />
+            <Tile icon={Clock} label="Upcoming trips" value={upcoming.length} tone="muted" onClick={() => setSub("rides")} title="Open the rides list" />
+            <Tile
+              icon={AlertTriangle}
+              label="Needs attention"
+              value={needsAttention.length}
+              tone={needsAttention.length > 0 ? "danger" : "muted"}
+              onClick={() => setSub("rides")}
+              title="Rides nobody was free for, and drivers asking to start or finish outside a geofence. Opens the rides list."
+            />
+          </KpiGroup>
 
           <div style={{ ...card, marginBottom: 20 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
@@ -2830,17 +2847,6 @@ function markerColor(row: DriverBoardRow): string {
   if (row.ride) return "#1e6b1e";
   if (row.duty === "OFF_SHIFT") return "#c2721f";
   return row.live ? "#8c1c1c" : "#8a7f78";
-}
-
-// Small local copy of the Overview tile, so the transport stats read the same
-// as the rest of the app without exporting yet another primitive.
-function Tile({ label, value }: { label: string; value: number | string }) {
-  return (
-    <div style={{ ...card, padding: 14 }}>
-      <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginBottom: 4 }}>{label}</div>
-      <div style={{ fontSize: 22, fontFamily: "var(--font-heading)" }}>{value}</div>
-    </div>
-  );
 }
 
 // lucide exports Map as a reserved-ish name; alias it once here.

@@ -23,11 +23,16 @@ import {
   Pager,
   SearchInput,
   SectionCount,
+  ColGroup,
+  KpiGroup,
+  KpiGroups,
+  ResizableHeadRow,
   SectionHeader,
-  StatBand,
   Tile,
   usePagedList,
 } from "./components/ui";
+import { AboutPanel } from "./components/AboutPanel";
+import { useColumnWidths, type ColumnSpec } from "../lib/useColumnWidths";
 import {
   ErrorState,
   FormError,
@@ -182,6 +187,7 @@ import {
   BellRing,
   Video,
   Users2,
+  Columns3,
   MoreVertical,
   Download,
   ChevronDown,
@@ -861,6 +867,53 @@ function Avatar({ name, seed, size = 32, email, ring }: { name: string; seed: st
 
 
 
+// The columns of the deck's three big tables. Declared once, so the header,
+// the <colgroup> and every full-width row's colSpan come from the same list
+// and can't drift apart. They had: the Guests table's assign row spanned 11
+// of its 13 columns. Widths are the defaults, before anyone drags them (see
+// useColumnWidths).
+/** Pins a column to the left edge of its table box while the rest scroll
+ *  sideways, so the name stays beside the row being read. */
+function stickyColStyle(left: number): React.CSSProperties {
+  return { position: "sticky", left, zIndex: 1 };
+}
+
+const SELECT_COL: ColumnSpec = { key: "select", label: "Select", width: 40, min: 40, resizable: false };
+const ACTIONS_COL: ColumnSpec = { key: "actions", label: "Actions", width: 52, min: 52, resizable: false };
+const GUEST_COLUMNS: ColumnSpec[] = [
+  { key: "name", label: "Guest", width: 210, min: 140 },
+  { key: "party", label: "Party", width: 150 },
+  { key: "side", label: "Side", width: 76 },
+  { key: "category", label: "Category", width: 100 },
+  { key: "oos", label: "Out of station", width: 84 },
+  { key: "invited", label: "Invited", width: 70 },
+  { key: "rsvp", label: "RSVP", width: 200, min: 96 },
+  { key: "events", label: "Events", width: 170 },
+  { key: "accommodation", label: "Accommodation need", width: 100 },
+  { key: "nights", label: "Needed nights", width: 170 },
+  { key: "room", label: "Room", width: 200 },
+  { key: "plate", label: "Plate", width: 90 },
+];
+const BOOKING_COLUMNS: ColumnSpec[] = [
+  { key: "hotel", label: "Hotel", width: 210, min: 120 },
+  { key: "dates", label: "Dates", width: 220 },
+  { key: "rooms", label: "Rooms", width: 120 },
+  { key: "vendor", label: "Vendor / booking", width: 250 },
+  { key: "filled", label: "Rooms filled", width: 150 },
+  { key: "actions", label: "Actions", width: 150, min: 150, resizable: false },
+];
+const VENDOR_COLUMNS: ColumnSpec[] = [
+  SELECT_COL,
+  { key: "name", label: "Name", width: 200, min: 120 },
+  { key: "category", label: "Category", width: 130 },
+  { key: "platform", label: "Platform", width: 110 },
+  { key: "contact", label: "Contact", width: 150 },
+  { key: "link", label: "Booking link", width: 120 },
+  { key: "money", label: "Cost / paid / remaining", width: 230, min: 140 },
+  { key: "notes", label: "Notes", width: 220 },
+  ACTIONS_COL,
+];
+
 export default function Home() {
   const [session, setSession] = useState<any>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -956,13 +1009,12 @@ export default function Home() {
     oneOf("overview", "calendar", "rooms", "events", "invitation", "messages", "guests", "vendors", "transport", "sharing", "profile", "help")
   );
 
-  // The hero's orientation line, which only a phone folds away (the (i) beside
-  // the countdown). Not remembered and reset on every tab change: it is read
-  // once, for the tab you just landed on, and a hero that stayed expanded
-  // would push the numbers down on the next tab too.
-  const [heroHelpOpen, setHeroHelpOpen] = useState(false);
+  // The About panel: what this tab is for and how its numbers are counted.
+  // It replaced the paragraph under every title. Closed on every tab change,
+  // so it never opens over a tab it isn't about.
+  const [aboutOpen, setAboutOpen] = useState(false);
   useEffect(() => {
-    setHeroHelpOpen(false);
+    setAboutOpen(false);
   }, [tab]);
 
   // The shell. On a laptop the sidebar can fold down to its icon rail, and
@@ -1160,10 +1212,13 @@ export default function Home() {
   // pagedGuests is declared with the tile filter it pages over, further down.
   const pagedBookings = usePagedList(filteredBookings, PAGE_SIZE);
   const pagedVendors = usePagedList(filteredVendors, PAGE_SIZE);
+  const vendorCols = useColumnWidths("vendors", VENDOR_COLUMNS);
 
   // select-mode toggles (Actions menu) — checkboxes/bulk-edit bar only show once armed
   const [guestSelectMode, setGuestSelectMode] = useState(false);
   const [bookingSelectMode, setBookingSelectMode] = useState(false);
+  const bookingColumns = useMemo(() => (bookingSelectMode ? [SELECT_COL, ...BOOKING_COLUMNS] : BOOKING_COLUMNS), [bookingSelectMode]);
+  const bookingCols = useColumnWidths("bookings", bookingColumns);
 
   // booking add/edit modal
   const [bookingModalOpen, setBookingModalOpen] = useState(false);
@@ -2033,6 +2088,11 @@ export default function Home() {
     [filteredGuests, guestFocus, placement]
   );
   const pagedGuests = usePagedList(focusedGuests, PAGE_SIZE);
+  const guestColumns = useMemo(
+    () => (guestSelectMode ? [SELECT_COL, ...GUEST_COLUMNS, ACTIONS_COL] : [...GUEST_COLUMNS, ACTIONS_COL]),
+    [guestSelectMode]
+  );
+  const guestCols = useColumnWidths("guests", guestColumns);
 
   // ---- events: an umbrella event with its ceremonies underneath ----
   // Parents are the events something else points at; leaves are everything
@@ -3693,22 +3753,25 @@ export default function Home() {
                   </span>
                 )}
               </p>
-              <p id="page-hero-help" className={"page-hero-help" + (heroHelpOpen ? " open" : "")}>
-                {activeNav.help}
-              </p>
             </div>
-            {/* Only ever on a phone, where the line under the title is
-                hidden — see .page-hero-info in globals.css. */}
             <button
               type="button"
-              className="page-hero-info btn-anim"
-              aria-expanded={heroHelpOpen}
-              aria-controls="page-hero-help"
-              aria-label={heroHelpOpen ? `Hide what ${activeNav.label} is for` : `What ${activeNav.label} is for`}
-              onClick={() => setHeroHelpOpen((o) => !o)}
+              className="page-about-btn btn-anim"
+              aria-expanded={aboutOpen}
+              aria-haspopup="dialog"
+              aria-label={`About ${activeNav.label}: what it is for and how its numbers are counted`}
+              onClick={() => setAboutOpen(true)}
             >
-              <Info size={15} />
+              <Info size={15} aria-hidden="true" />
+              <span className="page-about-label">About</span>
             </button>
+            <AboutPanel
+              open={aboutOpen}
+              onClose={() => setAboutOpen(false)}
+              tabKey={activeNav.key}
+              label={activeNav.label}
+              intro={activeNav.help}
+            />
           </div>
         )}
 
@@ -3822,7 +3885,15 @@ export default function Home() {
             {/* Shaped like the tab it is standing in for, so nothing jumps when
                 the rows land. The tile counts match each tab's stat band. */}
             <SectionSkeleton
-              tiles={tab === "overview" ? 4 : tab === "guests" ? 6 : tab === "transport" ? 4 : tab === "sharing" ? 0 : 4}
+              groups={
+                tab === "overview"
+                  ? [5, 5, 4, 4]
+                  : tab === "guests"
+                    ? [5, 5, 6]
+                    : tab === "sharing" || tab === "vendors" || tab === "events" || tab === "invitation" || tab === "messages"
+                      ? []
+                      : [4]
+              }
               rows={tab === "sharing" ? 4 : 7}
               cols={tab === "guests" ? 6 : 5}
             />
@@ -3831,7 +3902,7 @@ export default function Home() {
 
         {dataLoaded && tab === "rooms" && (
           <div key="rooms" className="fade-slide-up">
-            <div className="stat-grid stat-grid-4">
+            <KpiGroup icon={BedDouble} title={roomNight ? `Rooms on ${weekdayNight(roomNight)}` : "Rooms, every night"}>
               <Tile
                 label={roomNight ? `Rooms booked, ${weekdayNight(roomNight)}` : "Room-nights booked"}
                 value={roomTotals.roomNights}
@@ -3847,7 +3918,7 @@ export default function Home() {
                 icon={UserPlus}
                 title="Free beds in rooms that already have someone — space to share"
               />
-            </div>
+            </KpiGroup>
 
             <div style={{ ...card, marginBottom: 20 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
@@ -4511,12 +4582,12 @@ export default function Home() {
               </div>
             )}
 
-            <StatBand
+            <KpiGroups>
+            <KpiGroup
               icon={MailCheck}
               title="Invitations"
               note="People, not rows — one invitation can stand for a whole family, and rooms and plates are sized from that number."
-            />
-            <div className="stat-grid stat-grid-5">
+            >
               <Tile
                 icon={Users}
                 label="Total invited"
@@ -4568,9 +4639,9 @@ export default function Home() {
                 onClick={() => toggleGuestFocus("declined")}
                 title="Said no. Their seats are free again — worth a look before booking another room."
               />
-            </div>
+            </KpiGroup>
 
-            <StatBand
+            <KpiGroup
               icon={BedDouble}
               title="Accommodation"
               note={
@@ -4596,8 +4667,7 @@ export default function Home() {
                   </button>
                 </div>
               }
-            />
-            <div className="stat-grid stat-grid-5">
+            >
               <Tile
                 icon={roomsMode ? DoorClosed : BedDouble}
                 label={roomsMode ? "Rooms needed" : "Beds needed"}
@@ -4651,14 +4721,13 @@ export default function Home() {
                 onClick={() => toggleGuestFocus("room-forecast")}
                 title="Rooms already asked for by people who haven't replied yet. Not demand today, but what lands on top if every outstanding invitation comes back a yes."
               />
-            </div>
+            </KpiGroup>
 
-            <StatBand
+            <KpiGroup
               icon={UtensilsCrossed}
               title="Plates"
               note={`Out of the ${guestTotals.confirmedSeats} confirmed — the number the caterer asks for. A guest who hasn't said is counted apart rather than assumed.`}
-            />
-            <div className="stat-grid stat-grid-6">
+            >
               {PLATE_BUCKETS.map((bucket) => {
                 const m = guestTotals.meals[bucket] || { guests: 0, seats: 0 };
                 const focus = `meal-${bucket}` as GuestFocus;
@@ -4684,7 +4753,8 @@ export default function Home() {
                   />
                 );
               })}
-            </div>
+            </KpiGroup>
+            </KpiGroups>
 
             {guestFocus && (
               <div
@@ -4694,8 +4764,8 @@ export default function Home() {
                   alignItems: "center",
                   gap: 8,
                   flexWrap: "wrap",
-                  marginTop: -8,
-                  marginBottom: 20,
+                  marginTop: -4,
+                  marginBottom: 12,
                   fontSize: 13,
                   color: "var(--color-text-muted)",
                 }}
@@ -5019,6 +5089,7 @@ export default function Home() {
                             { label: "Import from phone (vCard)", icon: Smartphone, onClick: () => setContactImportOpen(true) },
                           ]
                         : []),
+                      { label: "Reset column widths", icon: Columns3, onClick: guestCols.reset },
                     ]}
                   />
                 </div>
@@ -5028,7 +5099,8 @@ export default function Home() {
                   className="fade-slide-down"
                   style={{
                     ...card,
-                    marginTop: 14,
+                    padding: "8px 12px",
+                    marginTop: 10,
                     marginBottom: 0,
                     borderColor: "var(--color-primary)",
                     background: "var(--color-accent-light)",
@@ -5039,13 +5111,13 @@ export default function Home() {
                   }}
                 >
                   <Users2 size={16} color="var(--color-primary)" style={{ flexShrink: 0 }} />
-                  <span style={{ fontSize: 13, flex: 1, minWidth: 240 }}>
+                  <span style={{ fontSize: 13, flex: 1, minWidth: 220, lineHeight: 1.45 }}>
                     {guestsNeedingParty.length} guest{guestsNeedingParty.length === 1 ? " is" : "s are"} invited with more than one person
                     but {guestsNeedingParty.length === 1 ? "isn't" : "aren't"} in a party yet, so
                     {guestsNeedingParty.length === 1 ? " their room" : " their rooms"} can't be sized to the headcount.
                   </span>
                   {canEdit && (
-                    <button className="btn-anim" style={btn} disabled={creatingParties} onClick={createPartiesForLargeInvites}>
+                    <button className="btn-anim" style={{ ...btn, padding: "6px 12px", fontSize: 13 }} disabled={creatingParties} onClick={createPartiesForLargeInvites}>
                       {creatingParties ? <Loader2 size={14} className="spin" /> : <Users2 size={14} />}
                       {creatingParties ? "Creating…" : `Create ${guestsNeedingParty.length} part${guestsNeedingParty.length === 1 ? "y" : "ies"}`}
                     </button>
@@ -5057,7 +5129,8 @@ export default function Home() {
                   className="fade-slide-down"
                   style={{
                     ...card,
-                    marginTop: 14,
+                    padding: "8px 12px",
+                    marginTop: 10,
                     marginBottom: 0,
                     borderColor: "var(--color-warning-fg)",
                     background: "var(--color-warning-bg)",
@@ -5068,13 +5141,16 @@ export default function Home() {
                   }}
                 >
                   <AlertCircle size={16} color="var(--color-warning-fg)" style={{ flexShrink: 0 }} />
-                  <span style={{ fontSize: 13, flex: 1, minWidth: 240 }}>
+                  <span
+                    style={{ fontSize: 13, flex: 1, minWidth: 220, lineHeight: 1.45 }}
+                    title={guestsOverInvited.map((g) => `${g.name} ${g.rsvp_attending_count}/${g.invited_count ?? 1}`).join(", ")}
+                  >
                     {guestsOverInvited.length} guest{guestsOverInvited.length === 1 ? " has" : "s have"} replied with more people
-                    than we set aside ({guestsOverInvited.map((g) => `${g.name} ${g.rsvp_attending_count}/${g.invited_count ?? 1}`).join(", ")}).
-                    Rooms and plate counts are sized from Invited, so they&apos;ll be short until this is settled.
+                    than we set aside, so rooms and plates will be short until Invited is raised. They&apos;re marked
+                    &ldquo;over&rdquo; in the RSVP column.
                   </span>
                   {canEdit && (
-                    <button className="btn-anim" style={btn} disabled={syncingInvited} onClick={syncInvitedToReplies}>
+                    <button className="btn-anim" style={{ ...btn, padding: "6px 12px", fontSize: 13 }} disabled={syncingInvited} onClick={syncInvitedToReplies}>
                       {syncingInvited ? <Loader2 size={14} className="spin" /> : <Users2 size={14} />}
                       {syncingInvited ? "Updating…" : "Raise Invited to match"}
                     </button>
@@ -5097,12 +5173,16 @@ export default function Home() {
                   onClear={() => setSelectedGuestIds(new Set())}
                 />
               </div>
-              <div className="scroll-x">
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 1080 }}>
+              <div className="table-box" tabIndex={0} role="region" aria-label="Guest list">
+                <table className="data-table" style={{ width: guestCols.total, minWidth: "100%" }}>
+                  <ColGroup columns={guestColumns} widths={guestCols.widths} />
                   <thead>
-                    <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
-                      {guestSelectMode && (
-                        <th style={th}>
+                    <ResizableHeadRow
+                      columns={guestColumns}
+                      cols={guestCols}
+                      pinned={guestSelectMode ? { select: 0, name: guestCols.widths.select } : { name: 0 }}
+                      special={{
+                        select: (
                           <input
                             className="checkbox-input"
                             type="checkbox"
@@ -5110,22 +5190,9 @@ export default function Home() {
                             checked={focusedGuests.length > 0 && selectedGuestIds.size === focusedGuests.length}
                             onChange={toggleAllGuestsSelect}
                           />
-                        </th>
-                      )}
-                      <th style={th}>Guest</th>
-                      <th style={th}>Party</th>
-                      <th style={th}>Side</th>
-                      <th style={th}>Category</th>
-                      <th style={th}>Out of station</th>
-                      <th style={th}>Invited</th>
-                      <th style={th}>RSVP</th>
-                      <th style={th}>Events</th>
-                      <th style={th}>Accommodation need</th>
-                      <th style={th}>Needed nights</th>
-                      <th style={th}>Room</th>
-                      <th style={th}>Plate</th>
-                      <th style={th}></th>
-                    </tr>
+                        ),
+                      }}
+                    />
                   </thead>
                   <tbody>
                     {pagedGuests.pageItems.map((g) => {
@@ -5138,9 +5205,9 @@ export default function Home() {
                       const waUrl = guestWhatsAppUrl(g);
                       return (
                         <React.Fragment key={g.id}>
-                          <tr className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
+                          <tr className="table-row">
                             {guestSelectMode && (
-                              <td style={td}>
+                              <td className="sticky-col cell-check" style={stickyColStyle(0)}>
                                 <input
                                   className="checkbox-input"
                                   type="checkbox"
@@ -5150,12 +5217,12 @@ export default function Home() {
                                 />
                               </td>
                             )}
-                            <td style={td}>
-                              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                                <Avatar name={g.name} seed={g.name + (g.contact || "")} size={30} />
-                                <div style={{ minWidth: 0 }}>
-                                  <div style={{ fontWeight: 600 }}>{g.name}</div>
-                                  <div style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>{g.contact || "no contact"}</div>
+                            <td className="sticky-col" style={stickyColStyle(guestSelectMode ? guestCols.widths.select : 0)}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                                <Avatar name={g.name} seed={g.name + (g.contact || "")} size={24} />
+                                <div style={{ minWidth: 0, flex: 1 }} title={`${g.name}${g.contact ? ` · ${g.contact}` : ""}`}>
+                                  <div className="cell-clip" style={{ fontWeight: 600 }}>{g.name}</div>
+                                  <div className="cell-clip" style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>{g.contact || "no contact"}</div>
                                 </div>
                                 {waUrl ? (
                                   <a
@@ -5174,7 +5241,7 @@ export default function Home() {
                                 )}
                               </div>
                             </td>
-                            <td style={td}>
+                            <td>
                               {party ? (
                                 (() => {
                                   const size = partyHeadcount(party.id);
@@ -5209,11 +5276,25 @@ export default function Home() {
                                 )
                               )}
                             </td>
-                            <td style={td}>{g.side || "—"}</td>
-                            <td style={td}>{g.category || "—"}</td>
-                            <td style={td}>{g.out_of_station ? "yes" : "no"}</td>
-                            <td style={td}>{g.invited_count ?? 1}</td>
-                            <td style={td}>
+                            <td title={g.side || undefined}>{g.side || "—"}</td>
+                            <td title={g.category || undefined}>{g.category || "—"}</td>
+                            <td>{g.out_of_station ? "yes" : "no"}</td>
+                            <td>{g.invited_count ?? 1}</td>
+                            <td
+                              title={
+                                [
+                                  !g.rsvp_submitted_at ? describeReminders(g) : null,
+                                  g.rsvp_submitted_at
+                                    ? `self-replied ${formatShortDate(g.rsvp_submitted_at)}${
+                                        g.rsvp_attending_count != null ? ` · ${g.rsvp_attending_count} coming` : ""
+                                      }${g.arrival_date ? ` · ${g.arrival_date}→${g.departure_date || "?"}` : ""}`
+                                    : null,
+                                  g.rsvp_message ? `“${g.rsvp_message}”` : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join("\n") || undefined
+                              }
+                            >
                               <span
                                 className="status-pill"
                                 title={rsvpStatus(g) === "draft" ? "Their invitation hasn't been sent yet" : undefined}
@@ -5225,21 +5306,20 @@ export default function Home() {
                                 {rsvpStatus(g)}
                               </span>
                               {!g.rsvp_submitted_at && describeReminders(g) && (
-                                <div style={{ fontSize: 11, color: "var(--color-text-faint)", marginTop: 3 }}>{describeReminders(g)}</div>
+                                <span className="cell-note">{describeReminders(g)}</span>
                               )}
                               {g.rsvp_submitted_at && (
-                                <div style={{ fontSize: 11, color: "var(--color-text-faint)", marginTop: 3 }} title={g.rsvp_message || undefined}>
-                                  self-replied {formatShortDate(g.rsvp_submitted_at)}
+                                <span className="cell-note">
+                                  replied {formatShortDate(g.rsvp_submitted_at)}
                                   {g.rsvp_attending_count != null ? ` · ${g.rsvp_attending_count} coming` : ""}
-                                  {g.arrival_date ? ` · ${g.arrival_date}→${g.departure_date || "?"}` : ""}
-                                </div>
+                                </span>
                               )}
                               {(() => {
                                 const delta = invitedDelta(g);
                                 if (delta === null || delta === 0) return null;
                                 const over = delta > 0;
                                 return (
-                                  <div
+                                  <span
                                     title={
                                       over
                                         ? `They replied with ${g.rsvp_attending_count}, but only ${g.invited_count ?? 1} ${
@@ -5251,7 +5331,8 @@ export default function Home() {
                                       display: "inline-flex",
                                       alignItems: "center",
                                       gap: 4,
-                                      marginTop: 4,
+                                      marginLeft: 6,
+                                      verticalAlign: "middle",
                                       padding: "1px 7px",
                                       borderRadius: 12,
                                       fontSize: 11,
@@ -5261,48 +5342,52 @@ export default function Home() {
                                     }}
                                   >
                                     {over && <AlertCircle size={11} />}
-                                    {over ? `+${delta} over invited` : `${-delta} fewer than invited`}
-                                  </div>
+                                    {over ? `+${delta} over` : `${-delta} fewer`}
+                                  </span>
                                 );
                               })()}
                             </td>
-                            <td style={td}>
+                            <td title={(g.events_invited || []).map((ev) => eventById[ev]?.name || ev).join(", ") || undefined}>
                               {(g.events_invited || []).map((ev) => eventById[ev]?.name || ev).join(", ") || "—"}
                             </td>
-                            <td style={td}>
+                            <td>
                               {g.accommodation_needed === null || g.accommodation_needed === undefined
                                 ? "—"
                                 : g.accommodation_needed
                                 ? "yes"
                                 : "no"}
                             </td>
-                            <td style={td}>
+                            <td>
                               {needed.length === 0
                                 ? "—"
                                 : needed.length === 1
                                 ? needed[0]
                                 : `${needed[0]} → ${needed[needed.length - 1]} (${needed.length} nights)`}
                             </td>
-                            <td style={td}>
+                            <td
+                              title={
+                                [...partySlotAssignments, ...guestAssignments].map((a) => roomStayLabel(a)).join("\n") || undefined
+                              }
+                            >
                               {partySlotAssignments.map((pa) => {
                                 const pWaUrl = partyWhatsAppUrl(pa);
                                 return (
-                                  <div key={pa.id} style={{ fontSize: 12, marginBottom: 4 }}>
+                                  <span key={pa.id} className="cell-item">
                                     {roomStayLabel(pa)}
                                     {pWaUrl && (
                                       <a href={pWaUrl} target="_blank" rel="noreferrer" title="Share room details on WhatsApp" style={{ color: "var(--color-success-fg)", marginLeft: 6, display: "inline-flex", verticalAlign: "middle" }}>
                                         <MessageCircle size={12} />
                                       </a>
                                     )}
-                                  </div>
+                                  </span>
                                 );
                               })}
                               {guestAssignments.length > 0 && (
-                                <ul style={{ margin: 0, paddingLeft: 14, fontSize: 12 }}>
+                                <>
                                   {guestAssignments.map((a) => {
                                     const legacyWaUrl = assignmentWhatsAppUrl(a);
                                     return (
-                                      <li key={a.id}>
+                                      <span key={a.id} className="cell-item">
                                         {roomStayLabel(a)}{" "}
                                         {legacyWaUrl && (
                                           <a
@@ -5323,19 +5408,19 @@ export default function Home() {
                                             remove
                                           </button>
                                         )}
-                                      </li>
+                                      </span>
                                     );
                                   })}
-                                </ul>
+                                </>
                               )}
                               {partySlotAssignments.length === 0 && guestAssignments.length === 0 && <span style={{ color: "var(--color-text-faint)" }}>—</span>}
                             </td>
-                            <td style={td}>{g.plate_preference || "—"}</td>
-                            <td style={td}>
+                            <td title={g.plate_preference || undefined}>{g.plate_preference || "—"}</td>
+                            <td style={{ overflow: "visible" }}>
                               <DropdownMenu
                                 align="right"
                                 trigger={(_open, toggle) => (
-                                  <button type="button" className="btn-anim" style={{ ...btnGhost, padding: 6 }} onClick={toggle} aria-label="Row actions">
+                                  <button type="button" className="btn-anim" style={{ ...btnGhost, padding: 5 }} onClick={toggle} aria-label={`Actions for ${g.name}`}>
                                     <MoreVertical size={15} />
                                   </button>
                                 )}
@@ -5392,8 +5477,9 @@ export default function Home() {
                           </tr>
                           {guestAssignOpenId === g.id && (
                             <tr>
-                              <td colSpan={guestSelectMode ? 12 : 11} className="fade-slide-down" style={{ background: "var(--color-surface-alt)", padding: 12 }}>
+                              <td colSpan={guestColumns.length} className="cell-detail fade-slide-down" style={{ background: "var(--color-surface-alt)", padding: 12 }}>
                                 <form
+                                  className="cell-detail-inner"
                                   onSubmit={(e) => submitGuestAssign(e, g.id)}
                                   style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}
                                 >
@@ -5478,11 +5564,11 @@ export default function Home() {
                       );
                     })}
                     {guests.length > 0 && filteredGuests.length === 0 && (
-                      <NoMatches colSpan={guestSelectMode ? 12 : 11} query={guestQuery} />
+                      <NoMatches colSpan={guestColumns.length} query={guestQuery} />
                     )}
                     {guestFocus && filteredGuests.length > 0 && focusedGuests.length === 0 && (
                       <tr>
-                        <td style={{ ...td, color: "var(--color-text-muted)" }} colSpan={guestSelectMode ? 12 : 11}>
+                        <td className="cell-detail" style={{ color: "var(--color-text-muted)" }} colSpan={guestColumns.length}>
                           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                             <Filter size={14} />
                             Nobody matches that tile — clear it to see the rest.
@@ -5547,6 +5633,7 @@ export default function Home() {
                       ...(canEdit
                         ? [{ label: "Bulk upload (CSV)", icon: UploadCloud, onClick: () => setBulkUploadKind("vendors") }]
                         : []),
+                      { label: "Reset column widths", icon: Columns3, onClick: vendorCols.reset },
                     ]}
                   />
                 </div>
@@ -5567,36 +5654,34 @@ export default function Home() {
                   onClear={() => setSelectedVendorIds(new Set())}
                 />
               </div>
-              <div className="scroll-x">
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 760 }}>
+              <div className="table-box" tabIndex={0} role="region" aria-label="Vendor list">
+                <table className="data-table" style={{ width: vendorCols.total, minWidth: "100%" }}>
+                  <ColGroup columns={VENDOR_COLUMNS} widths={vendorCols.widths} />
                   <thead>
-                    <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
-                      <th style={th}>
-                        <input
-                          className="checkbox-input"
-                          type="checkbox"
-                          aria-label="Select every vendor on this page"
-                          checked={filteredVendors.length > 0 && selectedVendorIds.size === filteredVendors.length}
-                          onChange={toggleAllVendorsSelect}
-                        />
-                      </th>
-                      <th style={th}>Name</th>
-                      <th style={th}>Category</th>
-                      <th style={th}>Platform</th>
-                      <th style={th}>Contact</th>
-                      <th style={th}>Booking link</th>
-                      <th style={th}>Cost / paid / remaining</th>
-                      <th style={th}>Notes</th>
-                      <th style={th}></th>
-                    </tr>
+                    <ResizableHeadRow
+                      columns={VENDOR_COLUMNS}
+                      cols={vendorCols}
+                      pinned={{ select: 0, name: vendorCols.widths.select }}
+                      special={{
+                        select: (
+                          <input
+                            className="checkbox-input"
+                            type="checkbox"
+                            aria-label="Select every vendor on this page"
+                            checked={filteredVendors.length > 0 && selectedVendorIds.size === filteredVendors.length}
+                            onChange={toggleAllVendorsSelect}
+                          />
+                        ),
+                      }}
+                    />
                   </thead>
                   <tbody>
                     {pagedVendors.pageItems.map((v) => {
                       const vRemaining = (v.total_cost || 0) - (v.amount_paid || 0);
                       const vStatus = derivePaymentStatus(v.total_cost, v.amount_paid || 0);
                       return (
-                        <tr key={v.id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
-                          <td style={td}>
+                        <tr key={v.id} className="table-row">
+                          <td className="sticky-col cell-check" style={stickyColStyle(0)}>
                             <input
                               className="checkbox-input"
                               type="checkbox"
@@ -5605,13 +5690,13 @@ export default function Home() {
                               onChange={() => toggleVendorSelect(v.id)}
                             />
                           </td>
-                          <td style={td}>
-                            <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-                              <Avatar name={v.name} seed={"vendor:" + v.name} size={26} />
-                              {v.name}
+                          <td className="sticky-col" style={stickyColStyle(vendorCols.widths.select)} title={v.name}>
+                            <span style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                              <Avatar name={v.name} seed={"vendor:" + v.name} size={24} />
+                              <span className="cell-clip" style={{ fontWeight: 600 }}>{v.name}</span>
                             </span>
                           </td>
-                          <td style={td}>
+                          <td title={VENDOR_CATEGORY_LABELS[v.category] || v.category}>
                             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                               {(() => {
                                 const CatIcon = VENDOR_CATEGORY_ICONS[v.category] || Store;
@@ -5620,7 +5705,7 @@ export default function Home() {
                               {VENDOR_CATEGORY_LABELS[v.category] || v.category}
                             </span>
                           </td>
-                          <td style={td}>
+                          <td title={v.platform || undefined}>
                             {v.platform ? (
                               <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
                                 <Link2 size={12} color="var(--color-text-faint)" />
@@ -5630,7 +5715,7 @@ export default function Home() {
                               "—"
                             )}
                           </td>
-                          <td style={td}>
+                          <td title={[v.contact_name, v.contact_phone].filter(Boolean).join(" · ") || undefined}>
                             {v.contact_name || v.contact_phone ? (
                               <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
                                 <Phone size={12} color="var(--color-text-faint)" />
@@ -5640,7 +5725,7 @@ export default function Home() {
                               "—"
                             )}
                           </td>
-                          <td style={td}>
+                          <td>
                             {v.booking_link ? (
                               <a
                                 href={v.booking_link}
@@ -5654,7 +5739,13 @@ export default function Home() {
                               "—"
                             )}
                           </td>
-                          <td style={td}>
+                          <td
+                            title={
+                              v.total_cost
+                                ? `${formatINR(v.total_cost)} total · ${formatINR(v.amount_paid || 0)} paid · ${formatINR(Math.max(vRemaining, 0))} left`
+                                : undefined
+                            }
+                          >
                             {v.total_cost ? (
                               <>
                                 <span
@@ -5666,31 +5757,40 @@ export default function Home() {
                                 >
                                   {vStatus}
                                 </span>
-                                <div style={{ fontSize: 11.5, color: "var(--color-text-faint)", marginTop: 2 }}>
-                                  {formatINR(v.total_cost)} total · {formatINR(v.amount_paid || 0)} paid · {formatINR(Math.max(vRemaining, 0))} left
-                                </div>
+                                <span className="cell-note">
+                                  {formatINR(v.amount_paid || 0)} of {formatINR(v.total_cost)} · {formatINR(Math.max(vRemaining, 0))} left
+                                </span>
                               </>
                             ) : (
                               "—"
                             )}
                           </td>
-                          <td style={td}>{v.notes || "—"}</td>
-                          <td style={td}>
-                            <button className="btn-anim" style={{ ...btnGhost, display: canEdit ? undefined : "none" }} onClick={() => startEditVendor(v)}>
-                              <Pencil size={13} /> Edit
-                            </button>
+                          <td title={v.notes || undefined}>{v.notes || "—"}</td>
+                          <td>
+                            {canEdit && (
+                              <button
+                                type="button"
+                                className="btn-anim"
+                                style={{ ...btnGhost, padding: 5 }}
+                                onClick={() => startEditVendor(v)}
+                                aria-label={`Edit ${v.name}`}
+                                title="Edit vendor"
+                              >
+                                <Pencil size={13} />
+                              </button>
+                            )}
                           </td>
                         </tr>
                       );
                     })}
                     {vendors.length === 0 && (
                       <tr>
-                        <td style={td} colSpan={9}>
+                        <td className="cell-detail" colSpan={VENDOR_COLUMNS.length}>
                           No vendors yet — add your first Airbnb host, wedding hall, or caterer above.
                         </td>
                       </tr>
                     )}
-                    {vendors.length > 0 && filteredVendors.length === 0 && <NoMatches colSpan={9} query={vendorQuery} />}
+                    {vendors.length > 0 && filteredVendors.length === 0 && <NoMatches colSpan={VENDOR_COLUMNS.length} query={vendorQuery} />}
                   </tbody>
                 </table>
               </div>
@@ -5844,6 +5944,7 @@ export default function Home() {
                         ? [{ label: bookingSelectMode ? "Hide select boxes" : "Select rows", icon: ListChecks, active: bookingSelectMode, onClick: toggleBookingSelectMode }]
                         : []),
                       { label: "Export bookings (CSV)", icon: Download, onClick: exportBookingsCSV },
+                      { label: "Reset column widths", icon: Columns3, onClick: bookingCols.reset },
                     ]}
                   />
                 </div>
@@ -5853,7 +5954,8 @@ export default function Home() {
                   className="fade-slide-down"
                   style={{
                     ...card,
-                    marginTop: 14,
+                    padding: "8px 12px",
+                    marginTop: 10,
                     marginBottom: 0,
                     borderColor: "var(--color-warning-fg)",
                     background: "var(--color-warning-bg)",
@@ -5895,12 +5997,16 @@ export default function Home() {
                   onClear={() => setSelectedBookingIds(new Set())}
                 />
               </div>
-              <div className="scroll-x">
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 760 }}>
+              <div className="table-box" tabIndex={0} role="region" aria-label="Accommodation bookings">
+                <table className="data-table" style={{ width: bookingCols.total, minWidth: "100%" }}>
+                  <ColGroup columns={bookingColumns} widths={bookingCols.widths} />
                   <thead>
-                    <tr style={{ textAlign: "left", borderBottom: "2px solid var(--color-border)" }}>
-                      {bookingSelectMode && (
-                        <th style={th}>
+                    <ResizableHeadRow
+                      columns={bookingColumns}
+                      cols={bookingCols}
+                      pinned={bookingSelectMode ? { select: 0, hotel: bookingCols.widths.select } : { hotel: 0 }}
+                      special={{
+                        select: (
                           <input
                             className="checkbox-input"
                             type="checkbox"
@@ -5908,15 +6014,9 @@ export default function Home() {
                             checked={filteredBookings.length > 0 && selectedBookingIds.size === filteredBookings.length}
                             onChange={toggleAllBookingsSelect}
                           />
-                        </th>
-                      )}
-                      <th style={th}>Hotel</th>
-                      <th style={th}>Dates</th>
-                      <th style={th}>Rooms</th>
-                      <th style={th}>Vendor / booking</th>
-                      <th style={th}>Rooms filled</th>
-                      <th style={th}></th>
-                    </tr>
+                        ),
+                      }}
+                    />
                   </thead>
                   <tbody>
                     {pagedBookings.pageItems.map((b) => {
@@ -5928,9 +6028,9 @@ export default function Home() {
                       const filled = roomsInUse(b.id);
                       const isFull = b.rooms_booked > 0 && filled >= b.rooms_booked;
                       return (
-                        <tr key={b.id} className="table-row" style={{ borderBottom: "1px solid var(--color-surface-alt)" }}>
+                        <tr key={b.id} className="table-row">
                           {bookingSelectMode && (
-                            <td style={td}>
+                            <td className="sticky-col cell-check" style={stickyColStyle(0)}>
                               <input
                                 className="checkbox-input"
                                 type="checkbox"
@@ -5940,48 +6040,58 @@ export default function Home() {
                               />
                             </td>
                           )}
-                          <td style={td}>
-                            {hotel?.name || "—"}
+                          <td
+                            className="sticky-col"
+                            style={stickyColStyle(bookingSelectMode ? bookingCols.widths.select : 0)}
+                            title={[hotel?.name, hotel?.location].filter(Boolean).join(" · ") || undefined}
+                          >
+                            <span className="cell-clip" style={{ fontWeight: 600 }}>{hotel?.name || "—"}</span>
                             {hotel?.location && (
-                              <div style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>{hotel.location}</div>
+                              <span className="cell-clip" style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>{hotel.location}</span>
                             )}
                           </td>
-                          <td style={td}>
+                          <td>
                             {b.start_date === b.end_date
                               ? b.start_date
                               : `${b.start_date} → ${b.end_date} (${nights.length} nights)`}
                           </td>
-                          <td style={td}>
+                          <td title={`${b.rooms_booked} rooms, ${bookingCapacity(b)} bed${bookingCapacity(b) === 1 ? "" : "s"} each`}>
                             {b.rooms_booked}
-                            <div style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>
-                              {bookingCapacity(b)} bed{bookingCapacity(b) === 1 ? "" : "s"} each
-                            </div>
+                            <span className="cell-note">
+                              × {bookingCapacity(b)} bed{bookingCapacity(b) === 1 ? "" : "s"}
+                            </span>
                           </td>
-                          <td style={td}>
+                          <td
+                            title={
+                              vendor
+                                ? [
+                                    `${vendor.name}${vendor.platform ? ` (${vendor.platform})` : ""}`,
+                                    [vendor.contact_name, vendor.contact_phone].filter(Boolean).join(" · "),
+                                  ]
+                                    .filter(Boolean)
+                                    .join("\n")
+                                : undefined
+                            }
+                          >
                             {vendor ? (
                               <>
-                                <div>
+                                <span className="cell-clip">
                                   {vendor.name}
                                   {vendor.platform ? ` (${vendor.platform})` : ""}
-                                </div>
+                                </span>
                                 {vendor.booking_link && (
                                   <a
                                     href={vendor.booking_link}
                                     target="_blank"
                                     rel="noreferrer"
-                                    style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 3 }}
+                                    style={{ color: "var(--color-primary)", display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11.5 }}
                                   >
                                     check status <ExternalLink size={11} />
                                   </a>
                                 )}
-                                {(vendor.contact_name || vendor.contact_phone) && (
-                                  <div style={{ color: "var(--color-text-faint)" }}>
-                                    {[vendor.contact_name, vendor.contact_phone].filter(Boolean).join(" · ")}
-                                  </div>
-                                )}
                               </>
                             ) : (
-                              <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start" }}>
+                              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                                 <span
                                   className="status-pill"
                                   style={{
@@ -6010,7 +6120,13 @@ export default function Home() {
                               </div>
                             )}
                           </td>
-                          <td style={td}>
+                          <td
+                            title={
+                              legacyGuestAssignments.length > 0
+                                ? `+${legacyGuestAssignments.length} individual guest assignment${legacyGuestAssignments.length === 1 ? "" : "s"}`
+                                : undefined
+                            }
+                          >
                             <span
                               className="status-pill"
                               style={{
@@ -6026,21 +6142,27 @@ export default function Home() {
                               {filled}/{b.rooms_booked} {isFull ? "· Full" : ""}
                             </span>
                             {legacyGuestAssignments.length > 0 && (
-                              <div style={{ fontSize: 11, color: "var(--color-text-faint)", marginTop: 4 }}>
-                                +{legacyGuestAssignments.length} individual guest assignment{legacyGuestAssignments.length === 1 ? "" : "s"}
-                              </div>
+                              <span className="cell-note">+{legacyGuestAssignments.length} individual</span>
                             )}
                           </td>
-                          <td style={td}>
-                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          <td>
+                            <div style={{ display: "flex", gap: 6 }}>
                               {canEdit && (
-                                <button className="btn-anim" style={btnGhost} onClick={() => startEdit(b)} title="Edit booking">
+                                <button
+                                  type="button"
+                                  className="btn-anim"
+                                  style={{ ...btnGhost, padding: "5px 8px" }}
+                                  onClick={() => startEdit(b)}
+                                  title="Edit booking"
+                                  aria-label={`Edit the booking at ${hotel?.name || "this hotel"}`}
+                                >
                                   <Pencil size={13} />
                                 </button>
                               )}
                               <button
+                                type="button"
                                 className="btn-anim"
-                                style={btn}
+                                style={{ ...btn, padding: "5px 10px", fontSize: 12.5 }}
                                 onClick={() => {
                                   setTab("rooms");
                                   setRoomView("map");
@@ -6058,13 +6180,13 @@ export default function Home() {
                     })}
                     {bookings.length === 0 && (
                       <tr>
-                        <td style={td} colSpan={bookingSelectMode ? 7 : 6}>
+                        <td className="cell-detail" colSpan={bookingColumns.length}>
                           No bookings yet — add your first hotel booking above.
                         </td>
                       </tr>
                     )}
                     {bookings.length > 0 && filteredBookings.length === 0 && (
-                      <NoMatches colSpan={bookingSelectMode ? 7 : 6} query={bookingQuery} />
+                      <NoMatches colSpan={bookingColumns.length} query={bookingQuery} />
                     )}
                   </tbody>
                 </table>

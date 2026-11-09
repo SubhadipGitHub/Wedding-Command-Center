@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CheckCircle2, ChevronLeft, ChevronRight, Info, Search, X } from "lucide-react";
-import { btnGhost, card, input, td } from "../../lib/ui";
+import { btnGhost, card, input, td, th } from "../../lib/ui";
+import type { ColumnSpec } from "../../lib/useColumnWidths";
 
 // Shared UI components for the Command Deck.
 //
@@ -149,6 +150,7 @@ export function Modal({
   footer,
   maxWidth = 640,
   className,
+  side,
 }: {
   open: boolean;
   onClose: () => void;
@@ -159,6 +161,10 @@ export function Modal({
   maxWidth?: number;
   /** Extra class on the panel, for a surface that dresses its dialogs differently. */
   className?: string;
+  /** Slide in from the right edge, full height, instead of centring. Still a
+   *  bottom sheet on a phone. For reading beside the page (the About panel)
+   *  rather than filling in a form over it. */
+  side?: boolean;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -227,7 +233,7 @@ export function Modal({
   if (!open) return null;
   return (
     <div
-      className="modal-overlay fade-in"
+      className={"modal-overlay fade-in" + (side ? " modal-overlay--side" : "")}
       onMouseDown={(e) => {
         pressedBackdrop.current = e.target === e.currentTarget;
       }}
@@ -238,7 +244,7 @@ export function Modal({
     >
       <div
         ref={panelRef}
-        className={["modal-panel scale-in", className].filter(Boolean).join(" ")}
+        className={["modal-panel", side ? "modal-panel--side" : "scale-in", className].filter(Boolean).join(" ")}
         style={{ maxWidth }}
         role="dialog"
         aria-modal="true"
@@ -561,51 +567,91 @@ export function SectionCount({ n }: { n: number }) {
   );
 }
 
-// The heading over a row of tiles: what this row counts, the one caveat that
-// stops the numbers being read wrong, and whatever switches how they're
-// counted.
+// Several related numbers in one card: a header saying what they count, then
+// the numbers side by side, split by hairlines.
 //
-// The caveat is a sentence or two of prose, which is worth its room on a
-// desktop and costs a third of a phone screen — three bands of it on the
-// Guests tab pushed the first number below the fold. So on a phone the note
-// folds behind the (i) beside the title: the same words, one tap away, and
-// the numbers start at the top of the screen where they belong. The button
-// only exists on a phone — see .stat-band-info in globals.css.
-export function StatBand({
+// This replaced a StatBand over a row of separate tiles. The Guests tab
+// stacked three of those, 16 tiles of about 150px each, and the guest list
+// started below the fold on a laptop. One card per group says the same with
+// half the height, and the explanation that used to sit beside the title
+// folds behind the (i). It is in the page's About panel too.
+//
+// The tiles inside are the ordinary `Tile`s. Inside a group they draw as
+// segments (see TileGroupContext below), so a call site wraps its tiles and
+// changes nothing else, and a segment with `onClick` is still a filter.
+//
+// The column count follows the card's own width, through a container query,
+// not the screen. A group in the two-up grid on a wide screen and a group
+// full width on a tablet wrap at the same card width. `--kpi-n*` carries the
+// counts in, because CSS cannot count a grid's children.
+const TileGroupContext = createContext(false);
+
+export function KpiGroup({
   icon: Icon,
   title,
   note,
   action,
+  footer,
+  children,
 }: {
   icon?: React.ComponentType<{ size?: number }>;
   title: string;
-  note: string;
+  note?: string;
   action?: React.ReactNode;
+  /** A line under the numbers, such as the per-head cost on Overview's Money. */
+  footer?: React.ReactNode;
+  children: React.ReactNode;
 }) {
   const [noteOpen, setNoteOpen] = useState(false);
   const noteId = useId();
+  const n = Math.max(1, React.Children.toArray(children).filter(Boolean).length);
+  // Wide: every segment on one row. Medium: rows of three, but four stays
+  // four, because 2+2 reads better than 3+1. Narrow: rows of two, except
+  // three across for groups of three, five and six, whose labels still fit.
+  const md = n >= 5 ? 3 : n;
+  const sm = n === 4 ? 2 : Math.min(n, 3);
   return (
-    <div className="stat-band">
-      <span className="stat-band-title">
-        {Icon && <Icon size={13} />}
-        {title}
-      </span>
-      <button
-        type="button"
-        className="stat-band-info"
-        aria-expanded={noteOpen}
-        aria-controls={noteId}
-        aria-label={noteOpen ? `Hide what ${title} counts` : `What ${title} counts`}
-        onClick={() => setNoteOpen((o) => !o)}
-      >
-        <Info size={13} />
-      </button>
-      <span id={noteId} className={"stat-band-note" + (noteOpen ? " open" : "")}>
-        {note}
-      </span>
-      {action}
-    </div>
+    <section
+      className="kpi-group fade-in"
+      style={{ "--kpi-n": n, "--kpi-n-md": md, "--kpi-n-sm": sm } as React.CSSProperties}
+      aria-label={title}
+    >
+      <div className="kpi-group-head">
+        <h3 className="kpi-group-title">
+          {Icon && <Icon size={13} />}
+          {title}
+        </h3>
+        {note && (
+          <button
+            type="button"
+            className="kpi-group-info"
+            aria-expanded={noteOpen}
+            aria-controls={noteId}
+            aria-label={noteOpen ? `Hide what ${title} counts` : `What ${title} counts`}
+            onClick={() => setNoteOpen((o) => !o)}
+          >
+            <Info size={13} />
+          </button>
+        )}
+        {action && <div className="kpi-group-action">{action}</div>}
+        {note && (
+          <p id={noteId} className={"kpi-group-note" + (noteOpen ? " open" : "")}>
+            {note}
+          </p>
+        )}
+      </div>
+      <div className="kpi-group-row">
+        <TileGroupContext.Provider value={true}>{children}</TileGroupContext.Provider>
+      </div>
+      {footer && <div className="kpi-group-footer">{footer}</div>}
+    </section>
   );
+}
+
+/** Lays out several KpiGroups: one per row, two per row once each has room for
+ *  all its numbers on one line. */
+export function KpiGroups({ children }: { children: React.ReactNode }) {
+  return <div className="kpi-groups">{children}</div>;
 }
 
 // Each tone is a colour and the wash it sits on: the number takes the colour,
@@ -650,6 +696,47 @@ export function Tile({
   active?: boolean;
 }) {
   const t = TILE_TONES[tone] || TILE_TONES.brand;
+  const inGroup = useContext(TileGroupContext);
+  if (inGroup) {
+    // A segment of a KpiGroup: the label beside its glyph, then the number
+    // with its second reading on the same line, so a segment is two lines tall.
+    const seg = (
+      <>
+        <span className="kpi-seg-head">
+          {Icon && (
+            <span className="kpi-seg-icon" style={{ background: t.bg, color: t.fg }} aria-hidden="true">
+              <Icon size={12} />
+            </span>
+          )}
+          <span className="kpi-seg-label">{label}</span>
+        </span>
+        <span className="kpi-seg-figure">
+          <span className="kpi-seg-value" style={{ color: t.fg }}>
+            {value}
+          </span>
+          {sub && <span className="kpi-seg-sub">{sub}</span>}
+        </span>
+      </>
+    );
+    if (!onClick) {
+      return (
+        <div className="kpi-seg" title={title}>
+          {seg}
+        </div>
+      );
+    }
+    return (
+      <button
+        type="button"
+        className={"kpi-seg kpi-seg--button" + (active ? " is-active" : "")}
+        title={title}
+        aria-pressed={!!active}
+        onClick={onClick}
+      >
+        {seg}
+      </button>
+    );
+  }
   // What it counts on top, beside its glyph, and the number under it, large:
   // the order a dashboard card is read in. The number keeps the tone's colour.
   const body = (
@@ -697,5 +784,123 @@ export function Tile({
     >
       {body}
     </button>
+  );
+}
+
+// A header cell whose right edge can be dragged to change the column's width.
+// The widths themselves live in `useColumnWidths` (lib/useColumnWidths.ts);
+// this is only the handle. The handle is a focusable separator, so a keyboard
+// can resize too: Left and Right nudge it, Home resets it. A double-click
+// resets it as well.
+export function ResizableTh({
+  label,
+  colKey,
+  width,
+  onResizeStart,
+  onNudge,
+  onReset,
+  style,
+  children,
+}: {
+  label: string;
+  colKey: string;
+  width: number;
+  onResizeStart: (colKey: string, e: React.PointerEvent) => void;
+  onNudge: (colKey: string, delta: number) => void;
+  onReset: (colKey: string) => void;
+  style?: React.CSSProperties;
+  /** What the header shows, when it is more than the label. */
+  children?: React.ReactNode;
+}) {
+  return (
+    <th style={style} className="resizable-th" title={label}>
+      <span className="th-label">{children ?? label}</span>
+      <span
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={`Resize ${label} column`}
+        aria-valuenow={Math.round(width)}
+        tabIndex={0}
+        className="col-resizer"
+        onPointerDown={(e) => onResizeStart(colKey, e)}
+        onDoubleClick={() => onReset(colKey)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            onNudge(colKey, -16);
+          } else if (e.key === "ArrowRight") {
+            e.preventDefault();
+            onNudge(colKey, 16);
+          } else if (e.key === "Home") {
+            e.preventDefault();
+            onReset(colKey);
+          }
+        }}
+      />
+    </th>
+  );
+}
+
+type ColumnWidthsApi = {
+  widths: Record<string, number>;
+  startResize: (colKey: string, e: React.PointerEvent) => void;
+  nudge: (colKey: string, delta: number) => void;
+  resetOne: (colKey: string) => void;
+};
+
+/** The <colgroup> that gives each column of a `.data-table` its width. */
+export function ColGroup({ columns, widths }: { columns: ColumnSpec[]; widths: Record<string, number> }) {
+  return (
+    <colgroup>
+      {columns.map((c) => (
+        <col key={c.key} style={{ width: widths[c.key] }} />
+      ))}
+    </colgroup>
+  );
+}
+
+/**
+ * The header row of a `.data-table`. A column marked `resizable: false` gets a
+ * plain header holding `special[key]` (the select-all checkbox, say). Every
+ * other column gets its label and a drag handle. `pinned` maps a column to
+ * its left offset for the columns that stay put while the rest scroll sideways.
+ */
+export function ResizableHeadRow({
+  columns,
+  cols,
+  special,
+  pinned,
+}: {
+  columns: ColumnSpec[];
+  cols: ColumnWidthsApi;
+  special?: Partial<Record<string, React.ReactNode>>;
+  pinned?: Partial<Record<string, number>>;
+}) {
+  return (
+    <tr style={{ textAlign: "left" }}>
+      {columns.map((c) => {
+        const left = pinned?.[c.key];
+        const pin: React.CSSProperties | null = left === undefined ? null : { position: "sticky", left, zIndex: 4 };
+        if (c.resizable === false) {
+          return (
+            <th key={c.key} style={{ ...th, ...pin }}>
+              {special?.[c.key] ?? <span className="sr-only">{c.label}</span>}
+            </th>
+          );
+        }
+        return (
+          <ResizableTh
+            key={c.key}
+            label={c.label}
+            colKey={c.key}
+            width={cols.widths[c.key]}
+            onResizeStart={cols.startResize}
+            onNudge={cols.nudge}
+            onReset={cols.resetOne}
+            style={{ ...th, ...pin }}
+          />
+        );
+      })}
+    </tr>
   );
 }

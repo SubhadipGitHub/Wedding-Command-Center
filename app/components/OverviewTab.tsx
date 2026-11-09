@@ -28,7 +28,7 @@ import {
   Wallet,
   XCircle,
 } from "lucide-react";
-import { SectionHeader, StatBand, Tile } from "./ui";
+import { KpiGroup, KpiGroups, SectionHeader, Tile } from "./ui";
 import { btnGhost, card, td, th } from "../../lib/ui";
 import { derivePaymentStatus, formatINR, paymentBg, paymentFg } from "../../lib/format";
 import { VENDOR_CATEGORY_ICONS, VENDOR_CATEGORY_LABELS } from "../../lib/vendors";
@@ -133,13 +133,13 @@ export default function OverviewTab({
 
   return (
     <div key="overview" className="fade-slide-up">
+      <KpiGroups>
       {/* ---- invitations: the same tiles as the Guests tab, deliberately ---- */}
-      <StatBand
+      <KpiGroup
         icon={MailCheck}
         title="Invitations"
         note="People, not rows — one invitation can stand for a whole family, and rooms and plates are sized from that number. The whole wedding, whatever the Guests tab is filtered to."
-      />
-      <div className="stat-grid stat-grid-5">
+      >
         <Tile
           icon={Users}
           label="Total invited"
@@ -188,10 +188,10 @@ export default function OverviewTab({
           onClick={() => onFocusGuests("declined")}
           title="Said no. Their seats are free again — worth a look before booking another room."
         />
-      </div>
+      </KpiGroup>
 
       {/* ---- accommodation ---- */}
-      <StatBand
+      <KpiGroup
         icon={BedDouble}
         title="Accommodation"
         note={
@@ -217,8 +217,7 @@ export default function OverviewTab({
             </button>
           </div>
         }
-      />
-      <div className="stat-grid stat-grid-5">
+      >
         <Tile
           icon={roomsMode ? DoorClosed : BedDouble}
           label={roomsMode ? "Rooms needed" : "Beds needed"}
@@ -263,15 +262,27 @@ export default function OverviewTab({
           onClick={() => onFocusGuests("room-forecast")}
           title="Rooms asked for by people who haven't replied — the demand that lands if every outstanding invitation comes back a yes."
         />
-      </div>
+      </KpiGroup>
 
       {/* ---- money ---- */}
-      <StatBand
+      <KpiGroup
         icon={IndianRupee}
         title="Money"
         note="Tracked on vendors only. A room booking inherits its cost from the vendor it's linked to, so nothing is counted twice — and an unlinked booking is counted nowhere."
-      />
-      <div className="stat-grid stat-grid-4">
+        footer={
+          money.perHead !== null || money.perRoomNight !== null ? (
+            <>
+              {money.perHead !== null && <>{formatINR(money.perHead)} per confirmed head</>}
+              {money.perHead !== null && money.perRoomNight !== null && " · "}
+              {money.perRoomNight !== null && (
+                <>
+                  {formatINR(money.perRoomNight)} per room-night across {money.roomNights} booked
+                </>
+              )}
+            </>
+          ) : undefined
+        }
+      >
         <Tile icon={IndianRupee} label="Total cost" value={formatINR(payments.totalCost)} onClick={() => onGoToTab("vendors")} />
         <Tile icon={Wallet} label="Paid so far" value={formatINR(payments.totalPaid)} tone="success" onClick={() => onGoToTab("vendors")} />
         <Tile
@@ -289,39 +300,14 @@ export default function OverviewTab({
           tone="muted"
           title="Of the total entered — which is only as complete as the vendor list."
         />
-      </div>
-      {(money.perHead !== null || money.perRoomNight !== null) && (
-        <p
-          style={{
-            margin: "-4px 0 20px",
-            fontSize: 12.5,
-            color: "var(--color-text-muted)",
-            display: "flex",
-            gap: 8,
-            alignItems: "flex-start",
-            flexWrap: "wrap",
-          }}
-        >
-          <IndianRupee size={14} style={{ marginTop: 2, flexShrink: 0, color: "var(--color-primary)" }} />
-          <span>
-            {money.perHead !== null && <>{formatINR(money.perHead)} per confirmed head</>}
-            {money.perHead !== null && money.perRoomNight !== null && " · "}
-            {money.perRoomNight !== null && (
-              <>
-                {formatINR(money.perRoomNight)} per room-night across {money.roomNights} booked
-              </>
-            )}
-          </span>
-        </p>
-      )}
+      </KpiGroup>
 
       {/* ---- readiness ---- */}
-      <StatBand
+      <KpiGroup
         icon={ClipboardCheck}
         title="Readiness"
         note="How much of the plan is actually filled in, weighed so a night short of rooms counts for more than a missing start time. Checks that can't be judged yet are left out."
-      />
-      <div className="stat-grid stat-grid-4">
+      >
         <Tile
           icon={Clock3}
           label="Days to go"
@@ -366,10 +352,11 @@ export default function OverviewTab({
           sub={`${rooms.roomsBooked} rooms across ${rooms.bookings} ${rooms.bookings === 1 ? "booking" : "bookings"}`}
           onClick={() => onGoToTab("rooms")}
         />
-      </div>
+      </KpiGroup>
 
       {/* ---- transport: only where the rides table could be read at all ---- */}
       {rides && <TransportBand rides={rides} onGoToTab={onGoToTab} />}
+      </KpiGroups>
 
       {/* ---- what needs you ---- */}
       <div ref={suggestionsRef} style={{ ...card, marginBottom: 20 }}>
@@ -673,13 +660,11 @@ function TransportBand({ rides, onGoToTab }: { rides: AlertRide[]; onGoToTab: (t
   }, [rides]);
 
   return (
-    <>
-      <StatBand
+      <KpiGroup
         icon={Car}
         title="Transport"
         note="Every cab on this event as of a moment ago. Guests book their own pickup from their invitation and the nearest free driver is assigned automatically — these are the ones that needed a person."
-      />
-      <div className="stat-grid stat-grid-4">
+      >
         <Tile icon={Car} label="Trips today" value={stats.today} onClick={() => onGoToTab("transport")} />
         <Tile
           icon={AlertTriangle}
@@ -705,8 +690,7 @@ function TransportBand({ rides, onGoToTab }: { rides: AlertRide[]; onGoToTab: (t
           onClick={() => onGoToTab("transport")}
           title="A driver can't start or finish where they are — somebody is standing still until this is answered."
         />
-      </div>
-    </>
+      </KpiGroup>
   );
 }
 

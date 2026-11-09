@@ -61,7 +61,7 @@ Two things the server tells us that the app surfaces:
 - `app/rsvp/[token]/` — the public, per-guest RSVP form (no sign-in; see "Guest RSVP portal" below)
 - `app/drive/[token]/` — the public driver console: trips, history and profile (no sign-in, PIN-gated; see "Transport" below)
 - `app/components/CommandPalette.tsx` — "Jump to…" (⌘K): every tab, guest and vendor behind one box (see "On a phone, a tablet and a laptop")
-- `app/components/OverviewTab.tsx` — the Overview tab: the four stat bands, the suggestions card, demand vs supply, the ceremony breakdown and the reply-rate chart (see "The Overview")
+- `app/components/OverviewTab.tsx` — the Overview tab: its KPI groups, the suggestions card, demand vs supply, the ceremony breakdown and the reply-rate chart (see "The Overview")
 - `app/components/TransportTab.tsx` — the Transport tab: live map, dispatch queue, rides, drivers, fleet, shifts, places
 - `app/components/LiveMap.tsx` — the Leaflet map, imported with `ssr: false` because Leaflet reaches for `window`
 - `app/components/Notifications.tsx` — the bell, its feed and the change-watcher behind it, shared by all three surfaces (see "Notifications and sound")
@@ -313,23 +313,48 @@ foot of the rail, where there is room for it.
 zoomed, which on these forms leaves half the deck off-screen. Fields and the rail's targets are at least
 44px. A dialog on a phone docks as a bottom sheet with a grab bar, sized to `92dvh`.
 
-### Prose folds behind an (i)
+### The About panel, and prose behind an (i)
 
-Three kinds of explanation were written for a laptop and cost a third of a phone screen each: the
-orientation line under a page hero, the caveat beside a `StatBand` title, and the help paragraph under a
-`SectionHeader`. On the Guests tab that was the hero line plus three band notes above the first number.
+Explanations used to sit on the page: a line under every title, a caveat beside every row of tiles, and
+three or four lines under every table or map heading. On a 1080p laptop that pushed the Guests table and
+the Transport map below the fold. Now:
 
-All three now use the same affordance below 640px — the words fold behind a small **(i)** next to their
-heading, one tap away, and the numbers start at the top of the screen. Nothing is removed and the
-desktop layout is untouched: each has a base rule (`display: none` on the button) *before* the media
-query that reveals it, because a `display: none` declared after the media query would win over it.
+- **About** (top right of every page) opens `app/components/AboutPanel.tsx`: a side panel on a laptop and
+  the usual bottom sheet on a phone. It is the shared `Modal` with `side`, so Escape, the focus trap and
+  focus returning to the button come with it. It starts with the tab's `help` line from `TAB_META`, then
+  that tab's sections from `app/components/aboutContent.ts`: what each number counts and how, the map
+  legend, the common jobs. The wording there is the wording the tiles' tooltips and notes use; when
+  you change how a figure is counted, change it in both places.
+- **Section help** (`SectionHeader`'s `help`) and **KPI group notes** fold behind a small **(i)** beside
+  their heading at every width, not only on a phone. Nothing was removed: the same words are one tap away.
 
-640px is the phone breakpoint for everything that folds or shortens, including `.phone-only` below. It
-is where `.stat-grid` already drops to two columns — the point the content genuinely runs out of width —
-rather than a fourth number alongside the 860px the layout itself switches at.
+640px is still the phone breakpoint for everything that shortens, including `.phone-only` below.
 
-The reset is deliberate too: the hero's fold closes on every tab change, so landing on a tab never
-inherits an expanded hero from the last one.
+### Related numbers share one card (`KpiGroup`)
+
+A row of separate tiles under a caption is now one card per group: a header (icon, title, the (i) note
+and an optional switch such as Beds/Rooms), then the numbers side by side, split by hairlines. Guests'
+Invitations, Accommodation and Plates, Overview's five groups, the Rooms tab and Transport's
+*Right now* all use it. Wrap ordinary `Tile`s in `<KpiGroup>`. Inside one, a `Tile` draws as a segment
+through context, and a tile with `onClick` is still a filter (`aria-pressed`). `<KpiGroups>` lays groups
+out one per row, or two per row once each has about 660px. The segment columns follow the card's own
+width through a container query (all on one row; rows of three below 720px; rows of two or three below
+440px), so a group in the two-up grid and one full width on a tablet wrap at the same card width.
+
+### Tables with a fixed box and columns you can drag
+
+The Guests, Vendors and Accommodation bookings tables sit in a `.table-box`. Its height is capped
+against the viewport, it scrolls both ways inside itself, and the page no longer grows with the row
+count. The header row stays put, and so do the checkbox and name columns. Each table declares its columns
+once (`GUEST_COLUMNS`, `VENDOR_COLUMNS`, `BOOKING_COLUMNS` in `app/page.tsx`), and the `<colgroup>`, the
+header and every full-width row's `colSpan` are built from that one list. A cell that does not fit is cut
+off with an ellipsis, and its full text is in the cell's tooltip.
+
+Drag the right edge of a heading to resize that column. You can also focus the edge (it is a
+`role="separator"`) and use ← → to nudge it, or Home or a double-click to reset it. Widths are kept per
+browser in `deck.cols.<table>` by `lib/useColumnWidths.ts`. A stored width for a column that no longer
+exists is ignored, and one under the column's floor is raised to it. **Actions → Reset column widths**
+clears them.
 
 ### Two spellings of the same thing
 
