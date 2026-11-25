@@ -189,6 +189,100 @@ export function roomNightTotals(
   return t;
 }
 
+// ---- availability, night by night ----------------------------------------
+//
+// The timeline and the hotel map ask one question of every night: how much
+// room is left? Counted in rooms (a room with anybody in it is in use — the
+// deck never fills a stranger into a part-full room by itself) or in beds
+// (every free bed, shared rooms included).
+
+export type AvailabilityUnit = "rooms" | "beds";
+
+export type NightCount = { booked: number; used: number; free: number };
+
+export type Availability = {
+  /** Every night any booking covers, sorted. */
+  nights: string[];
+  perBooking: Record<string, Record<string, NightCount>>;
+  perHotel: Record<string, Record<string, NightCount>>;
+  total: Record<string, NightCount>;
+};
+
+function addCount(into: Record<string, NightCount>, night: string, c: NightCount) {
+  const t = (into[night] ||= { booked: 0, used: 0, free: 0 });
+  t.booked += c.booked;
+  t.used += c.used;
+  t.free += c.free;
+}
+
+/** One booking on one night, or null when the booking doesn't cover it. */
+export function bookingNightCount(
+  b: RoomBooking,
+  occ: Occupancy,
+  headcountOf: HeadcountOf,
+  night: string,
+  unit: AvailabilityUnit
+): NightCount | null {
+  if (!bookingCovers(b, night)) return null;
+  const rooms = Math.max(0, b.rooms_booked || 0);
+  const cap = capacityOf(b);
+  let used = 0;
+  for (let slot = 1; slot <= rooms; slot++) {
+    const taken = bedsTaken(occ, b.id, slot, night, headcountOf);
+    // A room can hold more people than its capacity on paper (rows written
+    // before rooms had one); it still has no free bed, never a negative one.
+    used += unit === "rooms" ? (taken > 0 ? 1 : 0) : Math.min(taken, cap);
+  }
+  const booked = unit === "rooms" ? rooms : rooms * cap;
+  return { booked, used, free: Math.max(booked - used, 0) };
+}
+
+export function availabilityByNight(
+  bookings: RoomBooking[],
+  occ: Occupancy,
+  headcountOf: HeadcountOf,
+  unit: AvailabilityUnit
+): Availability {
+  const nights = Array.from(new Set(bookings.flatMap(nightsOf))).sort();
+  const out: Availability = { nights, perBooking: {}, perHotel: {}, total: {} };
+  bookings.forEach((b) => {
+    const mine: Record<string, NightCount> = (out.perBooking[b.id] = {});
+    const hotel = (out.perHotel[b.hotel_id] ||= {});
+    nightsOf(b).forEach((n) => {
+      const c = bookingNightCount(b, occ, headcountOf, n, unit);
+      if (!c) return;
+      mine[n] = c;
+      addCount(hotel, n, c);
+      addCount(out.total, n, c);
+    });
+  });
+  return out;
+}
+
+export type FreeTone = "plenty" | "few" | "full" | "none";
+
+/** One colour rule for the timeline, the strip and the map pins. */
+export function freeTone(c: NightCount | null | undefined): FreeTone {
+  if (!c || c.booked <= 0) return "none";
+  if (c.free <= 0) return "full";
+  if (c.free <= 1 || c.free / c.booked <= 0.25) return "few";
+  return "plenty";
+}
+
+/**
+ * A hotel's tightest night — the one a single pin on the map should be
+ * coloured by when no particular night is picked.
+ */
+export function tightestNight(perNight: Record<string, NightCount> | undefined): NightCount | null {
+  if (!perNight) return null;
+  let best: NightCount | null = null;
+  Object.values(perNight).forEach((c) => {
+    if (c.booked <= 0) return;
+    if (!best || c.free / c.booked < best.free / best.booked) best = c;
+  });
+  return best;
+}
+
 // ---- placing somebody ------------------------------------------------------
 
 /** One row to insert. night null = every night of the booking. */

@@ -16,6 +16,10 @@ export type Hotel = {
   location: string | null;
   contact_name: string | null;
   contact_phone: string | null;
+  // Where the pin goes on Rooms → Map (migration 20261009). Both or neither.
+  // Optional because a database without the migration doesn't return them.
+  lat?: number | null;
+  lng?: number | null;
 };
 
 export type Vendor = {

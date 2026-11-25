@@ -62,6 +62,79 @@ export function formatDistance(meters: number | null): string {
 }
 
 // ---------------------------------------------------------------------------
+// Pinning a place by hand
+// ---------------------------------------------------------------------------
+// Hotels are pinned by the organiser rather than geocoded: a geocoder would
+// see the family's whole hotel list. What people actually have to hand is a
+// Google Maps link or a pair of numbers copied out of one.
+
+function validLatLng(lat: number, lng: number): LatLng | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return { lat, lng };
+}
+
+const NUM = String.raw`(-?\d{1,3}(?:\.\d+)?)`;
+
+/**
+ * Coordinates out of whatever was pasted: a Google Maps place or pin link
+ * (`!3d…!4d…`, `@lat,lng`, `?q=` / `query=` / `ll=` / `destination=`), or a bare
+ * "22.5448, 88.3426". Short links (maps.app.goo.gl) carry no coordinates and
+ * can't be followed from the browser, so they come back null.
+ */
+export function parseMapsLink(text: string): LatLng | null {
+  const t = (text || "").trim();
+  if (!t) return null;
+  let s = t;
+  try {
+    s = decodeURIComponent(t);
+  } catch {
+    // a stray % — read it as typed
+  }
+  const patterns = [
+    // The place's own pin. Listed first: an @ in the same link is only where
+    // the map was centred when it was copied.
+    new RegExp(String.raw`!3d${NUM}!4d${NUM}`),
+    new RegExp(String.raw`[?&](?:q|query|ll|destination|center)=${NUM}\s*,\s*${NUM}`),
+    new RegExp(String.raw`@${NUM},${NUM}`),
+    new RegExp(String.raw`^${NUM}\s*[,\s]\s*${NUM}$`),
+  ];
+  for (const re of patterns) {
+    const m = s.match(re);
+    if (m) {
+      const p = validLatLng(parseFloat(m[1]), parseFloat(m[2]));
+      if (p) return p;
+    }
+  }
+  return null;
+}
+
+/** For matching a hotel to a Transport stop: case, punctuation and "hotel" don't count. */
+export function placeNameKey(name: string): string {
+  return (name || "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .split(/\s+/)
+    .filter((w) => w && w !== "hotel" && w !== "the")
+    .join(" ");
+}
+
+/** The first place whose name matches, by `placeNameKey`, or one containing the other. */
+export function matchPlaceByName<T extends { name: string }>(name: string, places: T[]): T | null {
+  const key = placeNameKey(name);
+  if (!key) return null;
+  const exact = places.find((p) => placeNameKey(p.name) === key);
+  if (exact) return exact;
+  return (
+    places.find((p) => {
+      const k = placeNameKey(p.name);
+      return k.length >= 3 && (k.includes(key) || key.includes(k));
+    }) || null
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Road snapping
 // ---------------------------------------------------------------------------
 // Not wired up in this pass. OSRM's public demo server (router.project-osrm.org)
