@@ -55,10 +55,14 @@ import TemplateEditor, { type TemplatePayload } from "./components/TemplateEdito
 import ReminderQueue from "./components/ReminderQueue";
 import ArrivalsPanel from "./components/ArrivalsPanel";
 import RoomBoard, { RoomDialog, type NeedingBed, type OccupantOption } from "./components/RoomBoard";
+import RoomTimeline from "./components/RoomTimeline";
+import HotelMap from "./components/HotelMap";
+import type { LatLng } from "../lib/geo";
 import {
   RESERVED_FOR,
   RESERVED_LABEL,
   assignmentCovers,
+  availabilityByNight,
   bedsTaken,
   bookingCovers,
   buildOccupancy,
@@ -70,6 +74,7 @@ import {
   rowsInRoom,
   roomNightTotals,
   weekdayNight,
+  type AvailabilityUnit,
   type OccupantRef,
 } from "../lib/rooms";
 import { describeReminders, reminderMessage, reminderState } from "../lib/reminders";
@@ -198,6 +203,8 @@ import {
   Map as MapIcon,
   Navigation,
   Grid3x3,
+  GanttChart,
+  MapPinned,
   List as ListIcon,
   Hotel as HotelIcon,
   Phone,
@@ -1063,10 +1070,18 @@ export default function Home() {
   }, [deckOnScreen]);
 
   // Rooms tab: floor-plan map (default) vs. compact occupancy list
-  const [roomView, setRoomView] = useStickyState<"map" | "list">(
+  // "map" is the room-by-room grid (its stored name predates the hotel map,
+  // and changing it would forget everyone's choice); "geo" is the hotel map.
+  const [roomView, setRoomView] = useStickyState<"map" | "list" | "timeline" | "geo">(
     session?.user?.id ? `wcd.rooms.view.${session.user.id}` : null,
     "map",
-    oneOf("map", "list")
+    oneOf("map", "list", "timeline", "geo")
+  );
+  // Timeline, hotel map and the Vendors strip: free rooms, or free beds.
+  const [roomUnit, setRoomUnit] = useStickyState<AvailabilityUnit>(
+    session?.user?.id ? `wcd.rooms.unit.${session.user.id}` : null,
+    "rooms",
+    oneOf("rooms", "beds")
   );
 
   // Calendar tab: the booking grid (default) vs. beds wanted against beds
@@ -1696,6 +1711,21 @@ export default function Home() {
     [bookings, roomQuery, hotelById, assignmentsByBooking, partyById, guestById]
   );
   const pagedRoomBookings = usePagedList(filteredRoomBookings, PAGE_SIZE);
+
+  // Free rooms (or beds) night by night, for the hotel map. headcountOf reads
+  // the placement and guest maps listed here.
+  const roomAvailability = useMemo(
+    () => availabilityByNight(filteredRoomBookings, occupancy, headcountOf, roomUnit),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filteredRoomBookings, occupancy, roomUnit, placement, guestById]
+  );
+  // The hotels the map pins: every one with a booking in view.
+  const mappedHotels = useMemo(() => {
+    const ids = new Set(filteredRoomBookings.map((b) => b.hotel_id));
+    return hotels.filter((h) => ids.has(h.id));
+  }, [filteredRoomBookings, hotels]);
+  // What happens on a night, for the timeline's date headers.
+  const eventsOnNight = (n: string) => timelineEvents.filter((e) => e.event_date === n).map((e) => e.name);
   const roomListCols = useColumnWidths("rooms.list", ROOM_LIST_COLUMNS);
 
   // A party's contact for WhatsApp: head-of-party if set, otherwise the first
@@ -2524,6 +2554,26 @@ export default function Home() {
       return;
     }
     await loadAll();
+  }
+
+  // Rooms → Map: pin a hotel (or take its pin off). Says why when the
+  // database is missing the columns, rather than a bare column error.
+  async function saveHotelPin(hotelId: string, p: LatLng | null): Promise<boolean> {
+    const { error } = await supabase
+      .from("hotels")
+      .update({ lat: p ? Number(p.lat.toFixed(6)) : null, lng: p ? Number(p.lng.toFixed(6)) : null })
+      .eq("id", hotelId);
+    if (error) {
+      setLoadError(
+        /column .*(lat|lng)/i.test(error.message)
+          ? "Hotels can't be pinned yet: the database needs migration 20261009_hotel_coordinates.sql."
+          : error.message
+      );
+      return false;
+    }
+    setHotels((prev) => prev.map((h) => (h.id === hotelId ? { ...h, lat: p?.lat ?? null, lng: p?.lng ?? null } : h)));
+    toast(p ? "Hotel pinned on the map" : "Pin removed");
+    return true;
   }
 
   async function saveHotelLocation(hotelId: string) {
@@ -3941,27 +3991,79 @@ export default function Home() {
 
             <div style={{ ...card, marginBottom: 20 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
-                <SectionHeader
-                  icon={MapIcon}
-                  title="Room map"
-                  help="Every booked room, hotel by hotel. Pick a night to see exactly who sleeps where that night, or All nights for the whole picture — the bar under each room is its nights, filled or not. Click a room to put a party, a guest, or the bride or groom in it, for that night or the whole booking. A room with beds to spare can be shared."
-                />
+                {roomView === "timeline" ? (
+                  <SectionHeader
+                    icon={GanttChart}
+                    title="Free rooms, night by night"
+                    help="Each bar is one booking, running across the nights it covers. The shading in each night is how much of it is in use; the number is what is still free. The row along the bottom adds up every hotel. Switch Rooms/Beds to count free beds instead — a room with one person in it still has beds to share. Click a night of a bar to open that hotel's rooms on that night."
+                  />
+                ) : roomView === "geo" ? (
+                  <SectionHeader
+                    icon={MapPinned}
+                    title="Hotels on the map"
+                    help="Every hotel with a booking, coloured by how much room it has left on the night picked below — green for plenty, amber for a few, red for full. With All nights, each hotel shows its tightest night. Venues from the Transport tab are on it too. A hotel that isn't on the map yet can be pinned from its Transport stop, a Google Maps link, or a click on the map."
+                  />
+                ) : (
+                  <SectionHeader
+                    icon={MapIcon}
+                    title="Room map"
+                    help="Every booked room, hotel by hotel. Pick a night to see exactly who sleeps where that night, or All nights for the whole picture — the bar under each room is its nights, filled or not. Click a room to put a party, a guest, or the bride or groom in it, for that night or the whole booking. A room with beds to spare can be shared."
+                  />
+                )}
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <SearchInput value={roomQuery} onChange={setRoomQuery} placeholder="Search hotel or guest…" width={210} />
-                  <div className="view-toggle">
+                  {(roomView === "timeline" || roomView === "geo") && (
+                    <div className="view-toggle" role="group" aria-label="Count free">
+                      <button
+                        type="button"
+                        className={"view-toggle-btn" + (roomUnit === "rooms" ? " active" : "")}
+                        aria-pressed={roomUnit === "rooms"}
+                        onClick={() => setRoomUnit("rooms")}
+                      >
+                        Rooms
+                      </button>
+                      <button
+                        type="button"
+                        className={"view-toggle-btn" + (roomUnit === "beds" ? " active" : "")}
+                        aria-pressed={roomUnit === "beds"}
+                        onClick={() => setRoomUnit("beds")}
+                      >
+                        Beds
+                      </button>
+                    </div>
+                  )}
+                  <div className="view-toggle" role="group" aria-label="Show rooms as">
                     <button
                       type="button"
                       className={"view-toggle-btn" + (roomView === "map" ? " active" : "")}
+                      aria-pressed={roomView === "map"}
                       onClick={() => setRoomView("map")}
                     >
-                      <Grid3x3 size={13} /> Map
+                      <Grid3x3 size={13} /> Rooms
                     </button>
                     <button
                       type="button"
                       className={"view-toggle-btn" + (roomView === "list" ? " active" : "")}
+                      aria-pressed={roomView === "list"}
                       onClick={() => setRoomView("list")}
                     >
                       <ListIcon size={13} /> List
+                    </button>
+                    <button
+                      type="button"
+                      className={"view-toggle-btn" + (roomView === "timeline" ? " active" : "")}
+                      aria-pressed={roomView === "timeline"}
+                      onClick={() => setRoomView("timeline")}
+                    >
+                      <GanttChart size={13} /> Timeline
+                    </button>
+                    <button
+                      type="button"
+                      className={"view-toggle-btn" + (roomView === "geo" ? " active" : "")}
+                      aria-pressed={roomView === "geo"}
+                      onClick={() => setRoomView("geo")}
+                    >
+                      <MapPinned size={13} /> Map
                     </button>
                   </div>
                   {roomView === "list" && <ResetColumnsButton onReset={roomListCols.reset} />}
@@ -4001,6 +4103,36 @@ export default function Home() {
                   <Search size={15} />
                   No hotel or guest matches “{roomQuery}”.
                 </p>
+              ) : roomView === "timeline" ? (
+                <div style={{ marginTop: 16 }}>
+                  <RoomTimeline
+                    bookings={filteredRoomBookings}
+                    hotelById={hotelById}
+                    occ={occupancy}
+                    headcountOf={headcountOf}
+                    unit={roomUnit}
+                    night={roomNight}
+                    eventsOn={eventsOnNight}
+                    onPick={(n, hotelId) => {
+                      setRoomNight(n);
+                      setRoomQuery(hotelById[hotelId]?.name || "");
+                      setRoomView("map");
+                    }}
+                  />
+                </div>
+              ) : roomView === "geo" ? (
+                <div style={{ marginTop: 16 }}>
+                  <HotelMap
+                    eventId={activeEventId as string}
+                    hotels={mappedHotels}
+                    avail={roomAvailability}
+                    unit={roomUnit}
+                    night={roomNight}
+                    canEdit={canEdit}
+                    online={online}
+                    onSavePin={saveHotelPin}
+                  />
+                </div>
               ) : roomView === "map" ? (
                 <div style={{ marginTop: 16 }}>
                   <RoomBoard
@@ -5909,6 +6041,34 @@ export default function Home() {
               subtitle="Confirmations, costs and payment status. Who sleeps where is on the Rooms tab."
               badge={<SectionCount n={bookings.length} />}
             >
+              {bookings.length > 0 && (
+                <div className="vendor-availability">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <span className="vendor-availability-title">
+                      <GanttChart size={14} aria-hidden /> Free {roomUnit} by night
+                    </span>
+                    <button
+                      type="button"
+                      className="rt-link"
+                      onClick={() => {
+                        setRoomQuery("");
+                        setRoomView("timeline");
+                        setTab("rooms");
+                      }}
+                    >
+                      Open in Rooms →
+                    </button>
+                  </div>
+                  <RoomTimeline
+                    bookings={bookings}
+                    hotelById={hotelById}
+                    occ={occupancy}
+                    headcountOf={headcountOf}
+                    unit={roomUnit}
+                    compact
+                  />
+                </div>
+              )}
               <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <SearchInput value={bookingQuery} onChange={setBookingQuery} placeholder="Search hotel, vendor, date…" width={230} />

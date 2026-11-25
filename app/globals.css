@@ -7674,3 +7674,384 @@ body.is-col-resizing {
   );
   pointer-events: none;
 }
+
+/* ---- free rooms, night by night (RoomTimeline) ------------------------------
+   One grid: a sticky hotel column, then one column per night. Each booking is
+   a row; the nights it covers join into one bar (rounded at its first and last
+   night), shaded by how full each night is. The last row adds up what is free.
+   Colour only where it means something: the bar in the brand colour, the free
+   counts in the success/warning/danger washes. */
+.room-timeline {
+  --rt-col: 96px;
+  min-width: 0;
+}
+.room-timeline--compact {
+  --rt-col: 64px;
+}
+.rt-scroll {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.rt-grid {
+  display: grid;
+  min-width: max-content;
+  font-variant-numeric: tabular-nums;
+}
+.rt-row {
+  display: contents;
+}
+.rt-row > * {
+  border-bottom: 1px solid var(--color-border);
+}
+.rt-total > * {
+  border-bottom: none;
+  background: var(--color-surface-alt);
+}
+.rt-label {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--color-surface);
+  border-right: 1px solid var(--color-border);
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.rt-hotel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-text);
+}
+.rt-hotel svg {
+  color: var(--color-primary);
+  flex-shrink: 0;
+}
+.rt-meta {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+.rt-head {
+  background: var(--color-surface-alt);
+  padding: 8px 6px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+.rt-label.rt-head {
+  text-align: left;
+  z-index: 2;
+}
+.rt-head small {
+  display: block;
+  min-height: 15px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rt-head.is-sel {
+  color: var(--color-primary);
+  background: var(--color-accent-light);
+}
+.rt-cell {
+  padding: 7px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.rt-cell.is-sel {
+  background: color-mix(in srgb, var(--color-accent-light) 70%, transparent);
+}
+.room-timeline--compact .rt-cell {
+  padding: 5px 0;
+}
+.rt-seg {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: center;
+  height: 30px;
+  margin: 0;
+  padding: 0 4px;
+  overflow: hidden;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-primary);
+  border-left-color: color-mix(in srgb, var(--color-primary) 25%, transparent);
+  border-right: none;
+  border-radius: 0;
+}
+.room-timeline--compact .rt-seg {
+  height: 22px;
+  font-size: 11px;
+}
+.rt-seg.is-start {
+  border-left-color: var(--color-primary);
+  border-top-left-radius: 8px;
+  border-bottom-left-radius: 8px;
+  margin-left: 4px;
+}
+.rt-seg.is-end {
+  border-right: 1px solid var(--color-primary);
+  border-top-right-radius: 8px;
+  border-bottom-right-radius: 8px;
+  margin-right: 4px;
+}
+button.rt-seg {
+  cursor: pointer;
+}
+button.rt-seg:hover {
+  background: var(--color-surface-alt);
+}
+button.rt-seg:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+  z-index: 1;
+}
+.rt-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--color-primary) 20%, transparent);
+}
+.rt-seg.is-full .rt-fill {
+  background: color-mix(in srgb, var(--color-primary) 34%, transparent);
+}
+.rt-num {
+  position: relative;
+  white-space: nowrap;
+}
+.rt-free {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rt-free small {
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.8;
+}
+.rt-free[data-tone="plenty"] {
+  background: var(--color-success-bg);
+  color: var(--color-success-fg);
+}
+.rt-free[data-tone="few"] {
+  background: var(--color-warning-bg);
+  color: var(--color-warning-fg);
+}
+.rt-free[data-tone="full"] {
+  background: var(--color-danger-bg);
+  color: var(--color-danger-fg);
+}
+.rt-free[data-tone="none"] {
+  color: var(--color-text-muted);
+}
+.rt-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+.rt-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.rt-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  border-radius: 3px;
+  border: 1px solid var(--color-primary);
+  background: var(--color-surface);
+}
+.rt-swatch--used {
+  background: color-mix(in srgb, var(--color-primary) 20%, transparent);
+}
+.rt-link {
+  border: none;
+  background: none;
+  padding: 4px 0;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-primary);
+  cursor: pointer;
+}
+.rt-link:hover {
+  text-decoration: underline;
+}
+.vendor-availability {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+  min-width: 0;
+}
+.vendor-availability-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+.vendor-availability-title svg {
+  color: var(--color-primary);
+}
+@media (pointer: coarse) {
+  .rt-seg {
+    height: 40px;
+  }
+  .room-timeline--compact .rt-seg {
+    height: 28px;
+  }
+}
+
+/* ---- hotels on the map (HotelMap) ------------------------------------------- */
+.hotel-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 860px) {
+  .hotel-map {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.hotel-map-canvas {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+.hotel-map-loading {
+  height: 440px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+.live-map.live-map-picking,
+.live-map.live-map-picking .leaflet-container,
+.live-map-picking .leaflet-interactive {
+  cursor: crosshair;
+}
+.live-map.live-map-picking {
+  outline: 2px dashed var(--color-primary);
+  outline-offset: -2px;
+}
+.hotel-map-hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+.hotel-map-side {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.hotel-map-h {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-muted);
+}
+.hotel-map-h:first-child {
+  margin-top: 0;
+}
+.hotel-map-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  min-width: 0;
+}
+.hotel-map-row--unpinned {
+  display: grid;
+  gap: 8px;
+  border-style: dashed;
+  align-items: stretch;
+}
+.hotel-map-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.hotel-map-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.hotel-map-meta {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  margin: 0;
+}
+.hotel-map-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-danger-fg);
+}
+.hotel-map-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.hotel-map-icon-btn[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  background: var(--color-accent-light);
+}
+@media (pointer: coarse) {
+  .hotel-map-icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+}

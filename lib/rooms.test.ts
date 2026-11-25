@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  availabilityByNight,
   buildOccupancy,
   bedsTaken,
+  freeTone,
+  tightestNight,
   describeNights,
   nightsLeftAfterRemoving,
   parseOccupantKey,
@@ -193,5 +196,54 @@ describe("makeRoomPlacement with bookings", () => {
     const placement = makeRoomPlacement({ assignments: rows, membersByParty: {}, assignmentsByGuest: {}, bookingById: { b1: b } });
     expect(placement.partyPlaced("p")).toBe(3);
     expect(placement.partyRoomsHeld("p")).toBe(1);
+  });
+});
+
+describe("availabilityByNight", () => {
+  const b1 = booking("b1"); // h1, 10–12 Dec, 3 rooms x 3 beds
+  const b2 = booking("b2", { start_date: "2026-12-11", end_date: "2026-12-13", rooms_booked: 2, room_capacity: 2 });
+  const b3 = booking("b3", { hotel_id: "h2", start_date: "2026-12-12", end_date: "2026-12-12", rooms_booked: 4 });
+  const rows = [
+    row("w", { party_id: "p", headcount: 2 }), // b1 room 1, every night
+    row("n", { guest_id: "g", slot_number: 2, assignment_date: "2026-12-11" }), // b1 room 2, 11th only
+    row("s", { guest_id: "g2", slot_number: 1, assignment_date: "2026-12-11" }), // shares b1 room 1 on the 11th
+    row("x", { room_booking_id: "b2", party_id: "q", headcount: 3, slot_number: 1, assignment_date: "2026-12-12" }), // over capacity
+  ];
+  const occ = buildOccupancy([b1, b2, b3], rows);
+
+  it("counts rooms with anybody in them as used, per booking and per night", () => {
+    const a = availabilityByNight([b1, b2, b3], occ, hc, "rooms");
+    expect(a.nights).toEqual(["2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"]);
+    expect(a.perBooking.b1["2026-12-10"]).toEqual({ booked: 3, used: 1, free: 2 });
+    expect(a.perBooking.b1["2026-12-11"]).toEqual({ booked: 3, used: 2, free: 1 });
+    expect(a.perBooking.b2["2026-12-10"]).toBeUndefined();
+    expect(a.perBooking.b2["2026-12-12"]).toEqual({ booked: 2, used: 1, free: 1 });
+  });
+
+  it("adds two bookings at one hotel together, and every hotel into the total", () => {
+    const a = availabilityByNight([b1, b2, b3], occ, hc, "rooms");
+    expect(a.perHotel.h1["2026-12-12"]).toEqual({ booked: 5, used: 2, free: 3 });
+    expect(a.perHotel.h1["2026-12-13"]).toEqual({ booked: 2, used: 0, free: 2 });
+    expect(a.perHotel.h2["2026-12-11"]).toBeUndefined();
+    expect(a.total["2026-12-12"]).toEqual({ booked: 9, used: 2, free: 7 });
+  });
+
+  it("counts beds, shared rooms included, and never a negative free bed", () => {
+    const a = availabilityByNight([b1, b2, b3], occ, hc, "beds");
+    expect(a.perBooking.b1["2026-12-11"]).toEqual({ booked: 9, used: 4, free: 5 });
+    // three people in a two-bed room: full, not minus one
+    expect(a.perBooking.b2["2026-12-12"]).toEqual({ booked: 4, used: 2, free: 2 });
+  });
+
+  it("colours by how much is left, and finds the tightest night", () => {
+    expect(freeTone(undefined)).toBe("none");
+    expect(freeTone({ booked: 0, used: 0, free: 0 })).toBe("none");
+    expect(freeTone({ booked: 4, used: 4, free: 0 })).toBe("full");
+    expect(freeTone({ booked: 8, used: 6, free: 2 })).toBe("few");
+    expect(freeTone({ booked: 3, used: 2, free: 1 })).toBe("few");
+    expect(freeTone({ booked: 8, used: 3, free: 5 })).toBe("plenty");
+    const a = availabilityByNight([b1, b2, b3], occ, hc, "rooms");
+    expect(tightestNight(a.perHotel.h1)).toEqual({ booked: 5, used: 2, free: 3 });
+    expect(tightestNight(undefined)).toBeNull();
   });
 });

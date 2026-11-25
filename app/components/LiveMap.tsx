@@ -48,6 +48,12 @@ type Props = {
   fitToMarkers?: boolean;
   /** Ring the marker with this id — which of the cars is being followed. */
   selectedId?: string | null;
+  /** Called with the spot clicked on the map — for pinning a place by hand. */
+  onMapClick?: (p: LatLng) => void;
+  /** Show a crosshair: the next click is going to place something. */
+  picking?: boolean;
+  /** What a screen reader hears the map called. */
+  ariaLabel?: string;
 };
 
 // Kolkata, so an empty map still lands somewhere useful.
@@ -133,6 +139,9 @@ export default function LiveMap({
   zoom = 12,
   fitToMarkers = true,
   selectedId = null,
+  onMapClick,
+  picking = false,
+  ariaLabel = "Live driver map",
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -144,6 +153,10 @@ export default function LiveMap({
   // the render's props, so the latest markers are parked here.
   const markersRef = useRef<MapMarker[]>(markers);
   markersRef.current = markers;
+  // The click handler is bound once, when the map is made; it reads the
+  // latest callback through here.
+  const onMapClickRef = useRef(onMapClick);
+  onMapClickRef.current = onMapClick;
 
   // ---- create the map once ----
   useEffect(() => {
@@ -162,6 +175,7 @@ export default function LiveMap({
     }).addTo(map);
 
     mapRef.current = map;
+    map.on("click", (e: L.LeafletMouseEvent) => onMapClickRef.current?.({ lat: e.latlng.lat, lng: e.latlng.lng }));
 
     // The container is often laid out after the map is created (inside a tab
     // that was hidden, for instance), which leaves Leaflet with a 0×0 canvas.
@@ -212,6 +226,10 @@ export default function LiveMap({
         existing.to = next;
         existing.startedAt = now;
         existing.marker.setIcon(icon);
+        // What a pin says can change without it moving — a hotel's free rooms
+        // as the night being looked at changes.
+        if (m.sublabel) existing.marker.bindPopup(`<strong>${escapeHtml(m.label)}</strong><br/>${escapeHtml(m.sublabel)}`);
+        else existing.marker.unbindPopup();
         if (existing.circle) existing.circle.setLatLng([next.lat, next.lng]);
       } else {
         const marker = L.marker([next.lat, next.lng], { icon }).addTo(map);
@@ -345,10 +363,10 @@ export default function LiveMap({
   return (
     <div
       ref={containerRef}
-      className="live-map"
+      className={"live-map" + (picking ? " live-map-picking" : "")}
       style={{ height, width: "100%" }}
       role="application"
-      aria-label="Live driver map"
+      aria-label={ariaLabel}
     />
   );
 }

@@ -59,7 +59,7 @@ const GUIDES = [
     icon: BedDouble,
     title: "Rooms and who sleeps where",
     body:
-      "A booking is a date range at a hotel with a number of rooms. Rooms shows those rooms as a map you can put parties into. The beds view under Rooms › Calendar is the one to check before you book more: it compares beds wanted against beds held, night by night, so you can see which night is short rather than discovering it on the day.",
+      "A booking is a date range at a hotel with a number of rooms. Rooms shows those rooms as a map you can put parties into; its Timeline shows how many rooms are still free each night, and its Map shows where each hotel is. The beds view under Rooms › Calendar is the one to check before you book more: it compares beds wanted against beds held, night by night, so you can see which night is short rather than discovering it on the day.",
   },
   {
     icon: Mail,

@@ -79,6 +79,8 @@ Two things the server tells us that the app surfaces:
 - `lib/guests.ts` — **one** definition of how guests, beds, rooms and plates are counted: `computeGuestTotals` behind every tile on both the Guests tab and the Overview, `makeRoomPlacement` behind every "does this person have a bed" question, plus `pickRoomCapacity` and `roomsFor`
 - `lib/rooms.ts` — who is in which room on which night (`buildOccupancy`), how many beds an occupant already has on a night anywhere (`placedOnNight`), and where someone new goes (`planPlacement`) — see "Rooms by night"
 - `app/components/RoomBoard.tsx` — the room map (all nights or one night), shared by the Rooms tab and the Calendar's night view, and `RoomDialog`, where a room is filled
+- `app/components/RoomTimeline.tsx` — free rooms (or beds) night by night: one bar per booking, plus a free-total row. Full size on Rooms → Timeline, compact above Vendors → Accommodation bookings
+- `app/components/HotelMap.tsx` — Rooms → Map: hotel pins coloured by free rooms on the night picked, Transport venues alongside, and pinning a hotel by Transport stop, Google Maps link or click
 - `lib/insights.ts` — the Overview's standing checks (`buildInsights`), the readiness score derived from them, the per-ceremony breakdown, the reply-rate projection and the per-unit money figures. Pure functions: no React, no network, no writes
 - `lib/dates.ts` — ISO date arithmetic on `YYYY-MM-DD` strings, in UTC so a stay never shifts a night because the laptop is in another zone. `dateRangeISO` caps at 60 days on purpose: it feeds the Calendar grid, and a booking typed in with the wrong year would otherwise draw thousands of columns
 - `lib/vendors.ts` — the vendor category labels and their icons, shared by the vendors table, the vendor form and the Overview's payments breakdown
@@ -125,7 +127,7 @@ Three rules are built into all of them. Check the branch isn't behind `origin/ma
 
 - `hotels`, `room_bookings` (one row per accommodation booking, date-range based), `room_assignments` (guest ↔ booking, whole-stay or per-night), `guests`, `vendors`, `timeline_events`
 - `timeline_events` is one row per ceremony, keyed by the same slug stored in `guests.events_invited`. Alongside the venue/date/dress-code detail it carries `hero_image_url` — a link to a hosted photo that becomes the banner for that ceremony on the guest's RSVP page. Leave it blank and the page draws its own illustration for the ceremony instead.
-- A `room_assignments` row puts one occupant in one numbered room (`slot_number`) of a booking, for the whole stay (`assignment_date` null) or one night. The occupant is a **party** (`party_id`, with `headcount` beds), a **guest** on their own (`guest_id`), or a hold for the **bride or groom** (`reserved_for`, one bed). Several rows may share a room on the same night as long as their beds fit `room_capacity` — see "Rooms by night". `guests.party_id` is what ties a person to their party's rooms. (An older per-guest path sets `room_assignments.guest_id` with no room number; it is still honoured.) `hotels.location` is free text — either an address or a pasted map link — and both the admin and the guest page turn it into a Maps URL at render time.
+- A `room_assignments` row puts one occupant in one numbered room (`slot_number`) of a booking, for the whole stay (`assignment_date` null) or one night. The occupant is a **party** (`party_id`, with `headcount` beds), a **guest** on their own (`guest_id`), or a hold for the **bride or groom** (`reserved_for`, one bed). Several rows may share a room on the same night as long as their beds fit `room_capacity` — see "Rooms by night". `guests.party_id` is what ties a person to their party's rooms. (An older per-guest path sets `room_assignments.guest_id` with no room number; it is still honoured.) `hotels.location` is free text — either an address or a pasted map link — and both the admin and the guest page turn it into a Maps URL at render time. `hotels.lat`/`lng` (both or neither) are where its pin goes on Rooms → Map; they are set by hand, never geocoded.
 - Transport adds `authorized_locations` (geofenced pickup/drop-off points), `fleet_vehicles` (a hired car and what it costs), `drivers` (including `photo_url`, the driver's own photograph — see "The driver's photo"), `driver_shifts` (one driver's hours on one day), `driver_locations` (one row per driver, upserted), `driver_sessions`, `rides`, `ride_guests` (a guest on a ride, and their PIN) and `ride_route_points` (the breadcrumb trail). All nine carry `event_id` and sit behind the same per-role policies as everything else. `events` also carries `transport_window_start` / `transport_window_end` / `transport_buffer_days`, which decide the dates a guest may book within.
 - `room_blocks_archived_20260901` is a leftover archive table from an earlier per-date booking model — safe to drop once the range-booking model has been in use a while
 
@@ -644,6 +646,22 @@ that already have someone. A party's "placed" figure is its busiest night, so a 
 to room 4 between nights is three people, not six. The logic is in `lib/rooms.ts`
 (`buildOccupancy`, `placedOnNight`, `planPlacement`) and is tested in `lib/rooms.test.ts`.
 
+**What is free, night by night.** The Rooms tab has four views: *Rooms* (the board above), *List*,
+*Timeline* and *Map*. **Timeline** draws every booking as a bar across its nights — a hotel with an extra
+block booked later gets a second bar — shaded by how much is in use, with the number still free in each
+night and a row along the bottom adding up every hotel. **Rooms / Beds** switches what is counted: a room
+counts as in use if anybody is in it, while beds counts every free bed, shared rooms included. Click a
+night of a bar to open that hotel's rooms on that night. Vendors → Accommodation bookings shows a compact
+copy above its table. Free counts are green (plenty), amber (a quarter or less, or one left) or red
+(full) — `availabilityByNight` and `freeTone` in `lib/rooms.ts`.
+
+**Map** puts every hotel with a booking on the map, coloured the same way for the night picked above (or
+its tightest night, on *All nights*), with the wedding's venues from Transport alongside. Hotels are pinned
+by hand — from a Transport stop of the same name, a pasted Google Maps link (`parseMapsLink` in
+`lib/geo.ts` reads place links, `@lat,lng`, `?q=` and bare numbers; a `maps.app.goo.gl` share link carries
+no coordinates), or a click on the map — and never geocoded, so the hotel list goes to no third party.
+Pins live in `hotels.lat`/`lng` (migration `20261009_hotel_coordinates.sql`).
+
 ## Hotel arrivals
 
 Every hotel gets its own **live** list of who is arriving — built from the room allotments, so it changes
@@ -1089,6 +1107,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261006_invitation_reply_limits.sql` | 2026-10-28 |
 | `20261007_fleet_contracts_planned_rides.sql` | 2026-11-08 |
 | `20261008_rides_planned_by_index.sql` | 2026-11-08 |
+| `20261009_hotel_coordinates.sql` | 2026-11-26 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 

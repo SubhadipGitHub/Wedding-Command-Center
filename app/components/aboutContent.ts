@@ -80,6 +80,18 @@ export const ABOUT: Record<string, AboutSection[]> = {
       ],
     },
     {
+      title: "Timeline",
+      body: [
+        "Every booking as a bar across its nights, with the number still free in each night and a row adding up every hotel. Green is plenty, amber is a few left, red is full. Switch Rooms / Beds to count free beds instead. Click a night of a bar to open that hotel's rooms on that night.",
+      ],
+    },
+    {
+      title: "Map",
+      body: [
+        "Every hotel with a booking, coloured by how much room it has left on the night you pick, with your venues from Transport alongside. Pin a hotel that isn't on the map from its Transport stop, a Google Maps link, or a click on the map.",
+      ],
+    },
+    {
       title: "Arrivals by hotel",
       body: [
         "Each hotel gets a private link to its own live list: who is arriving, their rooms, nights, meal preferences and room notes — never phone numbers or costs. It updates by itself as you assign rooms, and shows whether the hotel has opened the latest version.",
