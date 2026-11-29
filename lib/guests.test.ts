@@ -6,7 +6,12 @@ import {
   pickRoomCapacity,
   plateBucket,
   roomsFor,
+  eventSeats,
+  hasCustomEventCounts,
+  kidsOf,
+  scopedSeats,
 } from "./guests";
+import { ceremonyMatrix } from "./insights";
 import type { Assignment, Guest, RoomBooking } from "./types";
 
 function guest(id: string, over: Partial<Guest> = {}): Guest {
@@ -106,13 +111,13 @@ describe("computeGuestTotals — invitations", () => {
     ]);
     expect(t.count).toBe(3);
     expect(t.totalInvited).toBe(8);
-    expect(t.byStatus.confirmed).toEqual({ guests: 1, seats: 5 });
-    expect(t.byStatus.pending).toEqual({ guests: 2, seats: 3 });
+    expect(t.byStatus.confirmed).toEqual({ guests: 1, seats: 5, kids: 0 });
+    expect(t.byStatus.pending).toEqual({ guests: 2, seats: 3, kids: 0 });
   });
 
   it("reads a null status as draft", () => {
     const { t } = totals([guest("a", { rsvp_status: null }), guest("b", { rsvp_status: "draft" })]);
-    expect(t.byStatus.draft).toEqual({ guests: 2, seats: 2 });
+    expect(t.byStatus.draft).toEqual({ guests: 2, seats: 2, kids: 0 });
   });
 
   it("uses the headcount a confirmed guest replied with", () => {
@@ -219,5 +224,64 @@ describe("matchesGuestFocus", () => {
     expect(pendingRows.length).toBe(t.room.guestsPending);
     expect(guests.filter((g) => matchesGuestFocus(g, "room-forecast", placement)).length).toBe(t.room.guestsForecast);
     expect(guests.filter((g) => matchesGuestFocus(g, "meal-not said", placement)).length).toBe(t.meals["not said"].guests);
+  });
+});
+
+describe("kids and per-ceremony counts", () => {
+  it("records kids but never counts them", () => {
+    const { t } = totals([
+      guest("a", { invited_count: 2, invited_kids: 1, rsvp_status: "confirmed", plate_preference: "veg" }),
+      guest("b", { invited_count: 3 }),
+    ]);
+    expect(t.totalInvited).toBe(5);
+    expect(t.totalKids).toBe(1);
+    expect(t.byStatus.confirmed.seats).toBe(2);
+    expect(t.byStatus.confirmed.kids).toBe(1);
+    expect(t.meals.veg.seats).toBe(2);
+    expect(kidsOf(guest("x", { invited_kids: null }))).toBe(0);
+  });
+
+  it("falls back to the invitation for a ceremony without its own count", () => {
+    const g = guest("a", { invited_count: 4, invited_kids: 1, events_invited: ["haldi", "wedding"], event_counts: { haldi: { adults: 2, kids: 0 } } });
+    expect(eventSeats(g, "haldi")).toEqual({ adults: 2, kids: 0 });
+    expect(eventSeats(g, "wedding")).toEqual({ adults: 4, kids: 1 });
+    expect(hasCustomEventCounts(g)).toBe(true);
+    expect(hasCustomEventCounts(guest("b", { events_invited: ["haldi"] }))).toBe(false);
+  });
+
+  it("never lets one ceremony count more adults than the invitation", () => {
+    const g = guest("a", { invited_count: 3, event_counts: { haldi: { adults: 9, kids: 0 } } });
+    expect(eventSeats(g, "haldi").adults).toBe(3);
+  });
+
+  it("counts a person once across several ceremonies: the most at any one", () => {
+    const g = guest("a", { invited_count: 4, events_invited: ["haldi", "wedding"], event_counts: { haldi: { adults: 2, kids: 0 } } });
+    expect(scopedSeats(g, ["haldi"])).toBe(2);
+    expect(scopedSeats(g, ["haldi", "wedding"])).toBe(4);
+    expect(scopedSeats(g, ["sangeet"])).toBe(0); // not invited to it
+    expect(scopedSeats(g, [])).toBe(4);
+  });
+
+  it("scopes the invitation tiles to the ceremonies picked", () => {
+    const guests = [
+      guest("a", { invited_count: 4, events_invited: ["haldi", "wedding"], event_counts: { haldi: { adults: 1, kids: 0 } } }),
+      guest("b", { invited_count: 2, events_invited: ["haldi"] }),
+    ];
+    const membersByParty = {};
+    const placement = makeRoomPlacement({ assignments: [], membersByParty, assignmentsByGuest: {} });
+    const t = computeGuestTotals(guests, { capacity: 3, assignments: [], assignmentsByGuest: {}, placement, ceremonies: ["haldi"] });
+    expect(t.totalInvited).toBe(3);
+  });
+
+  it("gives each ceremony row its own people", () => {
+    const guests = [
+      guest("a", { invited_count: 4, invited_kids: 2, rsvp_status: "confirmed", events_invited: ["haldi", "wedding"], event_counts: { haldi: { adults: 1, kids: 0 } } }),
+    ];
+    const ev = (event_id: string) => ({ event_id, name: event_id, event_date: null } as any);
+    const [haldi, wedding] = ceremonyMatrix(guests, [ev("haldi"), ev("wedding")], 3);
+    expect(haldi.confirmed).toBe(1);
+    expect(haldi.kids).toBe(0);
+    expect(wedding.confirmed).toBe(4);
+    expect(wedding.kids).toBe(2);
   });
 });

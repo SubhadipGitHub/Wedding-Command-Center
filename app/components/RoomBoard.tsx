@@ -39,6 +39,14 @@ import {
   bedsTaken,
   bookingCovers,
   capacityOf,
+  capOn,
+  hasVariations,
+  kidsIn,
+  roomBookedOn,
+  roomsEver,
+  roomsOn,
+  supportOn,
+  type Support,
   describeNights,
   nightsHeld,
   nightsLeftAfterRemoving,
@@ -119,8 +127,8 @@ export default function RoomBoard({
     if (!night) return null;
     let best: { bookingId: string; slot: number; free: number } | null = null;
     for (const b of shown) {
-      const cap = capacityOf(b);
-      for (let s = 1; s <= b.rooms_booked; s++) {
+      for (let s = 1; s <= roomsOn(b, night); s++) {
+        const cap = capOn(b, s, night).adults;
         const free = cap - bedsTaken(occ, b.id, s, night, headcountOf);
         if (free >= Math.min(people, cap)) return { bookingId: b.id, slot: s };
         if (free > 0 && (!best || free > best.free)) best = { bookingId: b.id, slot: s, free };
@@ -221,22 +229,32 @@ function BookingRooms({
   occupantName: (a: Assignment) => string;
   onOpenRoom: (bookingId: string, slot: number) => void;
 }) {
-  const cap = capacityOf(b);
   const nights = nightsOf(b);
-  const slots = Array.from({ length: b.rooms_booked }, (_, i) => i + 1);
+  const slots = Array.from({ length: roomsEver(b) }, (_, i) => i + 1);
   const shownNights = night ? [night] : nights;
+  const varies = hasVariations(b);
+  const baseCap = capacityOf(b);
 
+  // Only room-nights that are actually booked count: a booking with 3 rooms
+  // on the 9th and 5 after has 3 room-nights on the 9th, not 5.
   let filled = 0;
   let freeBeds = 0;
+  let total = 0;
   slots.forEach((s) =>
     shownNights.forEach((n) => {
+      if (!roomBookedOn(b, s, n)) return;
+      total++;
       const t = bedsTaken(occ, b.id, s, n, headcountOf);
       if (t > 0) filled++;
-      freeBeds += Math.max(cap - t, 0);
+      freeBeds += Math.max(capOn(b, s, n).adults - t, 0);
     })
   );
-  const total = slots.length * shownNights.length;
   const isFull = total > 0 && freeBeds === 0;
+  const roomsLine = night
+    ? `${roomsOn(b, night)} room${roomsOn(b, night) === 1 ? "" : "s"} tonight`
+    : varies
+      ? `up to ${roomsEver(b)} room${roomsEver(b) === 1 ? "" : "s"} · varies by night or room`
+      : `${roomsEver(b)} room${roomsEver(b) === 1 ? "" : "s"} × ${baseCap} bed${baseCap === 1 ? "" : "s"}`;
 
   return (
     <div style={{ marginTop: 12 }}>
@@ -245,36 +263,64 @@ function BookingRooms({
         <span>{describeNights(nights)}</span>
         <span aria-hidden>·</span>
         <BedDouble size={12} aria-hidden />
-        <span>
-          {b.rooms_booked} room{b.rooms_booked === 1 ? "" : "s"} × {cap} bed{cap === 1 ? "" : "s"}
-        </span>
+        <span>{roomsLine}</span>
         <span
           className="room-fill-badge"
           data-state={isFull ? "full" : filled > 0 ? "part" : "empty"}
-          title={night ? "Rooms with someone in them on this night" : "Room-nights with someone in them, out of every room × night of this booking"}
+          title={night ? "Rooms with someone in them on this night" : "Room-nights with someone in them, out of every booked room × night"}
         >
           {isFull && <CheckCircle2 size={11} aria-hidden />}
           {filled}/{total} {night ? "rooms in use" : "room-nights in use"} · {freeBeds} bed{freeBeds === 1 ? "" : "s"} free
         </span>
       </div>
 
-      {b.rooms_booked === 0 ? (
+      {roomsEver(b) === 0 ? (
         <p style={{ margin: "10px 0 0", fontSize: 12.5, color: "var(--color-text-faint)" }}>No rooms on this booking yet.</p>
       ) : (
         <div className="room-map-grid">
           {slots.map((s) => {
+            // On one night, a room this booking doesn't have that night is
+            // drawn but can't be opened.
+            if (night && !roomBookedOn(b, s, night)) {
+              return (
+                <div key={s} className="room-map-tile not-booked" aria-label={`Room ${s}: not booked on ${weekdayNight(night)}`} title="Not booked this night">
+                  <span className="room-map-num">
+                    <Hash size={9} aria-hidden />
+                    {s}
+                  </span>
+                  <DoorOpen size={24} color="var(--color-text-faint)" aria-hidden />
+                  <span className="room-map-sub">not booked</span>
+                </div>
+              );
+            }
+            const bookedNights = nights.filter((n) => roomBookedOn(b, s, n));
             const rows = night ? rowsIn(occ, b.id, s, night) : rowsInRoom(occ, b.id, s);
             const perNight = nights.map((n) => bedsTaken(occ, b.id, s, n, headcountOf));
+            const capNight = (n: string) => capOn(b, s, n).adults;
+            const cap = night ? capNight(night) : Math.max(1, ...bookedNights.map(capNight));
             const taken = night ? bedsTaken(occ, b.id, s, night, headcountOf) : Math.max(0, ...perNight);
+            // Supported: on the night shown, or the worst booked night.
+            const supports = (night ? [night] : bookedNights).map((n) => supportOn(b, occ, s, n, headcountOf));
+            const worst = supports.find((x) => !x.ok) || supports.reduce<Support | null>((m, x) => (!m || x.kids > m.kids ? x : m), null);
+            const kids = worst?.kids || 0;
+            const kidsCap = worst?.cap.kids ?? null;
             const names = Array.from(new Set(rows.map(occupantName)));
             const reserved = rows.some((a) => occupantOf(a)?.kind === "reserved");
             const sameEveryNight = !night && perNight.every((t) => t > 0) && rows.every((a) => !a.assignment_date);
             // Across all nights a room with someone in on only some of them is
             // part-used, not filled — those empty nights are still paid for.
-            const someNightsEmpty = !night && taken > 0 && perNight.some((t) => t === 0);
+            const someNightsEmpty = !night && taken > 0 && bookedNights.some((n) => perNight[nights.indexOf(n)] === 0);
+            const kidsText = kids > 0 ? ` + ${kids} kid${kids === 1 ? "" : "s"}${kidsCap !== null ? ` (room takes ${kidsCap})` : ""}` : "";
+            const supportText = worst && !worst.ok
+              ? worst.kidsOver > 0
+                ? ` · ${worst.kidsOver} kid${worst.kidsOver === 1 ? "" : "s"} over this room's limit`
+                : ` · ${worst.adultsOver} over its beds`
+              : names.length
+                ? " · supported"
+                : "";
             const summary = names.length
-              ? `${names.join(", ")} — ${taken} of ${cap} beds${night ? "" : " on the busiest night"}`
-              : `empty, ${cap} beds`;
+              ? `${names.join(", ")} — ${taken} of ${cap} beds${kidsText}${night ? "" : " on the busiest night"}${supportText}`
+              : `empty, ${cap} beds${kidsCap !== null ? `, ${kidsCap} kid${kidsCap === 1 ? "" : "s"}` : ""}`;
             return (
               <button
                 key={s}
@@ -283,7 +329,8 @@ function BookingRooms({
                   "room-map-tile btn-anim" +
                   (taken > 0 ? (someNightsEmpty ? " partial" : " filled") : "") +
                   (taken >= cap && !someNightsEmpty ? " full" : "") +
-                  (reserved ? " reserved" : "")
+                  (reserved ? " reserved" : "") +
+                  (worst && !worst.ok ? " over" : "")
                 }
                 onClick={() => onOpenRoom(b.id, s)}
                 aria-label={`Room ${s}: ${summary}. Open to manage.`}
@@ -304,14 +351,29 @@ function BookingRooms({
                     </span>
                     <span className="room-map-sub">
                       <Users2 size={10} aria-hidden /> {taken}/{cap}
-                      {!night && (sameEveryNight ? " · whole stay" : someNightsEmpty ? ` · ${perNight.filter((t) => t > 0).length} of ${nights.length} nights` : "")}
+                      {kids > 0 && <> · {kids}{kidsCap !== null ? `/${kidsCap}` : ""} kid{kids === 1 ? "" : "s"}</>}
+                      {!night && (sameEveryNight ? " · whole stay" : someNightsEmpty ? ` · ${perNight.filter((t) => t > 0).length} of ${bookedNights.length} nights` : "")}
                     </span>
+                    {worst && (
+                      <span className={"room-support" + (worst.ok ? " ok" : " over")}>
+                        {worst.ok ? (
+                          <>
+                            <CheckCircle2 size={10} aria-hidden /> Supported
+                          </>
+                        ) : worst.kidsOver > 0 ? (
+                          `${worst.kidsOver} kid${worst.kidsOver === 1 ? "" : "s"} over limit`
+                        ) : (
+                          `${worst.adultsOver} over its beds`
+                        )}
+                      </span>
+                    )}
                   </>
                 ) : (
                   <>
                     <DoorOpen size={24} color="var(--color-text-faint)" aria-hidden />
                     <span className="room-map-sub">
                       <BedDouble size={10} aria-hidden /> {cap} free
+                      {kidsCap !== null && <> · {kidsCap} kid{kidsCap === 1 ? "" : "s"}</>}
                     </span>
                   </>
                 )}
@@ -321,8 +383,10 @@ function BookingRooms({
                       <span
                         key={n}
                         className="room-night"
-                        data-state={perNight[i] >= cap ? "full" : perNight[i] > 0 ? "part" : "empty"}
-                        title={`${weekdayNight(n)}: ${perNight[i]}/${cap}`}
+                        data-state={
+                          !roomBookedOn(b, s, n) ? "off" : perNight[i] >= capNight(n) ? "full" : perNight[i] > 0 ? "part" : "empty"
+                        }
+                        title={roomBookedOn(b, s, n) ? `${weekdayNight(n)}: ${perNight[i]}/${capNight(n)}` : `${weekdayNight(n)}: not booked`}
                       />
                     ))}
                   </span>
@@ -358,6 +422,7 @@ export function RoomDialog({
   onChanged,
   onToast,
   describeError,
+  kidsFor,
 }: {
   open: boolean;
   onClose: () => void;
@@ -378,17 +443,24 @@ export function RoomDialog({
   onChanged: () => Promise<void>;
   onToast: (msg: string) => void;
   describeError: (err: { message: string }) => string;
+  /** Kids (2 and under) this occupant brings: the default for a new row. */
+  kidsFor?: (ref: OccupantRef) => number;
 }) {
-  const cap = capacityOf(booking);
   const nights = nightsOf(booking);
   const rows = rowsInRoom(occ, booking.id, slot);
   const focusNight = night && bookingCovers(booking, night) ? night : null;
+  // What this room takes on the night in view (or the whole stay).
+  const cap = capOn(booking, slot, focusNight).adults;
+  const kidsCap = capOn(booking, slot, focusNight).kids;
 
   const [who, setWho] = useState(preselect || "");
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<Scope>(focusNight ? "night" : "booking");
   const [picked, setPicked] = useState<string[]>(focusNight ? [focusNight] : nights);
   const [note, setNote] = useState("");
+  // Kids going into this room with them. Not beds: shown against the room's
+  // kids limit, never refused.
+  const [kids, setKids] = useState("0");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -404,6 +476,12 @@ export function RoomDialog({
   }, [booking.id, slot, focusNight, preselect]);
 
   const ref = parseOccupantKey(who);
+  // Whoever is picked brings their kids by default.
+  useEffect(() => {
+    const r = parseOccupantKey(who);
+    setKids(String(r && kidsFor ? kidsFor(r) : 0));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [who]);
   const targetNights = scope === "night" && focusNight ? [focusNight] : scope === "booking" ? nights : picked;
 
   const plan = useMemo(() => {
@@ -438,11 +516,17 @@ export function RoomDialog({
     if (!ref || !plan || plan.rows.length === 0) return;
     setSaving(true);
     setError(null);
+    // The kids sleep in the room picked, or the first room the plan uses
+    // when the picked one has no bed that night.
+    const kidCount = Math.max(0, Math.min(20, Math.floor(Number(kids) || 0)));
+    const kidSlot = plan.rows.some((r) => r.slot === slot) ? slot : plan.rows[0].slot;
     const inserts = plan.rows.map((r) => ({
       room_booking_id: booking.id,
       slot_number: r.slot,
       assignment_date: r.night,
       headcount: r.people,
+      // Only sent when there are kids, so a database without 20261012 still saves.
+      ...(kidCount > 0 && r.slot === kidSlot ? { kids: kidCount } : {}),
       party_id: ref.kind === "party" ? ref.id : null,
       guest_id: ref.kind === "guest" ? ref.id : null,
       ...(ref.kind === "reserved" ? { reserved_for: ref.id } : {}),
@@ -500,6 +584,7 @@ export function RoomDialog({
           slot_number: a.slot_number,
           assignment_date: d,
           headcount: a.headcount,
+          ...(a.kids ? { kids: a.kids } : {}),
           party_id: a.party_id,
           guest_id: a.guest_id,
           ...(a.reserved_for ? { reserved_for: a.reserved_for } : {}),
@@ -521,21 +606,45 @@ export function RoomDialog({
         </div>
       )}
       <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", marginTop: 0 }}>
-        {describeNights(nights)} · {cap} bed{cap === 1 ? "" : "s"}. A room with beds to spare can be shared — put a second party or a
-        guest on their own in it.
+        {describeNights(nights)} · {cap} bed{cap === 1 ? "" : "s"}
+        {kidsCap !== null ? ` and room for ${kidsCap} kid${kidsCap === 1 ? "" : "s"}` : ""}
+        {hasVariations(booking) ? " (this booking varies by night or room — each night below shows its own)" : ""}. A room with beds to
+        spare can be shared — put a second party or a guest on their own in it. Kids aged 2 and under take no bed.
       </p>
 
       {/* The room, night by night */}
       <div className="room-night-list">
         {nights.map((n) => {
+          if (!roomBookedOn(booking, slot, n)) {
+            return (
+              <div key={n} className={"room-night-row" + (n === focusNight ? " focus" : "")}>
+                <div style={{ fontWeight: 600, fontSize: 12.5, minWidth: 104 }}>{weekdayNight(n)}</div>
+                <span style={{ fontSize: 12.5, color: "var(--color-text-faint)" }}>
+                  Not booked this night: the booking has {roomsOn(booking, n)} room{roomsOn(booking, n) === 1 ? "" : "s"} then.
+                </span>
+              </div>
+            );
+          }
           const here = rowsIn(occ, booking.id, slot, n);
-          const taken = bedsTaken(occ, booking.id, slot, n, headcountOf);
+          const sup = supportOn(booking, occ, slot, n, headcountOf);
+          const taken = sup.adults;
+          const nightCap = sup.cap.adults;
           return (
             <div key={n} className={"room-night-row" + (n === focusNight ? " focus" : "")}>
               <div style={{ fontWeight: 600, fontSize: 12.5, minWidth: 104 }}>{weekdayNight(n)}</div>
-              <span className="room-fill-badge" data-state={taken >= cap ? "full" : taken > 0 ? "part" : "empty"}>
-                {taken}/{cap}
+              <span
+                className="room-fill-badge"
+                data-state={taken >= nightCap ? "full" : taken > 0 ? "part" : "empty"}
+                title={`${taken} of ${nightCap} beds${sup.cap.kids !== null ? ` · ${sup.kids} of ${sup.cap.kids} kids` : sup.kids ? ` · ${sup.kids} kids` : ""}`}
+              >
+                {taken}/{nightCap}
+                {(sup.kids > 0 || sup.cap.kids !== null) && <> · {sup.kids}{sup.cap.kids !== null ? `/${sup.cap.kids}` : ""} kids</>}
               </span>
+              {here.length > 0 && (
+                <span className={"room-support" + (sup.ok ? " ok" : " over")}>
+                  {sup.ok ? "Supported" : sup.kidsOver > 0 ? `${sup.kidsOver} kid${sup.kidsOver === 1 ? "" : "s"} over` : `${sup.adultsOver} over`}
+                </span>
+              )}
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6, flex: 1, minWidth: 0 }}>
                 {here.length === 0 ? (
                   <span style={{ fontSize: 12.5, color: "var(--color-text-faint)" }}>empty</span>
@@ -543,6 +652,7 @@ export function RoomDialog({
                   here.map((a) => (
                     <span key={a.id} className="room-occupant">
                       <OccupantIcon a={a} /> {occupantName(a)} · {Math.max(1, headcountOf(a))}
+                      {a.kids ? ` + ${a.kids} kid${a.kids === 1 ? "" : "s"}` : ""}
                       {canEdit && (
                         <button
                           type="button"
@@ -576,7 +686,8 @@ export function RoomDialog({
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>{occupantName(a)}</div>
                     <div style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>
-                      {Math.max(1, headcountOf(a))} bed{Math.max(1, headcountOf(a)) === 1 ? "" : "s"} ·{" "}
+                      {Math.max(1, headcountOf(a))} bed{Math.max(1, headcountOf(a)) === 1 ? "" : "s"}
+                      {a.kids ? ` + ${a.kids} kid${a.kids === 1 ? "" : "s"}` : ""} ·{" "}
                       {a.assignment_date ? describeNights([a.assignment_date]) : `whole stay, ${describeNights(nights)}`}
                       {a.notes ? ` · ${a.notes}` : ""}
                     </div>
@@ -683,6 +794,35 @@ export function RoomDialog({
                 </label>
               ))}
             </div>
+          )}
+
+          {ref && ref.kind !== "reserved" && (
+            <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, fontSize: 12.5 }}>
+              <span style={{ color: "var(--color-text-muted)" }}>Kids (2 and under) in this room</span>
+              <input
+                style={{ ...input, width: 72, fontSize: 13 }}
+                type="number"
+                min={0}
+                max={20}
+                value={kids}
+                onChange={(e) => setKids(e.target.value)}
+              />
+              {(() => {
+                const k = Math.max(0, Number(kids) || 0);
+                if (k === 0) return null;
+                // Over on any night it would sleep here?
+                const over = targetNights.some((n) => {
+                  if (!roomBookedOn(booking, slot, n)) return false;
+                  const c = capOn(booking, slot, n).kids;
+                  return c !== null && kidsIn(occ, booking.id, slot, n) + k > c;
+                });
+                return over ? (
+                  <span className="room-support over">More kids than this room takes, saved anyway</span>
+                ) : (
+                  <span className="room-support ok">Supported</span>
+                );
+              })()}
+            </label>
           )}
 
           <label style={{ display: "block", marginTop: 10 }}>

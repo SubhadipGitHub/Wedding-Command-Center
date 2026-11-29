@@ -29,8 +29,59 @@ export const rsvpStatus = (g: { rsvp_status: string | null }): string => g.rsvp_
 // brings. The tiles above the guest list read "84 people across 31 invitations".
 export const invitationsWord = (n: number): string => `${n} invitation${n === 1 ? "" : "s"}`;
 
-// One person of an invitation, or the whole family it stands for.
+// One person of an invitation, or the whole family it stands for. Adults
+// only: kids aged 2 and under ride along in `invited_kids` and are never
+// counted in a seat, a plate, a bed or a room.
 export const seatsOf = (g: Guest): number => g.invited_count || 1;
+
+/** The kids (2 and under) an invitation brings. Shown, never counted. */
+export const kidsOf = (g: Guest): number => Math.max(0, g.invited_kids || 0);
+
+/**
+ * How many of an invitation come to one ceremony. A ceremony with its own
+ * count uses it, adults capped at the invitation's own adults so the overall
+ * number stays the ceiling every bed count assumes. One without uses the
+ * invitation's numbers.
+ */
+export function eventSeats(g: Guest, ceremony: string): { adults: number; kids: number } {
+  const own = g.event_counts?.[ceremony];
+  if (!own) return { adults: seatsOf(g), kids: kidsOf(g) };
+  return {
+    adults: Math.max(0, Math.min(Math.floor(Number(own.adults) || 0), seatsOf(g))),
+    kids: Math.max(0, Math.floor(Number(own.kids) || 0)),
+  };
+}
+
+/**
+ * People an invitation brings to any of these ceremonies. With none picked it
+ * is the whole invitation; otherwise the most at any one of the picked
+ * ceremonies they're invited to. A person at the haldi and the wedding is one
+ * person, not two.
+ */
+export function scopedSeats(g: Guest, ceremonies: readonly string[] | null | undefined): number {
+  if (!ceremonies || ceremonies.length === 0) return seatsOf(g);
+  const invited = g.events_invited || [];
+  let most = 0;
+  for (const c of ceremonies) if (invited.includes(c)) most = Math.max(most, eventSeats(g, c).adults);
+  return most;
+}
+
+/** Kids at any of these ceremonies, counted the same way as scopedSeats. */
+export function scopedKids(g: Guest, ceremonies: readonly string[] | null | undefined): number {
+  if (!ceremonies || ceremonies.length === 0) return kidsOf(g);
+  const invited = g.events_invited || [];
+  let most = 0;
+  for (const c of ceremonies) if (invited.includes(c)) most = Math.max(most, eventSeats(g, c).kids);
+  return most;
+}
+
+/** Whether any ceremony has a count of its own that differs from the invitation's. */
+export function hasCustomEventCounts(g: Guest): boolean {
+  return (g.events_invited || []).some((c) => {
+    const e = eventSeats(g, c);
+    return e.adults !== seatsOf(g) || e.kids !== kidsOf(g);
+  });
+}
 
 // What one tile narrows a list to when it's clicked. The four RSVP ones are
 // the invitation funnel; the room-* ones are the accommodation funnel that
@@ -224,11 +275,13 @@ export function makeRoomPlacement(ctx: {
 
 // ---- the one pass over the guest list -------------------------------------
 
-export type StatusTally = { guests: number; seats: number };
+export type StatusTally = { guests: number; seats: number; kids?: number };
 
 export type GuestTotals = {
   count: number;
   totalInvited: number;
+  /** Kids (2 and under) on the list, never counted in any total. */
+  totalKids: number;
   byStatus: Record<string, StatusTally>;
   confirmedAttending: number;
   confirmedSeats: number;
@@ -275,28 +328,38 @@ export function computeGuestTotals(
     assignments: Assignment[];
     assignmentsByGuest: Record<string, Assignment[]>;
     placement: RoomPlacement;
+    /** The ceremonies being counted. Invitation and plate tiles count each
+        guest's people at those ceremonies (scopedSeats); rooms keep the
+        whole invitation, since a bed is for the stay, not one evening. */
+    ceremonies?: readonly string[];
   }
 ): GuestTotals {
-  const { capacity, assignments, assignmentsByGuest, placement } = ctx;
+  const { capacity, assignments, assignmentsByGuest, placement, ceremonies } = ctx;
+  const heads = (g: Guest) => scopedSeats(g, ceremonies);
+  const kidHeads = (g: Guest) => scopedKids(g, ceremonies);
   // Parties never share a room with another party, so rooms are counted
   // group by group and rounded up each time.
   const rooms = (people: number) => roomsFor(people, capacity);
 
   const byStatus: Record<string, StatusTally> = Object.fromEntries(
-    RSVP_STATUSES.map((s) => [s, { guests: 0, seats: 0 }])
+    RSVP_STATUSES.map((s) => [s, { guests: 0, seats: 0, kids: 0 }])
   );
   let totalInvited = 0;
-  // What the confirmed guests actually replied with. rsvp_submit clamps this
-  // to invited_count, so it is only ever the same or fewer — the gap is
-  // seats we're holding that nobody is coming to sit in.
+  let totalKids = 0;
+  // What the confirmed guests actually replied with. rsvp_submit caps it at
+  // the wedding's rsvp_max_party, not at invited_count, so a reply can come
+  // back larger than the seats held (syncInvitedToReplies on the Guests tab
+  // catches that). A smaller reply is seats nobody is coming to sit in.
   let confirmedAttending = 0;
   guests.forEach((g) => {
     const st = rsvpStatus(g);
-    byStatus[st] = byStatus[st] || { guests: 0, seats: 0 };
+    byStatus[st] = byStatus[st] || { guests: 0, seats: 0, kids: 0 };
     byStatus[st].guests += 1;
-    byStatus[st].seats += seatsOf(g);
-    totalInvited += seatsOf(g);
-    if (st === "confirmed") confirmedAttending += g.rsvp_attending_count ?? seatsOf(g);
+    byStatus[st].seats += heads(g);
+    byStatus[st].kids = (byStatus[st].kids || 0) + kidHeads(g);
+    totalInvited += heads(g);
+    totalKids += kidHeads(g);
+    if (st === "confirmed") confirmedAttending += g.rsvp_attending_count ?? heads(g);
   });
 
   // ---- the room funnel, out of the confirmed people ----
@@ -363,7 +426,7 @@ export function computeGuestTotals(
     const bucket = plateBucket(g.plate_preference);
     meals[bucket] = meals[bucket] || { guests: 0, seats: 0 };
     meals[bucket].guests += 1;
-    meals[bucket].seats += seatsOf(g);
+    meals[bucket].seats += heads(g);
     if (bucket === "other") otherAnswers.add((g.plate_preference || "").trim());
   });
 
@@ -373,6 +436,7 @@ export function computeGuestTotals(
   return {
     count: guests.length,
     totalInvited,
+    totalKids,
     byStatus,
     confirmedAttending,
     confirmedSeats: byStatus.confirmed.seats,

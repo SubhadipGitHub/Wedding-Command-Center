@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MIN_COL_WIDTH, clampWidth, isStoredWidths, resolveWidths, type ColumnSpec } from "./useColumnWidths";
+import { MIN_COL_WIDTH, clampWidth, isHideable, isStoredHidden, isStoredWidths, resolveWidths, visibleColumns, type ColumnSpec } from "./useColumnWidths";
 
 const cols: ColumnSpec[] = [
   { key: "select", label: "", width: 40, min: 40, resizable: false },
@@ -41,5 +41,34 @@ describe("isStoredWidths", () => {
     expect(isStoredWidths([1, 2])).toBe(false);
     expect(isStoredWidths(null)).toBe(false);
     expect(isStoredWidths({ a: Number.NaN })).toBe(false);
+  });
+});
+
+describe("visibleColumns", () => {
+  const withName: ColumnSpec[] = [
+    { key: "select", label: "", width: 40, resizable: false },
+    { key: "name", label: "Guest", width: 220, hideable: false },
+    { key: "notes", label: "Notes", width: 180 },
+    { key: "plate", label: "Plate", width: 100 },
+  ];
+
+  it("drops the hidden columns and keeps the rest in order", () => {
+    expect(visibleColumns(withName, new Set(["notes"])).map((c) => c.key)).toEqual(["select", "name", "plate"]);
+  });
+
+  it("never hides a column that can't be hidden, nor a checkbox", () => {
+    expect(visibleColumns(withName, new Set(["name", "select"])).map((c) => c.key)).toEqual(["select", "name", "notes", "plate"]);
+  });
+
+  it("ignores keys for columns that no longer exist", () => {
+    expect(visibleColumns(withName, new Set(["gone"]))).toHaveLength(4);
+  });
+
+  it("knows what storage may hold", () => {
+    expect(isStoredHidden(["a", "b"])).toBe(true);
+    expect(isStoredHidden([1])).toBe(false);
+    expect(isStoredHidden({ a: 1 })).toBe(false);
+    expect(isHideable({ key: "x", label: "", width: 1, resizable: false })).toBe(false);
+    expect(isHideable({ key: "x", label: "", width: 1 })).toBe(true);
   });
 });

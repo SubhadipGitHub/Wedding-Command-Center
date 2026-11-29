@@ -1363,7 +1363,7 @@ export default function RsvpForm({ token }: { token: string }) {
                   onChange={setAttending}
                 />
                 <div style={{ fontSize: 12.5, color: "var(--color-text-faint)", marginTop: 6 }}>
-                  Up to {maxParty} per invitation.
+                  Up to {maxParty} per invitation. Little ones aged 2 and under don&apos;t need a seat, so leave them out.
                 </div>
               </div>
 

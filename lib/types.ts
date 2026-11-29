@@ -33,6 +33,10 @@ export type Vendor = {
   notes: string | null;
   total_cost: number | null;
   amount_paid: number;
+  // Who added the row (migration 20261010) — decides whether an editor may
+  // delete it. Null on rows from before it was recorded, and absent on a
+  // database without the migration.
+  created_by?: string | null;
 };
 
 export type TimelineEvent = {
@@ -80,7 +84,34 @@ export type RoomBooking = {
   total_cost: number | null;
   amount_paid: number;
   room_capacity: number | null;
+  // Kids (2 and under) a room takes by default; null = no limit
+  // (migration 20261013). Shown against what's assigned, never refused.
+  max_kids?: number | null;
+  // Filled in by the deck from room_booking_nights / room_slot_capacity, not
+  // columns of room_bookings. A night missing from night_rooms has every
+  // room; a room with no room_caps entry has the booking's own capacity.
+  night_rooms?: Record<string, number>;
+  room_caps?: RoomCap[];
+  // Who added the row (migration 20261010) — decides whether an editor may
+  // delete it. Null on rows from before it was recorded, and absent on a
+  // database without the migration.
+  created_by?: string | null;
 };
+
+// One room of a booking with a capacity of its own, for the whole stay
+// (night null) or one night. A night entry beats a whole-stay one, which
+// beats the booking's room_capacity / max_kids.
+export type RoomCap = {
+  id?: string;
+  slot_number: number;
+  night: string | null;
+  max_adults: number;
+  max_kids: number | null;
+};
+
+// A booking's rooms on one night, where it differs from rooms_booked.
+export type RoomNightRow = { id?: string; booking_id: string; night: string; rooms_available: number };
+export type RoomCapRow = RoomCap & { booking_id: string };
 
 // Where a guest is in the invitation cycle. `draft` is ours alone — it means
 // nobody has sent them their link yet, and sending it is what ends it. The
@@ -121,7 +152,21 @@ export type Guest = {
   invite_sent_at?: string | null;
   last_reminded_at?: string | null;
   reminder_count?: number | null;
+  // Kids aged 2 and under in this invitation (migration 20261012). Recorded
+  // and shown, never counted: invited_count is the adults, and it alone
+  // drives seats, plates, beds and rooms.
+  invited_kids?: number | null;
+  // A different head count for one ceremony, keyed by its slug: fewer at
+  // the haldi than at the wedding, say. A ceremony not in here uses
+  // invited_count / invited_kids. adults never exceeds invited_count.
+  event_counts?: Record<string, EventCount> | null;
+  // Who added the row (migration 20261010) — decides whether an editor may
+  // delete it. Null on rows from before it was recorded, and absent on a
+  // database without the migration.
+  created_by?: string | null;
 };
+
+export type EventCount = { adults: number; kids: number };
 
 export type Party = {
   id: string;
@@ -146,6 +191,9 @@ export type Assignment = {
   // A room held for the bride or the groom (migration 20261003): no guest, no
   // party, one bed. Optional because a database without it doesn't return it.
   reserved_for?: "bride" | "groom" | null;
+  // Kids aged 2 and under sleeping in this room on top of `headcount`
+  // (migration 20261012). They take no bed; a room may still limit them.
+  kids?: number | null;
 };
 
 export const EVENTS = ["sangeet", "haldi", "wedding", "reception"] as const;
