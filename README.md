@@ -1150,7 +1150,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261013_room_nights_and_capacity.sql` | 2026-11-29 |
 | `20261014_expenses_and_attachments.sql` | 2026-11-29 (also creates the private Storage bucket `deck-attachments`) |
 | `20261015_money_views.sql` | 2026-11-29 |
-| `20261016_room_triggers_definer.sql` | not yet applied (fixes room assignments after 20261015) |
+| `20261016_room_triggers_definer.sql` | 2026-11-29 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
