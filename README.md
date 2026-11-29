@@ -1226,6 +1226,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261019_member_prefs.sql` | 2026-11-30 |
 | `20261020_updated_at.sql` | 2026-11-30 |
 | `20261021_ritual_dedupe.sql` | 2026-11-30 |
+| `20261022_place_delete_cascades_rides.sql` | 2026-11-30 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -2016,9 +2017,11 @@ never changes what the button does.
    coordinates: a click writes into them and typing moves the pin, so whichever was done last is what
    gets saved.
    Bus stands are not seeded on purpose — a geofence on a guessed spot breaks trip start and end.
-   A place can be deleted from its row, unless any ride, cancelled ones included, starts or ends
-   there. `rides` holds it `on delete restrict` so the ride history keeps its endpoints. Edit such a
-   place instead.
+   A place can be deleted from its row, and every ride that starts or ends there goes with it:
+   completed, cancelled and live ones, along with their guests, route points and declines
+   (`20261022` makes both of `rides`' location keys `on delete cascade`). The confirm counts the
+   rides first and calls out any still booked or on the road. To keep the history, edit the place
+   instead.
 3. Transport → **Fleet** → add each car, link it to that vendor, set hire dates and seats.
 4. Transport → **Drivers** → add each driver against a car with a PIN, then send them their link and
    their PIN as two separate messages.
