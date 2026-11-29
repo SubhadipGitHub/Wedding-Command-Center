@@ -5,7 +5,7 @@
 // its own component, so the map had to leave app/page.tsx to reach it.
 
 import type { ComponentType } from "react";
-import { Building2, Camera, Hotel as HotelIcon, Landmark, Palette, Truck, Utensils } from "lucide-react";
+import { Building2, Camera, Hotel as HotelIcon, Landmark, Palette, Receipt, Truck, Utensils } from "lucide-react";
 
 export const VENDOR_CATEGORY_LABELS: Record<string, string> = {
   accommodation: "Accommodation",
@@ -15,6 +15,9 @@ export const VENDOR_CATEGORY_LABELS: Record<string, string> = {
   decor: "Decor",
   transport: "Transport",
   other: "Other",
+  // Not a vendor category: the Overview's row for expenses not tied to a
+  // vendor (migration 20261014).
+  misc: "Miscellaneous expenses",
 };
 
 // One icon per vendor category, so a row reads at a glance without parsing
@@ -27,4 +30,5 @@ export const VENDOR_CATEGORY_ICONS: Record<string, ComponentType<{ size?: number
   decor: Palette,
   transport: Truck,
   other: Building2,
+  misc: Receipt,
 };

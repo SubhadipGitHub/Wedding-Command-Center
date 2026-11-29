@@ -90,3 +90,40 @@ export async function fileToSquareDataUrl(
     done();
   }
 }
+
+/**
+ * A receipt or quote photographed on a phone, made small enough to keep:
+ * the long edge brought down to `maxEdge` and saved as a JPEG, which also
+ * drops its EXIF (and the location a phone camera writes into it). If the
+ * JPEG would come out no smaller, the original is kept. A GIF is returned as
+ * it is, since re-encoding would lose its animation and it is rarely large.
+ *
+ * Returns the original file if the browser can't decode it, rather than
+ * refusing: the upload is still worth having at full size.
+ */
+export async function downscaleImage(file: File, maxEdge = 1600, quality = 0.82): Promise<File> {
+  if (!file.type.startsWith("image/") || file.type === "image/gif") return file;
+  let decoded: Awaited<ReturnType<typeof decode>>;
+  try {
+    decoded = await decode(file);
+  } catch {
+    return file;
+  }
+  try {
+    const scale = Math.min(1, maxEdge / Math.max(decoded.width, decoded.height, 1));
+    const w = Math.max(1, Math.round(decoded.width * scale));
+    const h = Math.max(1, Math.round(decoded.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.drawImage(decoded.source, 0, 0, w, h);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+    if (!blob || blob.size >= file.size) return file;
+    const base = file.name.replace(/\.[^.]+$/, "") || "photo";
+    return new File([blob], `${base}.jpg`, { type: "image/jpeg", lastModified: file.lastModified });
+  } finally {
+    decoded.done();
+  }
+}

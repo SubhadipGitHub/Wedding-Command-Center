@@ -2567,6 +2567,49 @@ body.is-col-resizing {
   background: var(--color-success-fg);
   border-color: var(--color-success-fg);
 }
+/* A room this booking doesn't have on the night shown (fewer rooms that
+   night): drawn so the numbering stays put, hatched, and not clickable. */
+.room-map-tile.not-booked {
+  cursor: default;
+  border-style: dashed;
+  color: var(--color-text-faint);
+  background: repeating-linear-gradient(
+    135deg,
+    var(--color-surface-alt) 0 6px,
+    var(--color-surface) 6px 12px
+  );
+}
+.room-map-tile.not-booked:hover {
+  border-color: var(--color-border);
+}
+/* Someone in the room is over its limit: more kids than it takes, or more
+   adults than its beds (only old rows can be). */
+.room-map-tile.over {
+  border-color: var(--color-danger-fg);
+}
+.room-night[data-state="off"] {
+  background: transparent;
+  border-style: dashed;
+  opacity: 0.5;
+}
+/* Whether the room supports who is in it: shown, never refused. */
+.room-support {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.room-support.ok {
+  background: var(--color-success-bg);
+  color: var(--color-success-fg);
+}
+.room-support.over {
+  background: var(--color-danger-bg);
+  color: var(--color-danger-fg);
+}
 .room-fill-badge {
   display: inline-flex;
   align-items: center;
@@ -8054,4 +8097,264 @@ button.rt-seg:focus-visible {
     width: 44px;
     height: 44px;
   }
+}
+
+/* ---- Booking form: vary by night and room (BookingVariations) ---------- */
+.booking-vary {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-alt);
+  padding: 8px 12px;
+}
+.booking-vary > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.booking-vary-count {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--color-primary-dark);
+}
+.booking-vary-block {
+  margin-top: 12px;
+}
+.booking-vary-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.booking-vary-help {
+  margin: 4px 0 8px;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+.booking-vary-nights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.booking-vary-night {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.booking-vary-caps {
+  display: grid;
+  grid-template-columns: minmax(84px, 1fr) minmax(110px, 1.4fr) 70px 70px auto;
+  gap: 6px 8px;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+.booking-vary-dupe {
+  grid-column: 1 / -1;
+  font-size: 11.5px;
+  color: var(--color-danger-fg);
+}
+@media (max-width: 860px) {
+  .booking-vary-caps {
+    grid-template-columns: 1fr 1fr;
+  }
+  .booking-vary-caps > span:nth-child(-n + 5) {
+    display: none;
+  }
+}
+
+/* ---- Files on vendors and expenses (AttachmentsPanel / AttachmentPreview) - */
+.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--color-primary);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-align: left;
+}
+.attach-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.attach-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+}
+.attach-item:hover {
+  border-color: var(--color-primary);
+}
+.attach-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.attach-meta {
+  font-size: 11.5px;
+  color: var(--color-text-faint);
+  white-space: nowrap;
+}
+.attach-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 10px;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-alt);
+  font-size: 13px;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+.attach-drop.dragging {
+  border-color: var(--color-primary);
+  background: var(--color-accent-light);
+}
+.attach-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.attach-count:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+.attach-preview-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.attach-preview-stage {
+  margin-top: 12px;
+  min-height: 240px;
+  max-height: 72vh;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-alt);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.attach-preview-stage.is-grid {
+  align-items: stretch;
+  justify-content: flex-start;
+  overflow: hidden;
+  background: var(--color-surface);
+}
+.attach-preview-img {
+  max-width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+.attach-preview-img.zoomed {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+  align-self: flex-start;
+}
+.attach-preview-pdf {
+  width: 100%;
+  height: 70vh;
+  border: 0;
+  background: var(--color-surface);
+}
+.attach-preview-hint {
+  margin: 6px 10px;
+  font-size: 12px;
+  color: var(--color-text-faint);
+}
+.attach-preview-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 30px 16px;
+  font-size: 13px;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+.attach-sheet-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px;
+  border-bottom: 1px solid var(--color-border);
+}
+.attach-grid-box {
+  overflow: auto;
+  max-height: 62vh;
+}
+.attach-grid {
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.attach-grid th,
+.attach-grid td {
+  border: 1px solid var(--color-border);
+  padding: 4px 8px;
+  white-space: nowrap;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.attach-grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--color-surface-alt);
+  color: var(--color-text-faint);
+  font-weight: 600;
+  text-align: center;
+}
+.attach-grid tbody th {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--color-surface-alt);
+  color: var(--color-text-faint);
+  font-weight: 600;
+}
+.attach-grid tr.is-head td {
+  font-weight: 700;
+  background: var(--color-accent-light);
 }

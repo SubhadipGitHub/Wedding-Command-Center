@@ -2,9 +2,9 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CheckCircle2, ChevronLeft, ChevronRight, Columns3, Info, Search, X } from "lucide-react";
+import { CheckCircle2, ChevronLeft, ChevronRight, Columns3, Eye, Info, RotateCcw, Search, X } from "lucide-react";
 import { btnGhost, card, input, td, th } from "../../lib/ui";
-import type { ColumnSpec } from "../../lib/useColumnWidths";
+import { visibleColumns, type ColumnSpec } from "../../lib/useColumnWidths";
 
 // Shared UI components for the Command Deck.
 //
@@ -141,6 +141,10 @@ const FOCUSABLE =
 // trap, tabbing off the last field walked into the page *behind* the overlay,
 // where a screen reader would read a form the user cannot see and a sighted
 // keyboard user would lose the focus ring entirely.
+// Dialogs open on top of one another (a file preview over a vendor's files):
+// only the top one answers Escape and keeps Tab inside itself.
+const modalStack: object[] = [];
+
 export function Modal({
   open,
   onClose,
@@ -175,6 +179,17 @@ export function Modal({
   // Recorded on mousedown: a text selection that starts inside the panel and
   // releases over the backdrop must not read as "clicked outside".
   const pressedBackdrop = useRef(false);
+  const me = useRef<object>({});
+
+  useEffect(() => {
+    if (!open) return;
+    const self = me.current;
+    modalStack.push(self);
+    return () => {
+      const i = modalStack.lastIndexOf(self);
+      if (i >= 0) modalStack.splice(i, 1);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -191,6 +206,7 @@ export function Modal({
   useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
+      if (modalStack[modalStack.length - 1] !== me.current) return;
       if (e.key === "Escape") {
         onClose();
         return;
@@ -390,6 +406,12 @@ export type MenuItem = {
   onClick: () => void;
   danger?: boolean;
   active?: boolean;
+  /** Keep the menu open after this item is picked — a checkbox list. */
+  keepOpen?: boolean;
+  /** Renders a checkbox instead of a check mark, for an on/off choice. */
+  checkbox?: boolean;
+  /** Draws a divider above this item. */
+  separator?: boolean;
 };
 
 // Small self-contained dropdown (Actions menu, per-row kebab menu). Closes on
@@ -513,17 +535,33 @@ export function DropdownMenu({
           <button
             key={i}
             type="button"
-            role="menuitem"
+            role={it.checkbox ? "menuitemcheckbox" : "menuitem"}
+            aria-checked={it.checkbox ? !!it.active : undefined}
             className="dropdown-item"
-            style={{ color: it.danger ? "var(--color-danger-fg)" : "var(--color-text)" }}
+            style={{
+              color: it.danger ? "var(--color-danger-fg)" : "var(--color-text)",
+              borderTop: it.separator ? "1px solid var(--color-border)" : undefined,
+            }}
             onClick={() => {
-              setOpen(false);
+              if (!it.keepOpen) setOpen(false);
               it.onClick();
             }}
           >
-            <ItemIcon size={14} />
+            {it.checkbox ? (
+              <input
+                type="checkbox"
+                className="checkbox-input"
+                checked={!!it.active}
+                readOnly
+                tabIndex={-1}
+                aria-hidden="true"
+                style={{ margin: 0, pointerEvents: "none" }}
+              />
+            ) : (
+              <ItemIcon size={14} />
+            )}
             {it.label}
-            {it.active && <CheckCircle2 size={13} style={{ marginLeft: "auto" }} />}
+            {it.active && !it.checkbox && <CheckCircle2 size={13} style={{ marginLeft: "auto" }} />}
           </button>
         );
       })}
@@ -938,22 +976,82 @@ export function DataTable({
   /** Names the scroll region for a screen reader. */
   label: string;
   columns: ColumnSpec[];
-  cols: ColumnWidthsApi & { total: number };
+  cols: ColumnWidthsApi & { total: number; hidden?: ReadonlySet<string> };
   special?: Partial<Record<string, React.ReactNode>>;
   pinned?: Partial<Record<string, number>>;
   heads?: Partial<Record<string, React.ReactNode>>;
   children: React.ReactNode;
 }) {
+  // Hidden columns are dropped here; the caller skips their body cells with
+  // `cols.show(key)` and sizes full-width rows with `cols.visibleCount`.
+  const shown = useMemo(() => (cols.hidden ? visibleColumns(columns, cols.hidden) : columns), [columns, cols.hidden]);
   return (
     <div className="table-box" tabIndex={0} role="region" aria-label={label}>
       <table className="data-table" style={{ width: cols.total, minWidth: "100%" }}>
-        <ColGroup columns={columns} widths={cols.widths} />
+        <ColGroup columns={shown} widths={cols.widths} />
         <thead>
-          <ResizableHeadRow columns={columns} cols={cols} special={special} pinned={pinned} heads={heads} />
+          <ResizableHeadRow columns={shown} cols={cols} special={special} pinned={pinned} heads={heads} />
         </thead>
         <tbody>{children}</tbody>
       </table>
     </div>
+  );
+}
+
+type ColumnsMenuApi = {
+  choosable: ColumnSpec[];
+  hidden: ReadonlySet<string>;
+  hiddenCount: number;
+  toggle: (key: string) => void;
+  showAll: () => void;
+  reset: () => void;
+};
+
+/** The items of a table's Columns menu: one checkbox per column the person
+ *  may hide, then "show all" and "reset widths". Exported so an Actions
+ *  menu can carry them too. */
+export function columnMenuItems(cols: ColumnsMenuApi): MenuItem[] {
+  return [
+    ...cols.choosable.map<MenuItem>((c) => ({
+      label: c.label,
+      icon: Columns3,
+      checkbox: true,
+      keepOpen: true,
+      active: !cols.hidden.has(c.key),
+      onClick: () => cols.toggle(c.key),
+    })),
+    ...(cols.hiddenCount > 0
+      ? [{ label: "Show all columns", icon: Eye, keepOpen: true, separator: true, onClick: cols.showAll }]
+      : []),
+    { label: "Reset column widths", icon: RotateCcw, separator: cols.hiddenCount === 0, onClick: cols.reset },
+  ];
+}
+
+/**
+ * Choose which columns a table shows, and put widths back. The choice is
+ * this person's, kept in this browser (`useColumnWidths`); a column the deck
+ * forces off — money, for a coordinator — isn't offered. The trigger says how
+ * many are hidden, so a missing column is never a mystery.
+ */
+export function ColumnsMenu({ cols }: { cols: ColumnsMenuApi }) {
+  return (
+    <DropdownMenu
+      align="right"
+      items={columnMenuItems(cols)}
+      trigger={(_open, toggle) => (
+        <button
+          type="button"
+          className="btn-anim"
+          style={{ ...btnGhost, padding: "6px 9px" }}
+          onClick={toggle}
+          aria-label={cols.hiddenCount > 0 ? `Columns, ${cols.hiddenCount} hidden` : "Columns"}
+          title="Choose columns"
+        >
+          <Columns3 size={14} aria-hidden="true" />
+          {cols.hiddenCount > 0 && <span style={{ fontSize: 12 }}>{cols.hiddenCount} hidden</span>}
+        </button>
+      )}
+    />
   );
 }
 

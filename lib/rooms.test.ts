@@ -11,6 +11,12 @@ import {
   placedOnNight,
   planPlacement,
   roomNightTotals,
+  capOn,
+  roomsOn,
+  roomBookedOn,
+  supportOn,
+  withRoomOverrides,
+  hasVariations,
 } from "./rooms";
 import { makeRoomPlacement } from "./guests";
 import type { Assignment, RoomBooking } from "./types";
@@ -245,5 +251,80 @@ describe("availabilityByNight", () => {
     const a = availabilityByNight([b1, b2, b3], occ, hc, "rooms");
     expect(tightestNight(a.perHotel.h1)).toEqual({ booked: 5, used: 2, free: 3 });
     expect(tightestNight(undefined)).toBeNull();
+  });
+});
+
+describe("a booking that varies by night and by room", () => {
+  // 10–12 Dec, 5 rooms of 3 beds; only 3 rooms on the 10th; room 2 is a
+  // twin for the whole stay that takes one kid, and on the 12th sleeps one.
+  const [b] = withRoomOverrides(
+    [booking("b1", { rooms_booked: 5, max_kids: 2 })],
+    [
+      { booking_id: "b1", night: "2026-12-10", rooms_available: 3 },
+      { booking_id: "b1", night: "2026-12-20", rooms_available: 1 }, // outside: dropped
+    ],
+    [
+      { booking_id: "b1", slot_number: 2, night: null, max_adults: 2, max_kids: 1 },
+      { booking_id: "b1", slot_number: 2, night: "2026-12-12", max_adults: 1, max_kids: 0 },
+      { booking_id: "b1", slot_number: 9, night: null, max_adults: 4, max_kids: null }, // no such room: dropped
+    ]
+  );
+
+  it("folds the overrides onto the booking, dropping ones outside it", () => {
+    expect(b.night_rooms).toEqual({ "2026-12-10": 3 });
+    expect(b.room_caps).toHaveLength(2);
+    expect(hasVariations(b)).toBe(true);
+    expect(hasVariations(booking("plain"))).toBe(false);
+  });
+
+  it("has fewer rooms on the night that says so", () => {
+    expect(roomsOn(b, "2026-12-10")).toBe(3);
+    expect(roomsOn(b, "2026-12-11")).toBe(5);
+    expect(roomBookedOn(b, 4, "2026-12-10")).toBe(false);
+    expect(roomBookedOn(b, 4, "2026-12-11")).toBe(true);
+    expect(roomBookedOn(b, 1, "2026-12-13")).toBe(false); // after the booking
+  });
+
+  it("gives a room its own size: a night beats the whole stay, which beats the booking", () => {
+    expect(capOn(b, 1, "2026-12-11")).toEqual({ adults: 3, kids: 2 });
+    expect(capOn(b, 2, "2026-12-11")).toEqual({ adults: 2, kids: 1 });
+    expect(capOn(b, 2, "2026-12-12")).toEqual({ adults: 1, kids: 0 });
+  });
+
+  it("counts only booked room-nights, at each room's own size", () => {
+    const a = availabilityByNight([b], buildOccupancy([b], []), hc, "rooms");
+    expect(a.perBooking.b1["2026-12-10"]).toEqual({ booked: 3, used: 0, free: 3 });
+    expect(a.perBooking.b1["2026-12-11"]).toEqual({ booked: 5, used: 0, free: 5 });
+    const beds = availabilityByNight([b], buildOccupancy([b], []), hc, "beds");
+    expect(beds.perBooking.b1["2026-12-10"].booked).toBe(3 + 2 + 3); // rooms 1–3, room 2 a twin
+    expect(beds.perBooking.b1["2026-12-12"].booked).toBe(3 + 1 + 3 + 3 + 3);
+    expect(roomNightTotals([b], buildOccupancy([b], []), hc).roomNights).toBe(3 + 5 + 5);
+  });
+
+  it("never plans anyone into a room that isn't booked that night", () => {
+    const occ = buildOccupancy([b], []);
+    const plan = planPlacement({ booking: b, slot: 4, nights: ["2026-12-10", "2026-12-11"], need: () => 2, occ, headcountOf: hc });
+    // the 10th has no room 4, so the two spill into room 1; the 11th uses room 4
+    expect(plan.rows).toEqual([
+      { slot: 1, night: "2026-12-10", people: 2 },
+      { slot: 4, night: "2026-12-11", people: 2 },
+    ]);
+  });
+
+  it("fills a room only to its own beds", () => {
+    const occ = buildOccupancy([b], []);
+    const plan = planPlacement({ booking: b, slot: 2, nights: ["2026-12-11"], need: () => 3, occ, headcountOf: hc, spill: false });
+    expect(plan.rows).toEqual([{ slot: 2, night: "2026-12-11", people: 2 }]);
+    expect(plan.short).toEqual({ "2026-12-11": 1 });
+  });
+
+  it("says whether a room supports its kids, without refusing them", () => {
+    const occ = buildOccupancy([b], [row("k", { slot_number: 2, headcount: 2, kids: 2, party_id: "p" })]);
+    const sup = supportOn(b, occ, 2, "2026-12-11", hc);
+    expect(sup).toMatchObject({ adults: 2, kids: 2, adultsOver: 0, kidsOver: 1, ok: false });
+    expect(supportOn(b, occ, 1, "2026-12-11", hc).ok).toBe(true);
+    const unlimited = booking("u");
+    const occU = buildOccupancy([unlimited], [row("k2", { room_booking_id: "u", kids: 5 })]);
+    expect(supportOn(unlimited, occU, 1, "2026-12-10", hc).kidsOver).toBe(0);
   });
 });

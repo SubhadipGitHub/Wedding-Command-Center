@@ -206,8 +206,9 @@ export default function CalendarTab({
                   const inRange = d >= b.start_date && d <= b.end_date;
                   const assignedCount = inRange ? assignedCountForBookingOnDate(b.id, d) : 0;
                   const cellStyle: React.CSSProperties = {
-                    background: inRange ? paymentBg(b.payment_status) : "transparent",
-                    color: inRange ? paymentFg(b.payment_status) : "var(--color-text-faint)",
+                    // No payment status for a coordinator (20261015): a neutral cell, not "unpaid".
+                    background: inRange ? (b.payment_status ? paymentBg(b.payment_status) : "var(--color-surface-alt)") : "transparent",
+                    color: inRange ? (b.payment_status ? paymentFg(b.payment_status) : "var(--color-text-muted)") : "var(--color-text-faint)",
                     borderRadius: 4,
                     fontSize: 11,
                     textAlign: "center",

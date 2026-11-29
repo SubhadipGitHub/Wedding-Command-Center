@@ -78,6 +78,8 @@ type Props = {
   onGoToTab: (tab: DeckTab) => void;
   onFocusGuests: (focus: GuestFocus) => void;
   onScopeCeremony: (eventId: string) => void;
+  /** False for a coordinator: the money band and the payments table go. */
+  showMoney?: boolean;
 };
 
 const SEVERITY_STYLE: Record<Insight["severity"], { color: string; label: string }> = {
@@ -111,6 +113,7 @@ export default function OverviewTab({
   onGoToTab,
   onFocusGuests,
   onScopeCeremony,
+  showMoney = true,
 }: Props) {
   const [showAllInsights, setShowAllInsights] = useState(false);
   const suggestionsRef = useRef<HTMLDivElement | null>(null);
@@ -265,10 +268,11 @@ export default function OverviewTab({
       </KpiGroup>
 
       {/* ---- money ---- */}
+      {showMoney && (
       <KpiGroup
         icon={IndianRupee}
         title="Money"
-        note="Tracked on vendors only. A room booking inherits its cost from the vendor it's linked to, so nothing is counted twice — and an unlinked booking is counted nowhere."
+        note="Vendors, plus miscellaneous expenses not tied to a vendor. A room booking inherits its cost from the vendor it's linked to, and an expense tied to a vendor is part of that vendor, so nothing is counted twice."
         footer={
           money.perHead !== null || money.perRoomNight !== null ? (
             <>
@@ -301,6 +305,7 @@ export default function OverviewTab({
           title="Of the total entered — which is only as complete as the vendor list."
         />
       </KpiGroup>
+      )}
 
       {/* ---- readiness ---- */}
       <KpiGroup
@@ -516,6 +521,12 @@ export default function OverviewTab({
                     <td style={{ ...td, fontVariantNumeric: "tabular-nums" }}>
                       {c.invited}
                       <span style={{ color: "var(--color-text-faint)" }}> · {c.invitations}</span>
+                      {c.kids > 0 && (
+                        <span style={{ color: "var(--color-text-faint)" }} title="Kids aged 2 and under: recorded, not counted">
+                          {" "}
+                          · +{c.kids} kid{c.kids === 1 ? "" : "s"}
+                        </span>
+                      )}
                     </td>
                     <td style={{ ...td, color: "var(--color-success-fg)", fontVariantNumeric: "tabular-nums" }}>{c.confirmed}</td>
                     <td style={{ ...td, color: c.pending > 0 ? "var(--color-warning-fg)" : undefined, fontVariantNumeric: "tabular-nums" }}>
@@ -539,6 +550,7 @@ export default function OverviewTab({
       <VelocityCard velocity={velocity} countdown={countdown} onFocusGuests={onFocusGuests} />
 
       {/* ---- payments, per category ---- */}
+      {showMoney && (
       <div style={card}>
         <SectionHeader
           icon={IndianRupee}
@@ -600,6 +612,7 @@ export default function OverviewTab({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

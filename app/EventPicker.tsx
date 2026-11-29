@@ -128,8 +128,8 @@ export default function EventPicker({
                         letterSpacing: 0.4,
                         borderRadius: 999,
                         padding: "3px 10px",
-                        background: ev.role === "viewer" ? "var(--color-border)" : "var(--color-accent-light)",
-                        color: ev.role === "viewer" ? "var(--color-text-muted)" : "var(--color-primary-dark)",
+                        background: ev.role === "viewer" || ev.role === "coordinator" ? "var(--color-border)" : "var(--color-accent-light)",
+                        color: ev.role === "viewer" || ev.role === "coordinator" ? "var(--color-text-muted)" : "var(--color-primary-dark)",
                         flexShrink: 0,
                       }}
                     >

@@ -37,6 +37,7 @@ export default function VendorEditor({
   error,
   onSave,
   onClose,
+  files,
 }: {
   /** "__new__" for a new vendor, a vendor id to edit one, null when closed. */
   editingId: string | null;
@@ -47,6 +48,9 @@ export default function VendorEditor({
   /** Writes the vendor. Resolves once the page has finished with it. */
   onSave: (payload: VendorPayload) => Promise<void>;
   onClose: () => void;
+  /** The vendor's quotes, contracts and invoices (migration 20261014), from
+      the page. Undefined hides the section, for a coordinator. */
+  files?: React.ReactNode;
 }) {
   const [vName, setVName] = useState("");
   const [vCategory, setVCategory] = useState<Vendor["category"]>("accommodation");
@@ -194,6 +198,17 @@ export default function VendorEditor({
           </Field>
         </FormSection>
       </form>
+      {files !== undefined && (
+        <FormSection title="Quotes, contracts and invoices" help="Files attached here preview in the deck, and are listed under Vendors → All files.">
+          <div style={{ gridColumn: "1 / -1" }}>
+            {editingId === "__new__" ? (
+              <p style={{ margin: 0, fontSize: 12.5, color: "var(--color-text-faint)" }}>Add the vendor first, then attach its files here.</p>
+            ) : (
+              files
+            )}
+          </div>
+        </FormSection>
+      )}
       <div className="modal-actions-row">
         <button className="btn-anim" style={btn} type="submit" form="vendor-form" disabled={savingVendor}>
           {savingVendor ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}

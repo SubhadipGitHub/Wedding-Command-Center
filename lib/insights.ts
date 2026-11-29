@@ -13,7 +13,7 @@
 // the same set weighed up rather than a second calculation, which is the only
 // way the number and the list can't contradict each other.
 
-import { GuestFocus, rsvpStatus, plateBucket, seatsOf, roomsFor } from "./guests";
+import { GuestFocus, rsvpStatus, plateBucket, seatsOf, roomsFor, eventSeats } from "./guests";
 import type { GuestTotals } from "./guests";
 import { addDaysISO, daysBetweenISO, todayISO } from "./dates";
 import type { Guest, RoomBooking, TimelineEvent, Vendor } from "./types";
@@ -542,6 +542,8 @@ export type CeremonyRow = {
   notSent: number;
   roomsNeeded: number;
   platesUnknown: number;
+  /** Kids (2 and under) invited to this ceremony: shown, never counted. */
+  kids: number;
 };
 
 /**
@@ -555,6 +557,10 @@ export type CeremonyRow = {
 export function ceremonyMatrix(guests: Guest[], leafEvents: TimelineEvent[], capacity: number): CeremonyRow[] {
   return leafEvents.map((e) => {
     const going = guests.filter((g) => (g.events_invited || []).includes(e.event_id));
+    // People at *this* ceremony: a guest may bring fewer to the haldi than
+    // to the wedding (guests.event_counts). Adults only, as everywhere.
+    const at = (g: Guest) => eventSeats(g, e.event_id).adults;
+    const sum = (rows: Guest[]) => rows.reduce((n, g) => n + at(g), 0);
     const confirmed = going.filter((g) => rsvpStatus(g) === "confirmed");
     const wantRoom = confirmed.filter((g) => g.accommodation_needed === true);
     return {
@@ -562,15 +568,15 @@ export function ceremonyMatrix(guests: Guest[], leafEvents: TimelineEvent[], cap
       name: eventLabel(e),
       date: e.event_date,
       invitations: going.length,
-      invited: going.reduce((n, g) => n + seatsOf(g), 0),
-      confirmed: confirmed.reduce((n, g) => n + seatsOf(g), 0),
-      pending: going.filter((g) => rsvpStatus(g) === "pending").reduce((n, g) => n + seatsOf(g), 0),
-      declined: going.filter((g) => rsvpStatus(g) === "declined").reduce((n, g) => n + seatsOf(g), 0),
-      notSent: going.filter((g) => rsvpStatus(g) === "draft").reduce((n, g) => n + seatsOf(g), 0),
+      invited: sum(going),
+      confirmed: sum(confirmed),
+      pending: sum(going.filter((g) => rsvpStatus(g) === "pending")),
+      declined: sum(going.filter((g) => rsvpStatus(g) === "declined")),
+      notSent: sum(going.filter((g) => rsvpStatus(g) === "draft")),
+      // A room is for the stay, so it is sized from the whole invitation.
       roomsNeeded: wantRoom.reduce((n, g) => n + roomsFor(seatsOf(g), capacity), 0),
-      platesUnknown: confirmed
-        .filter((g) => plateBucket(g.plate_preference) === "not said")
-        .reduce((n, g) => n + seatsOf(g), 0),
+      platesUnknown: sum(confirmed.filter((g) => plateBucket(g.plate_preference) === "not said")),
+      kids: going.reduce((n, g) => n + eventSeats(g, e.event_id).kids, 0),
     };
   });
 }

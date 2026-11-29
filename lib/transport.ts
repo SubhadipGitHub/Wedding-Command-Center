@@ -59,6 +59,8 @@ export type FleetVehicle = {
       `from` runs overnight, like a driver shift. */
   avail_from?: string | null;
   avail_to?: string | null;
+  // Who added the car (migration 20261010) — an editor may delete only their own.
+  created_by?: string | null;
 };
 
 /** FIXED: one amount per day or for the whole hire. PACKAGE: a daily base that

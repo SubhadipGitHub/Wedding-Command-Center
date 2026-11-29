@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { supabase } from "../../lib/supabaseClient";
+import { downloadCSV, type CsvCell } from "../../lib/csv";
+import { selectWithMoney } from "../../lib/money";
 import {
   derivePaymentStatus,
   filterRows,
@@ -23,6 +25,7 @@ import {
   NoMatches,
   Pager,
   ResetColumnsButton,
+  ColumnsMenu,
   SearchInput,
   SectionHeader,
   stickyColStyle,
@@ -103,6 +106,8 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  Download,
+  ChevronDown,
   Truck,
   UserCheck,
   UserPlus,
@@ -148,6 +153,13 @@ type Props = {
   bookingEnabled: boolean;
   vendors: VendorLite[];
   guests: GuestLite[];
+  /** The signed-in account: whose hidden columns to use, and whether a car
+      is theirs to delete. */
+  currentUserId?: string | null;
+  /** False for a coordinator: no rates, costs or payments anywhere here. */
+  showMoney?: boolean;
+  /** The owner or an admin deletes any car; an editor only one they added. */
+  canDelete?: (row: { created_by?: string | null }) => boolean;
 };
 
 const PAGE_SIZE = 25;
@@ -161,7 +173,7 @@ const LOCATION_TYPES: LocationType[] = ["AIRPORT", "STATION", "BUS_STAND", "HOTE
 // inside the component.
 const ACTIONS: ColumnSpec = { key: "actions", label: "Actions", width: 52, min: 52, resizable: false };
 const RIDE_COLUMNS: ColumnSpec[] = [
-  { key: "when", label: "When", width: 170, min: 110 },
+  { key: "when", label: "When", width: 170, min: 110, hideable: false },
   { key: "guest", label: "Guest", width: 170 },
   { key: "route", label: "Route", width: 270, min: 120 },
   { key: "driver", label: "Driver / vehicle", width: 160 },
@@ -170,7 +182,7 @@ const RIDE_COLUMNS: ColumnSpec[] = [
   ACTIONS,
 ];
 const DRIVER_COLUMNS: ColumnSpec[] = [
-  { key: "name", label: "Name", width: 190, min: 120 },
+  { key: "name", label: "Name", width: 190, min: 120, hideable: false },
   { key: "phone", label: "Phone", width: 130 },
   { key: "vehicle", label: "Vehicle", width: 180 },
   { key: "hours", label: "Hours", width: 180 },
@@ -180,17 +192,17 @@ const DRIVER_COLUMNS: ColumnSpec[] = [
   ACTIONS,
 ];
 const FLEET_COLUMNS: ColumnSpec[] = [
-  { key: "vehicle", label: "Vehicle", width: 180, min: 110 },
+  { key: "vehicle", label: "Vehicle", width: 180, min: 110, hideable: false },
   { key: "plate", label: "Plate", width: 120 },
   { key: "seats", label: "Seats", width: 70 },
   { key: "vendor", label: "Vendor", width: 170 },
   { key: "hired", label: "Hired", width: 200 },
   { key: "rate", label: "Rate", width: 150 },
   { key: "money", label: "Cost / paid / left", width: 260, min: 120 },
-  { ...ACTIONS, width: 84, min: 84 },
+  { ...ACTIONS, width: 112, min: 112 },
 ];
 const PLACE_COLUMNS: ColumnSpec[] = [
-  { key: "name", label: "Name", width: 300, min: 140 },
+  { key: "name", label: "Name", width: 300, min: 140, hideable: false },
   { key: "type", label: "Type", width: 150 },
   { key: "coords", label: "Coordinates", width: 200 },
   { key: "geofence", label: "Geofence", width: 110 },
@@ -204,6 +216,9 @@ export default function TransportTab({
   bookingEnabled,
   vendors,
   guests,
+  currentUserId = null,
+  showMoney = true,
+  canDelete = () => false,
 }: Props) {
   // Remembered per event (lib/sticky.ts): someone working the roster all
   // morning should not be dropped back on the map by every reload.
@@ -308,7 +323,8 @@ export default function TransportTab({
   const loadAll = useCallback(async () => {
     const [l, v, d, p, r, sh, cov, dec] = await Promise.all([
       supabase.from("authorized_locations").select("*").eq("event_id", eventId).order("name"),
-      supabase.from("fleet_vehicles").select("*").eq("event_id", eventId).order("vehicle_name"),
+      // Rates and costs come from their own view (migration 20261015).
+      selectWithMoney<FleetVehicle>("fleet_vehicles", eventId, "vehicle_name"),
       supabase.from("drivers").select("*").eq("event_id", eventId).order("name"),
       supabase.from("driver_locations").select("*").eq("event_id", eventId),
       supabase.from("rides").select("*").eq("event_id", eventId).order("scheduled_time"),
@@ -766,10 +782,14 @@ export default function TransportTab({
   const pagedRides = usePagedList(filteredRides, PAGE_SIZE);
   const pagedDrivers = usePagedList(filteredDrivers, PAGE_SIZE);
   const pagedVehicles = usePagedList(filteredVehicles, PAGE_SIZE);
-  const rideCols = useColumnWidths("transport.rides", RIDE_COLUMNS);
-  const driverCols = useColumnWidths("transport.drivers", DRIVER_COLUMNS);
-  const fleetCols = useColumnWidths("transport.fleet", FLEET_COLUMNS);
-  const placeCols = useColumnWidths("transport.places", PLACE_COLUMNS);
+  const colOpts = { userId: currentUserId };
+  const rideCols = useColumnWidths("transport.rides", RIDE_COLUMNS, colOpts);
+  const driverCols = useColumnWidths("transport.drivers", DRIVER_COLUMNS, colOpts);
+  const fleetCols = useColumnWidths("transport.fleet", FLEET_COLUMNS, {
+    userId: currentUserId,
+    forced: showMoney ? undefined : ["rate", "money"],
+  });
+  const placeCols = useColumnWidths("transport.places", PLACE_COLUMNS, colOpts);
   // One column per day of the roster, each its own width, so a day someone
   // widens stays wide. A stored width for a day no longer in the window is
   // simply never asked for.
@@ -900,6 +920,51 @@ export default function TransportTab({
       return;
     }
     setVehicleModal(null);
+    loadAll();
+  }
+
+
+  /** The fleet as a spreadsheet: the rows the search is showing, every
+      contract term flattened to text. Rates and money only for someone who
+      may see them. */
+  function exportFleetCSV() {
+    const vendorName = (id: string | null) => (id ? vendors.find((x) => x.id === id)?.name || "" : "");
+    const header: CsvCell[] = [
+      "vehicle", "plate", "seats", "vendor", "hire_start", "hire_end", "available_daily",
+      ...(showMoney ? ["rate", "extra_charges", "total_cost", "amount_paid", "remaining"] : []),
+      "notes",
+    ];
+    const rows: CsvCell[][] = filteredVehicles.map((v) => {
+      const extras = (v.extra_charges || [])
+        .map((c) => `${c.label} ${c.amount}${c.basis === "ONCE" ? " once" : c.basis === "ACTUALS" ? " at actuals" : CHARGE_BASIS_LABELS[c.basis] || ""}`)
+        .join("; ");
+      return [
+        v.vehicle_name,
+        plateOf(v),
+        v.seats,
+        vendorName(v.vendor_id),
+        v.hire_start || "",
+        v.hire_end || "",
+        formatAvailability(v),
+        ...(showMoney
+          ? [formatRate(v) || "", extras, v.total_cost ?? "", v.amount_paid || 0, v.total_cost ? Math.max((v.total_cost || 0) - (v.amount_paid || 0), 0) : ""]
+          : []),
+        v.notes || "",
+      ];
+    });
+    downloadCSV("fleet.csv", [header, ...rows]);
+  }
+
+  async function deleteVehicle(v: FleetVehicle) {
+    const drivingIt = drivers.filter((d) => d.vehicle_id === v.id).length;
+    const tail = drivingIt > 0 ? ` ${drivingIt} driver${drivingIt === 1 ? " is" : "s are"} assigned to it and will be left without a car.` : "";
+    if (!window.confirm(`Delete ${v.vehicle_name} (${plateOf(v)})?${tail} Past rides keep their history. This can't be undone.`)) return;
+    const { data, error: err } = await supabase.from("fleet_vehicles").delete().eq("id", v.id).select("id");
+    if (err) {
+      setError(err.message);
+      return;
+    }
+    setNotice(data && data.length > 0 ? `${v.vehicle_name} deleted.` : "That car was added by someone else, so only the owner or an admin can delete it.");
     loadAll();
   }
 
@@ -1541,7 +1606,7 @@ export default function TransportTab({
                   <Plus size={14} /> Plan ride
                 </button>
               )}
-              <ResetColumnsButton onReset={rideCols.reset} />
+              <ColumnsMenu cols={rideCols} />
             </div>
           </div>
 
@@ -1578,10 +1643,10 @@ export default function TransportTab({
               // so filtering to an empty bucket produced a blank tbody
               // with no explanation at all.
               rideQuery ? (
-                <NoMatches colSpan={RIDE_COLUMNS.length} query={rideQuery} />
+                <NoMatches colSpan={rideCols.visibleCount} query={rideQuery} />
               ) : (
                 <tr>
-                  <td className="cell-detail" colSpan={RIDE_COLUMNS.length} style={{ textAlign: "center", color: "var(--color-text-muted)", padding: "26px 8px" }}>
+                  <td className="cell-detail" colSpan={rideCols.visibleCount} style={{ textAlign: "center", color: "var(--color-text-muted)", padding: "26px 8px" }}>
                     {rideFilter === "all"
                       ? "No cabs booked yet."
                       : `No rides under “${RIDE_FILTERS.find(([k]) => k === rideFilter)?.[1]}”.`}
@@ -1661,6 +1726,7 @@ export default function TransportTab({
                         </span>
                       )}
                     </td>
+                    {rideCols.show("guest") && (
                     <td title={`${guestName} · ${r.party_size} ${r.party_size === 1 ? "person" : "people"}${r.flight_train_ref ? ` · ${r.flight_train_ref}` : ""}`}>
                       <span className="cell-clip">{guestName}</span>
                       <span className="cell-sub">
@@ -1668,10 +1734,14 @@ export default function TransportTab({
                         {r.flight_train_ref ? ` · ${r.flight_train_ref}` : ""}
                       </span>
                     </td>
+                    )}
+                    {rideCols.show("route") && (
                     <td title={`${pickup} → ${dropoff}`}>
                       <span className="cell-clip">{pickup}</span>
                       <span className="cell-sub">→ {dropoff}</span>
                     </td>
+                    )}
+                    {rideCols.show("driver") && (
                     <td title={d ? `${d.name}${v ? ` · ${plateOf(v)}` : ""}` : undefined}>
                       {d ? (
                         <>
@@ -1682,6 +1752,8 @@ export default function TransportTab({
                         <span style={{ color: "var(--color-text-faint)" }}>unassigned</span>
                       )}
                     </td>
+                    )}
+                    {rideCols.show("status") && (
                     <td title={statusNotes.length > 0 ? `${RIDE_STATUS_LABELS[r.status]}\n${statusNotes.join("\n")}` : undefined}>
                       <span className="ride-pill" style={{ background: colors.bg, color: colors.fg }}>
                         {RIDE_STATUS_LABELS[r.status]}
@@ -1693,6 +1765,8 @@ export default function TransportTab({
                         </span>
                       )}
                     </td>
+                    )}
+                    {rideCols.show("trip") && (
                     <td>
                       {r.status === "COMPLETED" ? (
                         <>
@@ -1703,6 +1777,7 @@ export default function TransportTab({
                         "—"
                       )}
                     </td>
+                    )}
                     <td style={{ overflow: "visible" }}>
                       {canEdit && (
                       <DropdownMenu
@@ -1784,13 +1859,13 @@ export default function TransportTab({
                   <Plus size={14} /> Add driver
                 </button>
               )}
-              <ResetColumnsButton onReset={driverCols.reset} />
+              <ColumnsMenu cols={driverCols} />
             </div>
           </div>
 
           <DataTable label="Drivers" columns={DRIVER_COLUMNS} cols={driverCols} pinned={{ name: 0 }}>
             {pagedDrivers.pageItems.length === 0 && driverQuery ? (
-              <NoMatches colSpan={DRIVER_COLUMNS.length} query={driverQuery} />
+              <NoMatches colSpan={driverCols.visibleCount} query={driverQuery} />
             ) : (
               pagedDrivers.pageItems.map((d) => {
                 const pos = positions[d.driver_id];
@@ -1811,7 +1886,10 @@ export default function TransportTab({
                         <span className="cell-clip" style={{ fontWeight: 600 }}>{d.name}</span>
                       </span>
                     </td>
+                    {driverCols.show("phone") && (
                     <td>{d.phone || "—"}</td>
+                    )}
+                    {driverCols.show("vehicle") && (
                     <td title={v ? `${v.vehicle_name} · ${plateOf(v)}` : "No vehicle, so this driver can't be dispatched"}>
                       {v ? (
                         <>
@@ -1822,6 +1900,8 @@ export default function TransportTab({
                         <span style={{ color: "var(--color-danger-fg)" }}>none — can&apos;t be dispatched</span>
                       )}
                     </td>
+                    )}
+                    {driverCols.show("hours") && (
                     <td>
                       {today ? (
                         <>
@@ -1836,6 +1916,8 @@ export default function TransportTab({
                         <span style={{ color: "var(--color-text-muted)" }}>any time</span>
                       )}
                     </td>
+                    )}
+                    {driverCols.show("lastSeen") && (
                     <td>
                       {pos ? (
                         <>
@@ -1848,7 +1930,11 @@ export default function TransportTab({
                         <span style={{ color: "var(--color-text-muted)" }}>never</span>
                       )}
                     </td>
+                    )}
+                    {driverCols.show("km") && (
                     <td>{Number(d.total_kms_completed || 0).toFixed(1)}</td>
+                    )}
+                    {driverCols.show("status") && (
                     <td>
                       {/* Three states, not two. "Active" used to cover both
                           a driver working now and one rostered off until
@@ -1858,6 +1944,7 @@ export default function TransportTab({
                         {DUTY_LABELS[dutyNow]}
                       </span>
                     </td>
+                    )}
                     <td style={{ overflow: "visible" }}>
                       <DropdownMenu
                         align="right"
@@ -1979,7 +2066,16 @@ export default function TransportTab({
                   <Plus size={14} /> Add vehicle
                 </button>
               )}
-              <ResetColumnsButton onReset={fleetCols.reset} />
+              <ColumnsMenu cols={fleetCols} />
+              <DropdownMenu
+                align="right"
+                trigger={(open, toggle) => (
+                  <button type="button" className="btn-anim" style={btnGhost} onClick={toggle}>
+                    Actions <ChevronDown size={13} style={{ transform: open ? "rotate(180deg)" : undefined, transition: "transform 140ms" }} />
+                  </button>
+                )}
+                items={[{ label: "Export fleet (CSV)", icon: Download, onClick: exportFleetCSV }]}
+              />
             </div>
           </div>
 
@@ -2003,7 +2099,7 @@ export default function TransportTab({
 
           <DataTable label="Fleet" columns={FLEET_COLUMNS} cols={fleetCols} pinned={{ vehicle: 0 }}>
             {pagedVehicles.pageItems.length === 0 && vehicleQuery ? (
-              <NoMatches colSpan={FLEET_COLUMNS.length} query={vehicleQuery} />
+              <NoMatches colSpan={fleetCols.visibleCount} query={vehicleQuery} />
             ) : (
               pagedVehicles.pageItems.map((v) => {
                 const remaining = (v.total_cost || 0) - (v.amount_paid || 0);
@@ -2014,6 +2110,7 @@ export default function TransportTab({
                     <td className="sticky-col" style={{ ...stickyColStyle(0), fontWeight: 600 }} title={v.vehicle_name}>
                       {v.vehicle_name}
                     </td>
+                    {fleetCols.show("plate") && (
                     <td>
                       {v.vehicle_plate?.trim() ? (
                         v.vehicle_plate
@@ -2027,7 +2124,11 @@ export default function TransportTab({
                         </span>
                       )}
                     </td>
+                    )}
+                    {fleetCols.show("seats") && (
                     <td>{v.seats}</td>
+                    )}
+                    {fleetCols.show("vendor") && (
                     <td title={vendor ? vendor.name : "Not linked to a vendor, so its cost won't roll up"}>
                       {vendor ? (
                         vendor.name
@@ -2035,6 +2136,8 @@ export default function TransportTab({
                         <span style={{ color: "var(--color-warning-fg)" }}>not linked — cost won&apos;t roll up</span>
                       )}
                     </td>
+                    )}
+                    {fleetCols.show("hired") && (
                     <td
                       title={`${v.hire_start && v.hire_end ? `${v.hire_start} → ${v.hire_end}` : "No hire dates"}\nDaily availability (IST): ${formatAvailability(v)}`}
                     >
@@ -2044,6 +2147,8 @@ export default function TransportTab({
                         {formatAvailability(v)}
                       </span>
                     </td>
+                    )}
+                    {fleetCols.show("rate") && (
                     <td
                       title={
                         (v.extra_charges || []).length > 0
@@ -2068,6 +2173,8 @@ export default function TransportTab({
                         "—"
                       )}
                     </td>
+                    )}
+                    {fleetCols.show("money") && (
                     <td
                       title={
                         v.total_cost
@@ -2091,6 +2198,7 @@ export default function TransportTab({
                         "—"
                       )}
                     </td>
+                    )}
                     <td>
                       {canEdit && (
                         <button
@@ -2114,6 +2222,18 @@ export default function TransportTab({
                           title="Duplicate"
                         >
                           <Copy size={15} />
+                        </button>
+                      )}
+                      {canDelete(v) && (
+                        <button
+                          type="button"
+                          className="btn-anim"
+                          style={{ ...btnGhost, border: "none", padding: 5, color: "var(--color-danger-fg)" }}
+                          onClick={() => deleteVehicle(v)}
+                          aria-label={`Delete ${v.vehicle_name}`}
+                          title="Delete"
+                        >
+                          <Trash2 size={15} />
                         </button>
                       )}
                     </td>
@@ -2424,14 +2544,14 @@ export default function TransportTab({
                 </button>
                 </>
               )}
-              <ResetColumnsButton onReset={placeCols.reset} />
+              <ColumnsMenu cols={placeCols} />
             </div>
           </div>
 
           <DataTable label="Pickup and drop-off points" columns={PLACE_COLUMNS} cols={placeCols} pinned={{ name: 0 }}>
             {locations.length === 0 && (
               <tr>
-                <td className="cell-detail" style={{ color: "var(--color-text-muted)" }} colSpan={PLACE_COLUMNS.length}>
+                <td className="cell-detail" style={{ color: "var(--color-text-muted)" }} colSpan={placeCols.visibleCount}>
                   No pickup points yet. A guest cannot book a cab until there is somewhere to be
                   collected from{canEdit ? " — start with the airport and stations above." : "."}
                 </td>
@@ -2442,7 +2562,10 @@ export default function TransportTab({
                 <td className="sticky-col" style={stickyColStyle(0)} title={l.name}>
                   {l.name}
                 </td>
+                {placeCols.show("type") && (
                 <td>{LOCATION_TYPE_LABELS[l.type]}</td>
+                )}
+                {placeCols.show("coords") && (
                 <td>
                   <a
                     href={navigationUrl(l.lat, l.lng)}
@@ -2454,7 +2577,10 @@ export default function TransportTab({
                     {l.lat.toFixed(5)}, {l.lng.toFixed(5)}
                   </a>
                 </td>
+                )}
+                {placeCols.show("geofence") && (
                 <td>{l.radius_meters} m</td>
+                )}
                 <td>
                   {canEdit && (
                   <button

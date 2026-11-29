@@ -71,6 +71,9 @@ Two things the server tells us that the app surfaces:
 - `app/components/ContactImportModal.tsx` — Guests → Actions → Import from phone: reads a phone's `.vcf` export in the browser and links each contact to a guest or adds them as a new one (see "Importing contacts from a phone")
 - `app/components/ArrivalsPanel.tsx` — Rooms → Arrivals by hotel: each hotel's count, whether it has seen the latest list, and its link (see "Hotel arrivals")
 - `app/components/ReminderQueue.tsx` — Guests → Actions → Chase replies: everyone awaiting a reply, sorted into who can be reminded now and who can't, one WhatsApp Send each (see "Chasing replies")
+- `app/components/ExpensesPanel.tsx`, `FilesPanel.tsx`, `AttachmentsPanel.tsx`, `AttachmentPreview.tsx`: Vendors → Miscellaneous expenses and All files, a record's files with drag-and-drop upload, and the in-app preview (photos, PDF, Excel via SheetJS loaded on demand, CSV). See "Expenses and files"
+- `app/components/BookingVariations.tsx`: the booking form's per-night rooms and per-room sizes
+- `lib/attachments.ts`: what can be attached, uploading (photos downscaled on the device first), signed links, deleting
 - `app/components/ui.tsx` — the modals, pagers, search boxes and dropdowns shared across tabs. `DropdownMenu` renders its panel through a portal on `<body>`, positioned `fixed` from the trigger's rect: every long table here sits in a `.scroll-x` wrapper, and `overflow-x: auto` makes the browser compute `overflow-y` to `auto` as well, so an absolutely-positioned menu on the last row was clipped at the container's edge — a `z-index` can't escape an overflow ancestor. It flips above the trigger when there's no room below and clamps to the viewport.
 - `app/layout.tsx` — root layout, font loading
 - `app/globals.css` — design tokens, animations, layout shell
@@ -360,8 +363,12 @@ off with an ellipsis, and its full text is in the cell's tooltip.
 Drag the right edge of a heading to resize that column. You can also focus the edge (it is a
 `role="separator"`) and use ← → to nudge it, or Home or a double-click to reset it. Widths are kept per
 browser in `deck.cols.<table>` by `lib/useColumnWidths.ts`. A stored width for a column that no longer
-exists is ignored, and one under the column's floor is raised to it. **Actions → Reset column widths**, or
-the columns button beside a table's search where it has no Actions menu, clears them.
+exists is ignored, and one under the column's floor is raised to it. The **Columns** button beside a table's search (`ColumnsMenu` in `app/components/ui.tsx`) lists every column that can be
+hidden, plus *Show all columns* and *Reset column widths*, and says how many are hidden. Which columns are hidden is
+**per person**: it is kept under `deck.cols.hidden.<userId>.<table>`, so two organisers sharing a laptop each keep
+their own. A row's name, its checkbox and its actions can't be hidden. Hidden cells are skipped when the table
+renders (`cols.show(key)`), not hidden with CSS, and full-width rows span `cols.visibleCount`. A coordinator's
+money columns are forced off and not offered at all.
 
 ### Two spellings of the same thing
 
@@ -662,6 +669,8 @@ by hand — from a Transport stop of the same name, a pasted Google Maps link (`
 no coordinates), or a click on the map — and never geocoded, so the hotel list goes to no third party.
 Pins live in `hotels.lat`/`lng` (migration `20261009_hotel_coordinates.sql`).
 
+**A booking that varies.** Booking form → *Night by night* (`BookingVariations`): fewer rooms on some nights ("3 on the 9th, 5 from the 10th"; rooms 1..N are the ones booked that night), and any room with its own size, for the whole stay or one night (most adults, most kids). *Kids per room* is the booking's default kids limit. Overrides live in `room_booking_nights` and `room_slot_capacity` (migration 20261013), are folded onto each booking at load (`withRoomOverrides`), and every count reads them through `roomsOn()` and `capOn()` in `lib/rooms.ts`. On one night, a room the booking doesn't have that night is drawn hatched and can't be opened. Adults are beds, and the database refuses too many. Kids (2 and under) take no bed. Each room shows **Supported**, or how many kids it is over (`supportOn`), but is never refused. An override that already-placed people don't fit is refused, and one left outside a shrunken booking is deleted.
+
 ## Hotel arrivals
 
 Every hotel gets its own **live** list of who is arriving — built from the room allotments, so it changes
@@ -709,6 +718,7 @@ Roles, from most to least:
 | **Owner** | Everything, plus renaming or deleting the event and handing it to someone else. Exactly one per event. |
 | **Admin** | All the wedding data, plus inviting people, changing their role and removing them. |
 | **Editor** | Create, update and delete guests, vendors, hotels, bookings, rooms and ceremonies. No control over people. |
+| **Coordinator** | Read guests, rooms, ceremonies and transport, to help run the day. Changes nothing and sees no money: no costs, payments, expenses or files. |
 | **Viewer** | Read everything in the event. Nothing else. |
 
 Every data table carries the id of the event it belongs to — `event_id`, except `timeline_events`, whose own `event_id` is already its ceremony slug, so it uses `owner_event_id`. Each table has four policies (select / insert / update / delete) that call `can_read_event()` or `can_write_event()` on that column. Those two, plus `can_admin_event()` and `is_event_owner()`, are `SECURITY DEFINER` and read `event_members` for `auth.uid()`, which is also why a policy *on* `event_members` can consult `event_members` without recursion.
@@ -721,7 +731,28 @@ Three things RLS can't express on its own are functions instead:
 - `invite_to_event(event, email, role)` — resolving an email to an account means reading `auth.users`, which clients cannot. Adds the membership straight away if the account exists, otherwise records an invitation.
 - `transfer_event_ownership(event, new_owner)` — demote-then-promote, in that order, so the one-owner index is never tripped.
 
+**Deleting.** Guests, vendors, cars and room bookings each have a Delete action, and Guests, Vendors and Bookings can delete a selection. The owner and admins can delete anything. An editor can delete only what they added: `created_by` is stamped by the database from `auth.uid()` (never by the client) and frozen on update, and the delete policies call `can_delete_row()` (migration 20261010). A row added before that migration has no creator, so only the owner or an admin can delete it. Deleting a guest also removes any room they held on their own. A party's rooms stay with the party.
+
+**Money and the coordinator.** `can_see_money()` is every role but coordinator, and the database enforces it everywhere:
+
+- Expenses and attachments, and their Storage objects, are refused to a coordinator by RLS.
+- The cost columns on `vendors` (`total_cost`, `amount_paid`), `room_bookings` (those plus `payment_status`) and `fleet_vehicles` (those plus `rate_amount`, `extra_hour_rate`, `extra_km_rate`, `extra_charges`) can't be read from the tables at all (migration 20261015). Signed-in users keep `select` on every other column and keep writing costs as before. The money is read from three views, `vendor_money`, `room_booking_money` and `fleet_vehicle_money`, which return rows only where `can_see_money()` holds. `lib/money.ts` (`selectWithMoney`) reads each table and its view and merges them by id. A coordinator's rows come back with no cost.
+- **Adding a column to one of those three tables** needs `select public.grant_non_money_columns();` after it, and the column added to the list in `lib/money.ts`. Otherwise the deck can't read it.
+
+The deck also hides the Overview's money band, Balance due, the money columns and the money in every export.
+
 A member can always remove themselves (Sharing → Leave). The owner cannot be removed, demoted, or have their role edited by anyone, including an admin — handing the event over is the only way out of being the owner.
+
+## Expenses and files
+
+The Vendors tab is the one place for money and the paper behind it.
+
+- **Miscellaneous expenses**: spending that isn't a vendor (tips, puja, printing, a taxi), with amount, paid so far, date, who paid, a category and notes. One tied to a vendor is an itemised part of that vendor and is **not** counted again. Only unlinked ones go into the Overview's money, as *Miscellaneous expenses*. Export from the section's Actions menu.
+- **Files**: every vendor (its edit form, row menu → *Files…*, or the Files column) and every expense can carry files. Photos, PDF, Excel, CSV, Word and text, up to 15 MB each. Phone photos are cut down to 1600px on the device before upload, which also drops their location data. SVG and HTML are refused, since both can carry script.
+- **Preview**: a photo, a PDF in the browser's own viewer, a spreadsheet (SheetJS, imported only when one is opened, and rendered as text cells, never HTML) or a CSV, with previous/next and Download. Word and other files download.
+- **All files**: every attachment in one list, searchable and filterable by kind.
+
+The bytes live in a private Storage bucket, `deck-attachments`, under `<event_id>/<vendor|expense>/<id>/…`, and are only ever opened through a five-minute signed link. The `attachments` row is what lists and deletes a file. Its delete follows the same owner/admin/creator rule, and Storage refuses to delete the bytes while a row the caller may not delete still points at them. SheetJS is installed from its own CDN tarball (`xlsx-0.20.3`), because the `xlsx` package on npm is stuck at 0.18.5, which has known advisories.
 
 ## Bulk upload (CSV)
 
@@ -1019,6 +1050,10 @@ The second row is accommodation, and it hangs off the **confirmed** guests only.
 
 **How a bed is counted as found.** A guest assigned to a booking on their own is placed outright; that path carries no headcount, which is how the Room column reads it too. Everyone else gets a bed through their party, and a party's rooms are counted once for the party rather than once per member. A party is short only against members who have **confirmed and asked for a room** — a member who declined must not make their party read as under-housed. Where a party's rooms hold some of its people but not all, every one of its members stays under *Awaiting a room*: the data says the party is a bed short, not which person it is.
 
+### Adults, kids, and a count per ceremony
+
+An invitation's *Invited count* is its **adults (over 2)**, and it alone is counted, in every seat, plate, bed and room. **Kids (2 and under)** are recorded on `guests.invited_kids` and shown (`+1 kid` under the count, in the Total invited tile and the ceremony table) but never added. A guest can also bring a different number to one ceremony: *Count per ceremony* in the guest form writes `guests.event_counts` (`{ "haldi": { "adults": 2, "kids": 0 } }`), capped at the invitation's adults by the database so beds stay right (migration 20261012). With ceremony chips picked, a guest counts the most they bring to any one of them (`scopedSeats`), and the Overview and Events tables count each ceremony with its own numbers (`eventSeats`). Rooms are sized from the whole invitation, since a bed is for the stay. The RSVP page asks guests to leave out little ones aged 2 and under. Bulk upload takes a **Kids** column (also read as *Kids (2 and under)*, so an exported list goes back in).
+
 ### Plates
 
 A third row, also out of the confirmed guests, because the caterer counts heads and nothing else aggregated `plate_preference`. Six buckets: the four the RSVP page offers (`veg`, `non-veg`, `jain`, `no preference`), plus **Other** and **Not said**.
@@ -1108,6 +1143,12 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261007_fleet_contracts_planned_rides.sql` | 2026-11-08 |
 | `20261008_rides_planned_by_index.sql` | 2026-11-08 |
 | `20261009_hotel_coordinates.sql` | 2026-11-26 |
+| `20261010_creator_and_delete_rule.sql` | not yet applied |
+| `20261011_coordinator_role.sql` | not yet applied |
+| `20261012_guest_kids_and_event_counts.sql` | not yet applied |
+| `20261013_room_nights_and_capacity.sql` | not yet applied |
+| `20261014_expenses_and_attachments.sql` | not yet applied (also creates the private Storage bucket `deck-attachments`) |
+| `20261015_money_views.sql` | not yet applied (run after 20261010 and 20261013) |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 

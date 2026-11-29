@@ -25,7 +25,7 @@ import {
   SectionCount,
   KpiGroup,
   KpiGroups,
-  ResetColumnsButton,
+  ColumnsMenu,
   DataTable,
   stickyColStyle,
   SectionHeader,
@@ -67,6 +67,11 @@ import {
   bookingCovers,
   buildOccupancy,
   describeNights,
+  withRoomOverrides,
+  roomsOn,
+  roomsEver,
+  capOn,
+  hasVariations,
   nightsHeld,
   occupantKey,
   occupantOf,
@@ -92,11 +97,14 @@ import {
   DEFAULT_ROOM_CAPACITY,
   EVENTS,
   Guest,
+  EventCount,
   GUEST_CATEGORIES,
   Hotel,
   MessageTemplate,
   Party,
   RoomBooking,
+  RoomNightRow,
+  RoomCapRow,
   RSVP_SENT_STATUSES,
   RSVP_STATUSES,
   RsvpStatus,
@@ -117,6 +125,9 @@ import {
   roomsFor,
   rsvpStatus,
   seatsOf,
+  kidsOf,
+  eventSeats,
+  hasCustomEventCounts,
 } from "../lib/guests";
 import { VENDOR_CATEGORY_ICONS, VENDOR_CATEGORY_LABELS } from "../lib/vendors";
 import { dateRangeISO, daysBetweenISO, todayISO } from "../lib/dates";
@@ -143,6 +154,12 @@ import {
   type ImportPlan,
 } from "../lib/bulkImport";
 import { BulkUploadModal, type BulkUploadResult } from "./components/BulkUploadModal";
+import { BookingVariations, NO_VARIATION, variationHasDupes, type BookingVariation } from "./components/BookingVariations";
+import { ExpensesPanel } from "./components/ExpensesPanel";
+import { FilesPanel } from "./components/FilesPanel";
+import { AttachmentsPanel, FileCount } from "./components/AttachmentsPanel";
+import type { Attachment, Expense } from "../lib/attachments";
+import { selectWithMoney } from "../lib/money";
 import { ContactImportModal } from "./components/ContactImportModal";
 import AuthScreen from "./AuthScreen";
 import ThemeToggle from "./ThemeToggle";
@@ -157,6 +174,8 @@ import {
   EventSummary,
   ROLE_LABELS,
   canWrite,
+  canSeeMoney,
+  canDeleteRow,
   describeAccessError,
 } from "../lib/eventAccess";
 import {
@@ -177,6 +196,9 @@ import {
   UserPlus,
   X,
   Trash2,
+  Paperclip,
+  Receipt,
+  FolderOpen,
   ExternalLink,
   Plus,
   Loader2,
@@ -309,11 +331,24 @@ const GUEST_IMPORT_FIELDS: ImportField[] = [
   {
     header: "Invited count",
     column: "invited_count",
-    aliases: ["Invited"],
-    accepts: "How many seats to set aside — 1 or more. Rooms and plate counts are sized from this. New guests default to 1.",
+    aliases: ["Invited", "Adults", "Adults (invited)"],
+    accepts: "Adults (over 2): how many seats to set aside, 1 or more. Rooms and plate counts are sized from this. New guests default to 1.",
     example: "2",
     insertDefault: () => 1,
     parse: readWholeNumber("Invited count", 1),
+  },
+  {
+    // Needs migration 20261012 (guests.invited_kids).
+    header: "Kids",
+    column: "invited_kids",
+    aliases: ["Kids (2 and under)", "Children"],
+    accepts: "Kids aged 2 and under, 0 to 20. Recorded but not counted: no seat, plate or bed. New guests default to 0.",
+    example: "1",
+    insertDefault: () => 0,
+    parse: (raw) => {
+      const r = readWholeNumber("Kids", 0)(raw);
+      return "value" in r && typeof r.value === "number" && r.value > 20 ? { error: "Kids can't be more than 20." } : r;
+    },
   },
   {
     header: "RSVP status",
@@ -700,6 +735,8 @@ function BulkEditBar({
   onApply,
   onClear,
   enabled = true,
+  onDelete,
+  deletable,
 }: {
   count: number;
   columns: BulkColumnConfig[];
@@ -714,6 +751,10 @@ function BulkEditBar({
   onClear: () => void;
   /** False for a view-only member: the bar is the entry point to a write. */
   enabled?: boolean;
+  /** Offered only where rows can be deleted; asks for its own confirmation. */
+  onDelete?: () => void;
+  /** How many of the selected rows this member may delete. */
+  deletable?: number;
 }) {
   if (count === 0 || !enabled) return null;
   const chosen = columns.find((c) => c.key === column);
@@ -804,6 +845,18 @@ function BulkEditBar({
           <button className="btn-anim" style={btnGhost} onClick={onClear}>
             Clear selection
           </button>
+          {onDelete && (
+            <button
+              className="btn-anim"
+              style={{ ...btnGhost, color: "var(--color-danger-fg)", borderColor: "var(--color-danger-fg)" }}
+              disabled={!deletable}
+              title={deletable ? undefined : "You can delete only rows you added yourself"}
+              onClick={onDelete}
+            >
+              <Trash2 size={14} />
+              {deletable === count ? "Delete selected" : `Delete ${deletable ?? 0} of ${count}`}
+            </button>
+          )}
         </>
       ) : (
         <>
@@ -878,7 +931,7 @@ function Avatar({ name, seed, size = 32, email, ring }: { name: string; seed: st
 const SELECT_COL: ColumnSpec = { key: "select", label: "Select", width: 40, min: 40, resizable: false };
 const ACTIONS_COL: ColumnSpec = { key: "actions", label: "Actions", width: 52, min: 52, resizable: false };
 const GUEST_COLUMNS: ColumnSpec[] = [
-  { key: "name", label: "Guest", width: 210, min: 140 },
+  { key: "name", label: "Guest", width: 210, min: 140, hideable: false },
   { key: "party", label: "Party", width: 150 },
   { key: "side", label: "Side", width: 76 },
   { key: "category", label: "Category", width: 100 },
@@ -892,15 +945,15 @@ const GUEST_COLUMNS: ColumnSpec[] = [
   { key: "plate", label: "Plate", width: 90 },
 ];
 const BOOKING_COLUMNS: ColumnSpec[] = [
-  { key: "hotel", label: "Hotel", width: 210, min: 120 },
+  { key: "hotel", label: "Hotel", width: 210, min: 120, hideable: false },
   { key: "dates", label: "Dates", width: 220 },
   { key: "rooms", label: "Rooms", width: 120 },
   { key: "vendor", label: "Vendor / booking", width: 250 },
   { key: "filled", label: "Rooms filled", width: 150 },
-  { key: "actions", label: "Actions", width: 150, min: 150, resizable: false },
+  { key: "actions", label: "Actions", width: 186, min: 186, resizable: false },
 ];
 const ROOM_LIST_COLUMNS: ColumnSpec[] = [
-  { key: "hotel", label: "Hotel", width: 200, min: 120 },
+  { key: "hotel", label: "Hotel", width: 200, min: 120, hideable: false },
   { key: "where", label: "Where", width: 190 },
   { key: "nights", label: "Nights", width: 210 },
   { key: "rooms", label: "Rooms", width: 120 },
@@ -909,8 +962,8 @@ const ROOM_LIST_COLUMNS: ColumnSpec[] = [
   { key: "actions", label: "Actions", width: 104, min: 104, resizable: false },
 ];
 const EVENT_COLUMNS: ColumnSpec[] = [
-  { key: "photo", label: "Photo", width: 64, min: 64, resizable: false },
-  { key: "event", label: "Event", width: 210, min: 120 },
+  { key: "photo", label: "Photo", width: 64, min: 64, resizable: false, hideable: true },
+  { key: "event", label: "Event", width: 210, min: 120, hideable: false },
   { key: "date", label: "Date", width: 110 },
   { key: "time", label: "Time", width: 120 },
   { key: "venue", label: "Venue", width: 240, min: 110 },
@@ -919,7 +972,7 @@ const EVENT_COLUMNS: ColumnSpec[] = [
   { key: "actions", label: "Actions", width: 84, min: 84, resizable: false },
 ];
 const HOTEL_COLUMNS: ColumnSpec[] = [
-  { key: "hotel", label: "Hotel", width: 210, min: 120 },
+  { key: "hotel", label: "Hotel", width: 210, min: 120, hideable: false },
   { key: "location", label: "Location / address", width: 320, min: 160 },
   { key: "map", label: "Map", width: 96 },
   { key: "contact", label: "Contact", width: 200 },
@@ -927,13 +980,14 @@ const HOTEL_COLUMNS: ColumnSpec[] = [
 ];
 const VENDOR_COLUMNS: ColumnSpec[] = [
   SELECT_COL,
-  { key: "name", label: "Name", width: 200, min: 120 },
+  { key: "name", label: "Name", width: 200, min: 120, hideable: false },
   { key: "category", label: "Category", width: 130 },
   { key: "platform", label: "Platform", width: 110 },
   { key: "contact", label: "Contact", width: 150 },
   { key: "link", label: "Booking link", width: 120 },
   { key: "money", label: "Cost / paid / remaining", width: 230, min: 140 },
   { key: "notes", label: "Notes", width: 220 },
+  { key: "files", label: "Files", width: 76 },
   ACTIONS_COL,
 ];
 
@@ -956,6 +1010,19 @@ export default function Home() {
   const [events, setEvents] = useState<EventSummary[]>([]);
   const [eventsLoading, setEventsLoading] = useState(true);
   const [activeEventId, setActiveEventId] = useState<string | null>(null);
+  const activeEvent = useMemo(() => events.find((e) => e.id === activeEventId) || null, [events, activeEventId]);
+  const role: EventRole | null = activeEvent?.role ?? null;
+  const canEdit = canWrite(role);
+  // Coordinators help run the day; they never see costs, payments or the
+  // files attached to them (migration 20261011).
+  const showMoney = canSeeMoney(role);
+  const userId: string | null = session?.user?.id ?? null;
+  // Owner and admins may delete anything; an editor only what they added
+  // (created_by, migration 20261010). The database enforces the same rule.
+  const canDelete = (row: { created_by?: string | null } | null | undefined) =>
+    canDeleteRow(role, row?.created_by ?? null, userId);
+  // A coordinator never sees a money column; nothing else is forced off.
+  const moneyCols = showMoney ? undefined : ["money", "rate", "files"];
   const [switchingEvent, setSwitchingEvent] = useState(false);
 
   const [hotels, setHotels] = useState<Hotel[]>([]);
@@ -980,6 +1047,12 @@ export default function Home() {
   // sits under `.modal-overlay`, so a save that failed while a dialog was open
   // looked exactly like a save that did nothing at all.
   const [formError, setFormError] = useState<string | null>(null);
+  // Miscellaneous expenses and every file attached to a vendor or an expense
+  // (migration 20261014). Empty for a coordinator: the database returns them
+  // only to members who may see money.
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [vendorFilesId, setVendorFilesId] = useState<string | null>(null);
   const { toasts, toast, dismiss: dismissToast } = useToasts();
   const online = useOnline();
 
@@ -992,6 +1065,10 @@ export default function Home() {
   const [fEnd, setFEnd] = useState("");
   const [fRooms, setFRooms] = useState("");
   const [fCapacity, setFCapacity] = useState(String(DEFAULT_ROOM_CAPACITY));
+  // Kids per room by default ("" = no limit), and the booking's per-night /
+  // per-room differences (migration 20261013).
+  const [fMaxKids, setFMaxKids] = useState("");
+  const [fVariation, setFVariation] = useState<BookingVariation>(NO_VARIATION);
   const [fNotes, setFNotes] = useState("");
   const [fEditingBookingId, setFEditingBookingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -1131,6 +1208,10 @@ export default function Home() {
   const [gCategory, setGCategory] = useState("");
   const [gOutOfStation, setGOutOfStation] = useState(false);
   const [gInvitedCount, setGInvitedCount] = useState("1");
+  // Kids aged 2 and under: recorded, never counted (migration 20261012).
+  const [gKids, setGKids] = useState("0");
+  // Ceremonies whose count differs from the invitation's; absent = same.
+  const [gEventCounts, setGEventCounts] = useState<Record<string, EventCount>>({});
   const [gRsvp, setGRsvp] = useState<RsvpStatus>("draft");
   const [gEvents, setGEvents] = useState<string[]>([...EVENTS]);
   const [gAccommodation, setGAccommodation] = useState(""); // "" unknown, "true", "false"
@@ -1243,14 +1324,14 @@ export default function Home() {
   // pagedGuests is declared with the tile filter it pages over, further down.
   const pagedBookings = usePagedList(filteredBookings, PAGE_SIZE);
   const pagedVendors = usePagedList(filteredVendors, PAGE_SIZE);
-  const vendorCols = useColumnWidths("vendors", VENDOR_COLUMNS);
-  const hotelCols = useColumnWidths("hotels", HOTEL_COLUMNS);
+  const vendorCols = useColumnWidths("vendors", VENDOR_COLUMNS, { userId, forced: moneyCols });
+  const hotelCols = useColumnWidths("hotels", HOTEL_COLUMNS, { userId });
 
   // select-mode toggles (Actions menu) — checkboxes/bulk-edit bar only show once armed
   const [guestSelectMode, setGuestSelectMode] = useState(false);
   const [bookingSelectMode, setBookingSelectMode] = useState(false);
   const bookingColumns = useMemo(() => (bookingSelectMode ? [SELECT_COL, ...BOOKING_COLUMNS] : BOOKING_COLUMNS), [bookingSelectMode]);
-  const bookingCols = useColumnWidths("bookings", bookingColumns);
+  const bookingCols = useColumnWidths("bookings", bookingColumns, { userId });
 
   // booking add/edit modal
   const [bookingModalOpen, setBookingModalOpen] = useState(false);
@@ -1269,7 +1350,7 @@ export default function Home() {
   const [creatingParties, setCreatingParties] = useState(false);
   // events form
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
-  const eventCols = useColumnWidths("events", EVENT_COLUMNS);
+  const eventCols = useColumnWidths("events", EVENT_COLUMNS, { userId });
   const [savingEvent, setSavingEvent] = useState(false);
   const [eSlug, setESlug] = useState("");
   const [eName, setEName] = useState("");
@@ -1376,9 +1457,6 @@ export default function Home() {
     }
   }, [eventKey, activeEventId]);
 
-  const activeEvent = useMemo(() => events.find((e) => e.id === activeEventId) || null, [events, activeEventId]);
-  const role: EventRole | null = activeEvent?.role ?? null;
-  const canEdit = canWrite(role);
 
   // ---- the bell ------------------------------------------------------------
   // Per account and per event: two weddings in one deck should not pool their
@@ -1494,10 +1572,12 @@ export default function Home() {
       const [h, b, g, a, v, t, p] = await withTimeout(
         Promise.all([
           supabase.from("hotels").select("*").eq("event_id", ev).order("name"),
-          supabase.from("room_bookings").select("*").eq("event_id", ev).order("start_date"),
+          // Money comes from its own view (migration 20261015): a
+          // coordinator gets the rows without their costs.
+          selectWithMoney<RoomBooking>("room_bookings", ev, "start_date"),
           supabase.from("guests").select("*").eq("event_id", ev).order("name"),
           supabase.from("room_assignments").select("*").eq("event_id", ev),
-          supabase.from("vendors").select("*").eq("event_id", ev).order("name"),
+          selectWithMoney<Vendor>("vendors", ev, "name"),
           supabase.from("timeline_events").select("*").eq("owner_event_id", ev).order("event_date"),
           supabase.from("parties").select("*").eq("event_id", ev).order("name"),
         ])
@@ -1510,8 +1590,17 @@ export default function Home() {
       setMessageTemplates((tpl.data as MessageTemplate[]) || []);
       const failure = h.error || b.error || g.error || a.error || v.error || t.error || p.error;
       if (failure) throw failure;
+      // A booking's rooms per night and per-room capacity (migration
+      // 20261013), folded onto the booking itself so every count reads them
+      // through lib/rooms. Missing tables just mean "the same every night".
+      const [rn, rc] = await Promise.all([
+        supabase.from("room_booking_nights").select("id, booking_id, night, rooms_available").eq("event_id", ev),
+        supabase.from("room_slot_capacity").select("id, booking_id, slot_number, night, max_adults, max_kids").eq("event_id", ev),
+      ]);
+      if (rn.error || rc.error) console.warn("Per-night room overrides unavailable:", (rn.error || rc.error)?.message);
+      setBookings(withRoomOverrides((b.data as RoomBooking[]) || [], (rn.data as RoomNightRow[]) || [], (rc.data as RoomCapRow[]) || []));
+      await loadMoneyFiles(ev);
       setHotels(h.data || []);
-      setBookings(b.data || []);
       setGuests(g.data || []);
       setAssignments(a.data || []);
       setVendors(v.data || []);
@@ -1529,6 +1618,19 @@ export default function Home() {
       stopSlowTimer();
       setLoadSlow(false);
     }
+  }
+
+  /** Expenses and attachments: their own load, so a project without
+      20261014 still opens, and so a file upload refreshes only these. */
+  async function loadMoneyFiles(ev: string | null = activeEventId) {
+    if (!ev) return;
+    const [ex, at] = await Promise.all([
+      supabase.from("expenses").select("*").eq("event_id", ev).order("spent_on", { ascending: false }),
+      supabase.from("attachments").select("*").eq("event_id", ev).order("created_at", { ascending: false }),
+    ]);
+    if (ex.error || at.error) console.warn("Expenses / attachments unavailable:", (ex.error || at.error)?.message);
+    setExpenses(((ex.data as Expense[]) || []).map((e) => ({ ...e, amount: Number(e.amount) || 0, amount_paid: Number(e.amount_paid) || 0 })));
+    setAttachments((at.data as Attachment[]) || []);
   }
 
   /**
@@ -1726,7 +1828,7 @@ export default function Home() {
   }, [filteredRoomBookings, hotels]);
   // What happens on a night, for the timeline's date headers.
   const eventsOnNight = (n: string) => timelineEvents.filter((e) => e.event_date === n).map((e) => e.name);
-  const roomListCols = useColumnWidths("rooms.list", ROOM_LIST_COLUMNS);
+  const roomListCols = useColumnWidths("rooms.list", ROOM_LIST_COLUMNS, { userId });
 
   // A party's contact for WhatsApp: head-of-party if set, otherwise the first
   // member with a usable phone number.
@@ -1753,7 +1855,7 @@ export default function Home() {
       `Room: ${a.room_label || "Room " + (a.slot_number ?? "")}`,
     ];
     if (members.length > 0) lines.push(`Sharing: ${members.map((m) => m.name).join(", ")}`);
-    if (booking.total_cost) lines.push(`Cost: ${formatINR(booking.total_cost)}`);
+    if (showMoney && booking.total_cost) lines.push(`Cost: ${formatINR(booking.total_cost)}`);
     lines.push("See you there!");
     return lines.join("\n");
   }
@@ -1918,7 +2020,7 @@ export default function Home() {
       `Dates: ${dateLabel}`,
     ];
     if (a.room_label) lines.push(`Room: ${a.room_label}`);
-    if (booking.total_cost) lines.push(`Cost: ${formatINR(booking.total_cost)}`);
+    if (showMoney && booking.total_cost) lines.push(`Cost: ${formatINR(booking.total_cost)}`);
     lines.push("See you there!");
     return lines.join("\n");
   }
@@ -1953,7 +2055,7 @@ export default function Home() {
     const b = bookingById[bookingId];
     if (!b) return 0;
     let n = 0;
-    for (let s = 1; s <= b.rooms_booked; s++) if (bedsTaken(occupancy, bookingId, s, date, headcountOf) > 0) n++;
+    for (let s = 1; s <= roomsOn(b, date); s++) if (bedsTaken(occupancy, bookingId, s, date, headcountOf) > 0) n++;
     n += (assignmentsByBooking[bookingId] || []).filter(
       (a) => (a.slot_number === null || a.slot_number === undefined) && assignmentCovers(a, b, date)
     ).length;
@@ -2089,10 +2191,34 @@ export default function Home() {
       byCategory[key].cost += v.total_cost || 0;
       byCategory[key].paid += v.amount_paid || 0;
     });
-    const totalCost = vendors.reduce((s, v) => s + (v.total_cost || 0), 0);
-    const totalPaid = vendors.reduce((s, v) => s + (v.amount_paid || 0), 0);
+    // Miscellaneous expenses (migration 20261014). One tied to a vendor is
+    // an itemised part of that vendor's cost, already counted above, so only
+    // the unlinked ones are added: nothing is counted twice.
+    let miscCost = 0;
+    let miscPaid = 0;
+    expenses.forEach((e) => {
+      if (e.vendor_id) return;
+      miscCost += Number(e.amount) || 0;
+      miscPaid += Number(e.amount_paid) || 0;
+    });
+    if (miscCost > 0 || miscPaid > 0) byCategory.misc = { cost: miscCost, paid: miscPaid };
+    const totalCost = vendors.reduce((s, v) => s + (v.total_cost || 0), 0) + miscCost;
+    const totalPaid = vendors.reduce((s, v) => s + (v.amount_paid || 0), 0) + miscPaid;
     return { totalCost, totalPaid, remaining: totalCost - totalPaid, byCategory };
-  }, [vendors]);
+  }, [vendors, expenses]);
+
+  // Each vendor's files: its own, plus those on expenses tied to it, so a
+  // vendor is the one place its quotes and receipts are found.
+  const vendorFiles = useMemo(() => {
+    const vendorOfExpense: Record<string, string> = {};
+    expenses.forEach((e) => e.vendor_id && (vendorOfExpense[e.id] = e.vendor_id));
+    const m: Record<string, Attachment[]> = {};
+    attachments.forEach((a) => {
+      const vid = a.vendor_id || (a.expense_id ? vendorOfExpense[a.expense_id] : undefined);
+      if (vid) (m[vid] ||= []).push(a);
+    });
+    return m;
+  }, [attachments, expenses]);
 
   // The room size a demand estimate divides by — the commonest capacity across
   // the bookings, or the built-in default while there are none.
@@ -2107,8 +2233,10 @@ export default function Home() {
   // Everything the Guests tab counts, in one pass — over the guests invited to
   // the ceremonies the chips above the tiles are counting.
   const guestTotals = useMemo(
-    () => computeGuestTotals(scopedGuests, totalsContext),
-    [scopedGuests, totalsContext]
+    // Each guest counts what they bring to the ceremonies picked, which can
+    // be fewer than their whole invitation (guests.event_counts).
+    () => computeGuestTotals(scopedGuests, { ...totalsContext, ceremonies: guestEventScope }),
+    [scopedGuests, totalsContext, guestEventScope]
   );
 
   // The same counts over the whole guest list, whatever those chips are set to.
@@ -2141,7 +2269,7 @@ export default function Home() {
     () => (guestSelectMode ? [SELECT_COL, ...GUEST_COLUMNS, ACTIONS_COL] : [...GUEST_COLUMNS, ACTIONS_COL]),
     [guestSelectMode]
   );
-  const guestCols = useColumnWidths("guests", guestColumns);
+  const guestCols = useColumnWidths("guests", guestColumns, { userId });
 
   // ---- events: an umbrella event with its ceremonies underneath ----
   // Parents are the events something else points at; leaves are everything
@@ -2414,7 +2542,8 @@ export default function Home() {
     return weddingDateAxis.map((date) => {
       const supply = bookings
         .filter((b) => b.start_date <= date && date <= b.end_date)
-        .reduce((s, b) => s + (b.rooms_booked || 0), 0);
+        // Rooms actually booked that night (a booking may have fewer on some).
+        .reduce((s, b) => s + roomsOn(b, date), 0);
       const eventsToday = timelineEvents.filter((e) => e.event_date === date).map((e) => e.name);
       const demandGuests = guests.filter(
         (g) => rsvpStatus(g) === "confirmed" && g.accommodation_needed === true && neededDatesForGuest(g).includes(date)
@@ -2610,6 +2739,8 @@ export default function Home() {
     setGCategory(g.category || "");
     setGOutOfStation(!!g.out_of_station);
     setGInvitedCount(String(g.invited_count ?? 1));
+    setGKids(String(g.invited_kids ?? 0));
+    setGEventCounts({ ...(g.event_counts || {}) });
     setGRsvp(rsvpStatus(g) as RsvpStatus);
     setGEvents(g.events_invited || []);
     setGAccommodation(g.accommodation_needed === null || g.accommodation_needed === undefined ? "" : String(g.accommodation_needed));
@@ -2624,6 +2755,8 @@ export default function Home() {
     setGCategory("");
     setGOutOfStation(false);
     setGInvitedCount("1");
+    setGKids("0");
+    setGEventCounts({});
     setGRsvp("draft");
     setGEvents(eventOptions.length ? eventOptions.map((ev) => ev.value) : [...EVENTS]);
     setGAccommodation("");
@@ -2633,6 +2766,20 @@ export default function Home() {
 
   function resetGuestForm() {
     setEditingGuestId(null);
+  }
+
+  // Whether the database has the kids / per-ceremony columns yet: a row
+  // read from it carries the key when it does.
+  const guestsHaveKidColumns = useMemo(() => guests.some((g) => "invited_kids" in g), [guests]);
+
+  /** Give one ceremony a count of its own, or (null) put it back to the invitation's. */
+  function setGEventCount(slug: string, next: EventCount | null) {
+    setGEventCounts((prev) => {
+      const out = { ...prev };
+      if (next === null) delete out[slug];
+      else out[slug] = next;
+      return out;
+    });
   }
 
   function toggleGEvent(ev: string) {
@@ -2651,6 +2798,16 @@ export default function Home() {
         category: gCategory || null,
         out_of_station: gOutOfStation,
         invited_count: Number(gInvitedCount) || 1,
+        // Only sent where the columns exist (or where they'd carry
+        // something), so a project that hasn't run 20261012 can still save.
+        ...(guestsHaveKidColumns || Number(gKids) > 0 ? { invited_kids: Math.max(0, Math.floor(Number(gKids) || 0)) } : {}),
+        ...(guestsHaveKidColumns || Object.keys(gEventCounts).length > 0
+          ? {
+              event_counts: Object.fromEntries(
+                Object.entries(gEventCounts).filter(([slug]) => gEvents.includes(slug))
+              ),
+            }
+          : {}),
         rsvp_status: gRsvp,
         events_invited: gEvents,
         accommodation_needed: gAccommodation === "" ? null : gAccommodation === "true",
@@ -2779,6 +2936,12 @@ export default function Home() {
     ]
   );
   const readiness = useMemo(() => readinessScore(insights), [insights]);
+  // The two money checks name amounts; a coordinator isn't shown them. The
+  // score above still counts them — the plan is as complete as it is.
+  const shownInsights = useMemo(
+    () => (showMoney ? insights : insights.filter((i) => i.id !== "payment-pace" && i.id !== "vendors-costless")),
+    [insights, showMoney]
+  );
 
   const ceremonyRows = useMemo(
     () => ceremonyMatrix(guests, leafEvents, planningRoomCapacity),
@@ -2952,7 +3115,8 @@ export default function Home() {
           amount_paid: 0,
           event_id: activeEventId,
         })
-        .select()
+        // Only the id: the cost columns aren't readable back (20261015).
+        .select("id")
         .single();
       if (error) return error.message;
       vendorId = data.id as string;
@@ -3009,6 +3173,8 @@ export default function Home() {
     setFEnd(b.end_date);
     setFRooms(String(b.rooms_booked));
     setFCapacity(String(b.room_capacity || DEFAULT_ROOM_CAPACITY));
+    setFMaxKids(b.max_kids === null || b.max_kids === undefined ? "" : String(b.max_kids));
+    setFVariation({ nightRooms: { ...(b.night_rooms || {}) }, caps: (b.room_caps || []).map((c) => ({ ...c })) });
     setFNotes(b.notes || "");
     setBookingModalOpen(true);
   }
@@ -3028,6 +3194,8 @@ export default function Home() {
     setFEnd("");
     setFRooms("");
     setFCapacity(String(DEFAULT_ROOM_CAPACITY));
+    setFMaxKids("");
+    setFVariation(NO_VARIATION);
     setFNotes("");
     setBookingModalOpen(false);
   }
@@ -3053,6 +3221,8 @@ export default function Home() {
       if (!fStart || !fEnd) throw new Error("Pick a start and end date");
       if (fEnd < fStart) throw new Error("End date can't be before start date");
 
+      if (variationHasDupes(fVariation)) throw new Error("Two settings name the same room and night — remove one of them.");
+      const maxKids = fMaxKids.trim() === "" ? null : Math.max(0, Math.floor(Number(fMaxKids) || 0));
       const payload = {
         hotel_id: hotelId,
         vendor_id: fVendorId,
@@ -3060,19 +3230,27 @@ export default function Home() {
         end_date: fEnd,
         rooms_booked: Number(fRooms) || 0,
         room_capacity: Math.max(1, Number(fCapacity) || DEFAULT_ROOM_CAPACITY),
+        // Only sent where the column exists, or where it would carry a value,
+        // so a project that hasn't run 20261013 can still save bookings.
+        ...(bookingsHaveKidColumn || maxKids !== null ? { max_kids: maxKids } : {}),
         notes: fNotes || null,
       };
+      let bookingId = fEditingBookingId;
       if (fEditingBookingId) {
         const { error } = await supabase.from("room_bookings").update(payload).eq("id", fEditingBookingId);
         if (error) throw error;
       } else {
         // payment_status is NOT NULL in the schema, so a new booking still
         // needs an explicit value even though the form no longer asks.
-        const { error } = await supabase
+        const { data, error } = await supabase
           .from("room_bookings")
-          .insert({ ...payload, event_id: activeEventId, payment_status: "pending", amount_paid: 0 });
+          .insert({ ...payload, event_id: activeEventId, payment_status: "pending", amount_paid: 0 })
+          .select("id")
+          .single();
         if (error) throw error;
+        bookingId = data.id;
       }
+      if (bookingId) await saveBookingVariation(bookingId, Number(fRooms) || 0);
       resetForm();
       toast(fEditingBookingId ? "Booking saved." : "Booking added.");
       await loadAll();
@@ -3080,6 +3258,42 @@ export default function Home() {
       setFormError(describeSaveError(err));
     } finally {
       setSaving(false);
+    }
+  }
+
+  const bookingsHaveKidColumn = useMemo(() => bookings.some((b) => "max_kids" in b), [bookings]);
+
+  /**
+   * Replace a booking's per-night and per-room rows with what the form says.
+   * Few rows per booking, so delete-then-insert is simpler than a diff and
+   * leaves nothing stale. A booking that never varied, on a database without
+   * the tables, does nothing at all.
+   */
+  async function saveBookingVariation(bookingId: string, rooms: number) {
+    const before = bookingById[bookingId];
+    const hadAny = !!before && hasVariations(before);
+    const nightRows = Object.entries(fVariation.nightRooms)
+      .filter(([night, n]) => night >= fStart && night <= fEnd && n !== rooms)
+      .map(([night, n]) => ({ booking_id: bookingId, event_id: activeEventId, night, rooms_available: Math.max(0, Math.min(rooms, n)) }));
+    const capRows = fVariation.caps
+      .filter((c) => c.slot_number >= 1 && c.slot_number <= rooms && (!c.night || (c.night >= fStart && c.night <= fEnd)))
+      .map((c) => ({ booking_id: bookingId, event_id: activeEventId, slot_number: c.slot_number, night: c.night, max_adults: c.max_adults, max_kids: c.max_kids }));
+    if (!hadAny && nightRows.length === 0 && capRows.length === 0) return;
+    const needsMigration = (m: string) =>
+      /room_booking_nights|room_slot_capacity|does not exist|schema cache/i.test(m)
+        ? "Varying a booking by night or room needs the database update in supabase/migrations/20261013_room_nights_and_capacity.sql. The booking itself was saved."
+        : m;
+    const d1 = await supabase.from("room_booking_nights").delete().eq("booking_id", bookingId);
+    if (d1.error) throw new Error(needsMigration(d1.error.message));
+    const d2 = await supabase.from("room_slot_capacity").delete().eq("booking_id", bookingId);
+    if (d2.error) throw new Error(needsMigration(d2.error.message));
+    if (nightRows.length > 0) {
+      const { error } = await supabase.from("room_booking_nights").insert(nightRows);
+      if (error) throw new Error(needsMigration(error.message));
+    }
+    if (capRows.length > 0) {
+      const { error } = await supabase.from("room_slot_capacity").insert(capRows);
+      if (error) throw new Error(needsMigration(error.message));
     }
   }
 
@@ -3199,6 +3413,58 @@ export default function Home() {
     ],
     [vendors]
   );
+
+  /**
+   * Delete rows the caller is allowed to delete, and say what happened.
+   * RLS silently skips a row the delete policy refuses, so `.select("id")`
+   * is how we learn how many actually went.
+   */
+  async function deleteRows(table: "guests" | "vendors" | "room_bookings", ids: string[], noun: string): Promise<number> {
+    if (ids.length === 0) return 0;
+    const { data, error } = await supabase.from(table).delete().in("id", ids).select("id");
+    if (error) {
+      setLoadError(describeAccessError(error.message, role));
+      return 0;
+    }
+    const n = data?.length ?? 0;
+    if (n < ids.length) {
+      toast(`Deleted ${n} of ${ids.length} ${noun}. The rest were refused — you can delete only what you added.`);
+    } else {
+      toast(n === 1 ? `Deleted 1 ${noun.replace(/s$/, "")}.` : `Deleted ${n} ${noun}.`);
+    }
+    await loadAll();
+    return n;
+  }
+
+  async function deleteSelected(
+    table: "guests" | "vendors" | "room_bookings",
+    rows: { id: string; created_by?: string | null }[],
+    selected: Set<string>,
+    clear: () => void,
+    noun: string,
+  ) {
+    const chosen = rows.filter((r) => selected.has(r.id));
+    const allowed = chosen.filter((r) => canDelete(r));
+    if (allowed.length === 0) {
+      toast(`You can delete only ${noun} you added yourself.`);
+      return;
+    }
+    const skip = chosen.length - allowed.length;
+    const extra =
+      table === "room_bookings"
+        ? " Their room assignments go with them."
+        : table === "vendors"
+          ? " Bookings and cars linked to them stay, just without a vendor."
+          : " Their own room rows and ride seats go with them.";
+    const msg =
+      skip > 0
+        ? `Delete ${allowed.length} of the ${chosen.length} selected ${noun}? The other ${skip} were added by someone else, so they stay.${extra} This can't be undone.`
+        : `Delete ${allowed.length} ${noun}?${extra} This can't be undone.`;
+    if (!window.confirm(msg)) return;
+    const n = await deleteRows(table, allowed.map((r) => r.id), noun);
+    if (n > 0) clear();
+  }
+
   async function applyBulkBookings() {
     if (!bulkBookingColumn || selectedBookingIds.size === 0) return;
     setBulkBookingSaving(true);
@@ -3259,8 +3525,10 @@ export default function Home() {
   // With no search, ceremony or tile filter on, this is still the whole list.
   function exportGuestsCSV() {
     const header = [
-      "Name", "Party", "Side", "Category", "Out of station", "Invited", "Replied headcount", "Headcount vs invited", "RSVP", "Events", "Accommodation needed",
+      "Name", "Party", "Side", "Category", "Out of station", "Adults (invited)", "Kids (2 and under)", "Replied headcount", "Headcount vs invited", "RSVP", "Events", "Accommodation needed",
       "Needed nights", "Room assignment", "Plate preference", "Contact",
+      // One pair per ceremony: who comes to each, after any per-ceremony count.
+      ...leafEvents.flatMap((ev) => [`${ev.event_id} adults`, `${ev.event_id} kids`]),
     ];
     const rows = focusedGuests.map((g) => {
       const needed = neededDatesForGuest(g);
@@ -3274,6 +3542,7 @@ export default function Home() {
         g.category || "",
         g.out_of_station ? "yes" : "no",
         g.invited_count ?? 1,
+        kidsOf(g),
         g.rsvp_attending_count ?? "",
         (() => {
           const d = invitedDelta(g);
@@ -3286,6 +3555,11 @@ export default function Home() {
         roomLabel,
         g.plate_preference || "",
         g.contact || "",
+        ...leafEvents.flatMap((ev): (string | number)[] => {
+          if (!(g.events_invited || []).includes(ev.event_id)) return ["", ""];
+          const c = eventSeats(g, ev.event_id);
+          return [c.adults, c.kids];
+        }),
       ];
     });
     downloadCSV("guests.csv", [header, ...rows]);
@@ -3380,7 +3654,12 @@ export default function Home() {
 
   // ---- bulk edit: vendors ----
   function exportVendorsCSV() {
-    const header = ["Name", "Category", "Platform", "Contact name", "Contact phone", "Booking link", "Total cost", "Amount paid", "Notes"];
+    // A coordinator's copy carries no money.
+    const header = [
+      "Name", "Category", "Platform", "Contact name", "Contact phone", "Booking link",
+      ...(showMoney ? ["Total cost", "Amount paid"] : []),
+      "Notes",
+    ];
     const rows = vendors.map((v) => [
       v.name,
       v.category,
@@ -3388,8 +3667,7 @@ export default function Home() {
       v.contact_name || "",
       v.contact_phone || "",
       v.booking_link || "",
-      v.total_cost ?? "",
-      v.amount_paid ?? 0,
+      ...(showMoney ? [v.total_cost ?? "", v.amount_paid ?? 0] : []),
       v.notes || "",
     ]);
     downloadCSV("vendors.csv", [header, ...rows]);
@@ -3586,7 +3864,9 @@ export default function Home() {
           sub: totals.unassigned ? `${totals.unassigned} empty` : undefined,
           tab: "rooms",
         },
-        { key: "due", icon: Wallet, label: "Balance due", value: formatINR(paymentTotals.remaining), tab: "vendors" },
+        ...(showMoney
+          ? [{ key: "due", icon: Wallet, label: "Balance due", value: formatINR(paymentTotals.remaining), tab: "vendors" as const }]
+          : []),
       ]
     : [];
 
@@ -4066,7 +4346,7 @@ export default function Home() {
                       <MapPinned size={13} /> Map
                     </button>
                   </div>
-                  {roomView === "list" && <ResetColumnsButton onReset={roomListCols.reset} />}
+                  {roomView === "list" && <ColumnsMenu cols={roomListCols} />}
                 </div>
               </div>
 
@@ -4180,6 +4460,7 @@ export default function Home() {
                                 <span className="cell-clip" style={{ fontWeight: 600 }}>{hotel?.name || "—"}</span>
                               </span>
                             </td>
+                            {roomListCols.show("where") && (
                             <td title={hotel?.location || undefined}>
                               {hotel?.location ? (
                                 <a
@@ -4195,21 +4476,29 @@ export default function Home() {
                                 <span style={{ color: "var(--color-text-faint)" }}>no address set</span>
                               )}
                             </td>
+                            )}
+                            {roomListCols.show("nights") && (
                             <td title={`${describeNights(nights)} (${nights.length})`}>
                               <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
                                 <CalendarRange size={13} color="var(--color-text-faint)" />
                                 {describeNights(nights)} ({nights.length})
                               </span>
                             </td>
+                            )}
+                            {roomListCols.show("rooms") && (
                             <td>
                               {b.rooms_booked} × {bookingCapacity(b)} beds
                             </td>
+                            )}
+                            {roomListCols.show("filled") && (
                             <td>
                               <span className="room-fill-badge" data-state={isFull ? "full" : t.filled > 0 ? "part" : "empty"}>
                                 {isFull && <CheckCircle2 size={12} />}
                                 {t.filled}/{t.roomNights}
                               </span>
                             </td>
+                            )}
+                            {roomListCols.show("who") && (
                             <td title={names.join(", ") || undefined}>
                               {names.length > 0 ? (
                                 <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
@@ -4220,6 +4509,7 @@ export default function Home() {
                                 <span style={{ color: "var(--color-text-faint)" }}>nobody yet</span>
                               )}
                             </td>
+                            )}
                             <td>
                               <button
                                 type="button"
@@ -4508,7 +4798,7 @@ export default function Home() {
                       <Plus size={14} /> Add event
                     </button>
                   )}
-                  <ResetColumnsButton onReset={eventCols.reset} />
+                  <ColumnsMenu cols={eventCols} />
                 </div>
               </div>
 
@@ -4569,11 +4859,16 @@ export default function Home() {
                           </div>
                         </div>
                         {children.length > 0 && (
-                          <DataTable label="Ceremonies" columns={EVENT_COLUMNS} cols={eventCols} pinned={{ photo: 0, event: 64 }} special={{ photo: "Photo" }}>
+                          <DataTable label="Ceremonies" columns={EVENT_COLUMNS} cols={eventCols} pinned={{ photo: 0, event: eventCols.show("photo") ? 64 : 0 }} special={{ photo: "Photo" }}>
                             {children.map((ev) => {
-                              const invited = guests.filter((g) => (g.events_invited || []).includes(ev.event_id)).length;
+                              const invitedRows = guests.filter((g) => (g.events_invited || []).includes(ev.event_id));
+                              const invited = invitedRows.length;
+                              // People at this ceremony, after any per-ceremony count.
+                              const people = invitedRows.reduce((n, g) => n + eventSeats(g, ev.event_id).adults, 0);
+                              const kids = invitedRows.reduce((n, g) => n + eventSeats(g, ev.event_id).kids, 0);
                               return (
                                 <tr key={ev.event_id} className="table-row">
+                                  {eventCols.show("photo") && (
                                   <td className="sticky-col" style={stickyColStyle(0)}>
                                     {/* A blank cell here means the guest page falls back to the
                                         ceremony's illustration — fine, but visible at a glance. */}
@@ -4603,20 +4898,26 @@ export default function Home() {
                                       </span>
                                     )}
                                   </td>
+                                  )}
                                   <td
                                     className="sticky-col"
-                                    style={stickyColStyle(64)}
+                                    style={stickyColStyle(eventCols.show("photo") ? 64 : 0)}
                                     title={[ev.name, ev.event_id, ev.guest_note ? `Note to guests: ${ev.guest_note}` : null].filter(Boolean).join("\n")}
                                   >
                                     <span className="cell-clip" style={{ fontWeight: 600 }}>{ev.name}</span>
                                     <span className="cell-sub">{ev.guest_note || ev.event_id}</span>
                                   </td>
+                                  {eventCols.show("date") && (
                                   <td>{ev.event_date || "—"}</td>
+                                  )}
+                                  {eventCols.show("time") && (
                                   <td>
                                     {ev.start_time
                                       ? `${ev.start_time.slice(0, 5)}${ev.end_time ? `–${ev.end_time.slice(0, 5)}` : ""}`
                                       : "—"}
                                   </td>
+                                  )}
+                                  {eventCols.show("venue") && (
                                   <td title={[ev.venue_name, ev.venue_address].filter(Boolean).join("\n") || undefined}>
                                     <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
                                       <span className="cell-clip">{ev.venue_name || "—"}</span>
@@ -4633,8 +4934,18 @@ export default function Home() {
                                     </span>
                                     {ev.venue_address && <span className="cell-sub">{ev.venue_address}</span>}
                                   </td>
+                                  )}
+                                  {eventCols.show("dress") && (
                                   <td title={ev.dress_code || undefined}>{ev.dress_code || "—"}</td>
-                                  <td>{invited}</td>
+                                  )}
+                                  {eventCols.show("invited") && (
+                                  <td title={`${invited} invitation${invited === 1 ? "" : "s"} · ${people} adult${people === 1 ? "" : "s"}${kids ? ` · ${kids} kid${kids === 1 ? "" : "s"} (not counted)` : ""}`}>
+                                    {people}
+                                    <div className="cell-sub">
+                                      {invited} inv.{kids ? ` · +${kids} kid${kids === 1 ? "" : "s"}` : ""}
+                                    </div>
+                                  </td>
+                                  )}
                                   <td>
                                     {canEdit && (
                                       <button
@@ -4723,8 +5034,8 @@ export default function Home() {
                 icon={Users}
                 label="Total invited"
                 value={guestTotals.totalInvited}
-                sub={`across ${invitationsWord(guestTotals.count)}`}
-                title="Everyone on the list, whatever they've replied — the sum of every invitation's Invited count."
+                sub={`across ${invitationsWord(guestTotals.count)}${guestTotals.totalKids ? ` · +${guestTotals.totalKids} kid${guestTotals.totalKids === 1 ? "" : "s"}` : ""}`}
+                title="Every adult on the list, whatever they've replied. Kids aged 2 and under are shown underneath but not counted."
               />
               <Tile
                 icon={Send}
@@ -4945,7 +5256,10 @@ export default function Home() {
                 </FormSection>
 
                 <FormSection title="Their invitation">
-                  <Field label="Invited count" help="How many seats we're setting aside. Guests never see this number — rooms and plate counts are sized from it.">
+                  <Field
+                    label="Adults (over 2)"
+                    help="How many seats we're setting aside. Everyone over 2 counts here. Guests never see this number. Seats, plates, beds and rooms are all sized from it."
+                  >
                     <input
                       style={{ ...input, width: "100%" }}
                       type="number"
@@ -4953,6 +5267,20 @@ export default function Home() {
                       placeholder="1"
                       value={gInvitedCount}
                       onChange={(e) => setGInvitedCount(e.target.value)}
+                    />
+                  </Field>
+                  <Field
+                    label="Kids (2 and under)"
+                    help="Recorded so you know they're coming, but not counted: no seat, no plate, no bed."
+                  >
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      type="number"
+                      min={0}
+                      max={20}
+                      placeholder="0"
+                      value={gKids}
+                      onChange={(e) => setGKids(e.target.value)}
                     />
                   </Field>
                   <Field
@@ -4988,6 +5316,65 @@ export default function Home() {
                       </button>
                     </div>
                   </Field>
+                  {gEvents.length > 0 && (
+                    <Field
+                      label="Count per ceremony"
+                      full
+                      group
+                      help="Coming with fewer to one ceremony? Change it here. Every other ceremony uses the numbers above, and a ceremony can't have more adults than the invitation."
+                    >
+                      <div style={{ display: "grid", gridTemplateColumns: "minmax(110px, 1fr) 84px 84px auto", gap: "6px 10px", alignItems: "center", fontSize: 13 }}>
+                        <span style={{ fontSize: 11.5, color: "var(--color-text-muted)" }}>Ceremony</span>
+                        <span style={{ fontSize: 11.5, color: "var(--color-text-muted)" }}>Adults</span>
+                        <span style={{ fontSize: 11.5, color: "var(--color-text-muted)" }}>Kids</span>
+                        <span />
+                        {eventOptions
+                          .filter((ev) => gEvents.includes(ev.value))
+                          .map((ev) => {
+                            const own = gEventCounts[ev.value];
+                            const adultsAll = Math.max(1, Number(gInvitedCount) || 1);
+                            const kidsAll = Math.max(0, Number(gKids) || 0);
+                            const shown = own ?? { adults: adultsAll, kids: kidsAll };
+                            const set = (patch: Partial<EventCount>) => {
+                              const next = { ...shown, ...patch };
+                              next.adults = Math.max(0, Math.min(adultsAll, Math.floor(next.adults || 0)));
+                              next.kids = Math.max(0, Math.min(20, Math.floor(next.kids || 0)));
+                              setGEventCount(ev.value, next.adults === adultsAll && next.kids === kidsAll ? null : next);
+                            };
+                            return (
+                              <React.Fragment key={ev.value}>
+                                <span style={{ fontWeight: own ? 600 : 400 }}>{ev.label}</span>
+                                <input
+                                  style={{ ...input, width: "100%" }}
+                                  type="number"
+                                  min={0}
+                                  max={adultsAll}
+                                  aria-label={`Adults at ${ev.label}`}
+                                  value={shown.adults}
+                                  onChange={(e) => set({ adults: Number(e.target.value) })}
+                                />
+                                <input
+                                  style={{ ...input, width: "100%" }}
+                                  type="number"
+                                  min={0}
+                                  max={20}
+                                  aria-label={`Kids at ${ev.label}`}
+                                  value={shown.kids}
+                                  onChange={(e) => set({ kids: Number(e.target.value) })}
+                                />
+                                {own ? (
+                                  <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "3px 8px", fontSize: 12 }} onClick={() => setGEventCount(ev.value, null)}>
+                                    Same as invitation
+                                  </button>
+                                ) : (
+                                  <span style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>same as invitation</span>
+                                )}
+                              </React.Fragment>
+                            );
+                          })}
+                      </div>
+                    </Field>
+                  )}
                 </FormSection>
 
                 <FormSection title="Stay & catering">
@@ -5197,6 +5584,7 @@ export default function Home() {
                       <Plus size={14} /> Add guest
                     </button>
                   )}
+                  <ColumnsMenu cols={guestCols} />
                   <DropdownMenu
                     align="right"
                     trigger={(open, toggle) => (
@@ -5220,7 +5608,6 @@ export default function Home() {
                             { label: "Import from phone (vCard)", icon: Smartphone, onClick: () => setContactImportOpen(true) },
                           ]
                         : []),
-                      { label: "Reset column widths", icon: Columns3, onClick: guestCols.reset },
                     ]}
                   />
                 </div>
@@ -5302,6 +5689,8 @@ export default function Home() {
                   saving={bulkGuestSaving}
                   onApply={applyBulkGuests}
                   onClear={() => setSelectedGuestIds(new Set())}
+                  deletable={guests.filter((g) => selectedGuestIds.has(g.id) && canDelete(g)).length}
+                  onDelete={() => deleteSelected("guests", guests, selectedGuestIds, () => setSelectedGuestIds(new Set()), "guests")}
                 />
               </div>
               <DataTable
@@ -5367,6 +5756,7 @@ export default function Home() {
                             )}
                           </div>
                         </td>
+                        {guestCols.show("party") && (
                         <td>
                           {party ? (
                             (() => {
@@ -5402,10 +5792,23 @@ export default function Home() {
                             )
                           )}
                         </td>
+                        )}
+                        {guestCols.show("side") && (
                         <td title={g.side || undefined}>{g.side || "—"}</td>
+                        )}
+                        {guestCols.show("category") && (
                         <td title={g.category || undefined}>{g.category || "—"}</td>
+                        )}
+                        {guestCols.show("oos") && (
                         <td>{g.out_of_station ? "yes" : "no"}</td>
-                        <td>{g.invited_count ?? 1}</td>
+                        )}
+                        {guestCols.show("invited") && (
+                        <td title={kidsOf(g) > 0 ? `${seatsOf(g)} adult${seatsOf(g) === 1 ? "" : "s"} and ${kidsOf(g)} kid${kidsOf(g) === 1 ? "" : "s"} (2 and under, not counted)` : undefined}>
+                          {g.invited_count ?? 1}
+                          {kidsOf(g) > 0 && <div className="cell-sub">+{kidsOf(g)} kid{kidsOf(g) === 1 ? "" : "s"}</div>}
+                        </td>
+                        )}
+                        {guestCols.show("rsvp") && (
                         <td
                           title={
                             [
@@ -5473,9 +5876,23 @@ export default function Home() {
                             );
                           })()}
                         </td>
-                        <td title={(g.events_invited || []).map((ev) => eventById[ev]?.name || ev).join(", ") || undefined}>
+                        )}
+                        {guestCols.show("events") && (
+                        <td
+                          title={
+                            (g.events_invited || [])
+                              .map((ev) => {
+                                const c = eventSeats(g, ev);
+                                return `${eventById[ev]?.name || ev}: ${c.adults}${c.kids ? ` + ${c.kids} kid${c.kids === 1 ? "" : "s"}` : ""}`;
+                              })
+                              .join("\n") || undefined
+                          }
+                        >
                           {(g.events_invited || []).map((ev) => eventById[ev]?.name || ev).join(", ") || "—"}
+                          {hasCustomEventCounts(g) && <div className="cell-sub">counts differ by ceremony</div>}
                         </td>
+                        )}
+                        {guestCols.show("accommodation") && (
                         <td>
                           {g.accommodation_needed === null || g.accommodation_needed === undefined
                             ? "—"
@@ -5483,6 +5900,8 @@ export default function Home() {
                             ? "yes"
                             : "no"}
                         </td>
+                        )}
+                        {guestCols.show("nights") && (
                         <td>
                           {needed.length === 0
                             ? "—"
@@ -5490,6 +5909,8 @@ export default function Home() {
                             ? needed[0]
                             : `${needed[0]} → ${needed[needed.length - 1]} (${needed.length} nights)`}
                         </td>
+                        )}
+                        {guestCols.show("room") && (
                         <td
                           title={
                             [...partySlotAssignments, ...guestAssignments].map((a) => roomStayLabel(a)).join("\n") || undefined
@@ -5541,7 +5962,10 @@ export default function Home() {
                           )}
                           {partySlotAssignments.length === 0 && guestAssignments.length === 0 && <span style={{ color: "var(--color-text-faint)" }}>—</span>}
                         </td>
+                        )}
+                        {guestCols.show("plate") && (
                         <td title={g.plate_preference || undefined}>{g.plate_preference || "—"}</td>
+                        )}
                         <td style={{ overflow: "visible" }}>
                           <DropdownMenu
                             align="right"
@@ -5597,13 +6021,30 @@ export default function Home() {
                                     },
                                   ]
                                 : []),
+                              ...(canDelete(g)
+                                ? [
+                                    {
+                                      label: "Delete guest",
+                                      icon: Trash2,
+                                      danger: true,
+                                      onClick: () => {
+                                        if (
+                                          window.confirm(
+                                            `Delete ${g.name}? Their RSVP link stops working, and any room they hold on their own or seat on a ride goes too. This can't be undone.`
+                                          )
+                                        )
+                                          void deleteRows("guests", [g.id], "guests");
+                                      },
+                                    },
+                                  ]
+                                : []),
                             ]}
                           />
                         </td>
                       </tr>
                       {guestAssignOpenId === g.id && (
                         <tr>
-                          <td colSpan={guestColumns.length} className="cell-detail fade-slide-down" style={{ background: "var(--color-surface-alt)", padding: 12 }}>
+                          <td colSpan={guestCols.visibleCount} className="cell-detail fade-slide-down" style={{ background: "var(--color-surface-alt)", padding: 12 }}>
                             <form
                               className="cell-detail-inner"
                               onSubmit={(e) => submitGuestAssign(e, g.id)}
@@ -5690,11 +6131,11 @@ export default function Home() {
                   );
                 })}
                 {guests.length > 0 && filteredGuests.length === 0 && (
-                  <NoMatches colSpan={guestColumns.length} query={guestQuery} />
+                  <NoMatches colSpan={guestCols.visibleCount} query={guestQuery} />
                 )}
                 {guestFocus && filteredGuests.length > 0 && focusedGuests.length === 0 && (
                   <tr>
-                    <td className="cell-detail" style={{ color: "var(--color-text-muted)" }} colSpan={guestColumns.length}>
+                    <td className="cell-detail" style={{ color: "var(--color-text-muted)" }} colSpan={guestCols.visibleCount}>
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                         <Filter size={14} />
                         Nobody matches that tile — clear it to see the rest.
@@ -5716,6 +6157,21 @@ export default function Home() {
               error={formError}
               onSave={saveVendor}
               onClose={resetVendorForm}
+              files={
+                showMoney && activeEventId && editingVendorId && editingVendorId !== "__new__" ? (
+                  <AttachmentsPanel
+                    eventId={activeEventId}
+                    parent={{ kind: "vendor", id: editingVendorId }}
+                    files={attachments.filter((f) => f.vendor_id === editingVendorId)}
+                    canUpload={canEdit && online}
+                    canDelete={canDelete}
+                    onChanged={() => loadMoneyFiles()}
+                    context={vendorById[editingVendorId]?.name}
+                  />
+                ) : showMoney && editingVendorId === "__new__" ? (
+                  <></>
+                ) : undefined
+              }
             />
 
             <BulkUploadModal
@@ -5745,6 +6201,7 @@ export default function Home() {
                       <Plus size={14} /> Add vendor
                     </button>
                   )}
+                  <ColumnsMenu cols={vendorCols} />
                   <DropdownMenu
                     align="right"
                     trigger={(open, toggle) => (
@@ -5757,7 +6214,6 @@ export default function Home() {
                       ...(canEdit
                         ? [{ label: "Bulk upload (CSV)", icon: UploadCloud, onClick: () => setBulkUploadKind("vendors") }]
                         : []),
-                      { label: "Reset column widths", icon: Columns3, onClick: vendorCols.reset },
                     ]}
                   />
                 </div>
@@ -5776,6 +6232,8 @@ export default function Home() {
                   saving={bulkVendorSaving}
                   onApply={applyBulkVendors}
                   onClear={() => setSelectedVendorIds(new Set())}
+                  deletable={vendors.filter((v) => selectedVendorIds.has(v.id) && canDelete(v)).length}
+                  onDelete={() => deleteSelected("vendors", vendors, selectedVendorIds, () => setSelectedVendorIds(new Set()), "vendors")}
                 />
               </div>
               <DataTable
@@ -5815,6 +6273,7 @@ export default function Home() {
                           <span className="cell-clip" style={{ fontWeight: 600 }}>{v.name}</span>
                         </span>
                       </td>
+                      {vendorCols.show("category") && (
                       <td title={VENDOR_CATEGORY_LABELS[v.category] || v.category}>
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                           {(() => {
@@ -5824,6 +6283,8 @@ export default function Home() {
                           {VENDOR_CATEGORY_LABELS[v.category] || v.category}
                         </span>
                       </td>
+                      )}
+                      {vendorCols.show("platform") && (
                       <td title={v.platform || undefined}>
                         {v.platform ? (
                           <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
@@ -5834,6 +6295,8 @@ export default function Home() {
                           "—"
                         )}
                       </td>
+                      )}
+                      {vendorCols.show("contact") && (
                       <td title={[v.contact_name, v.contact_phone].filter(Boolean).join(" · ") || undefined}>
                         {v.contact_name || v.contact_phone ? (
                           <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
@@ -5844,6 +6307,8 @@ export default function Home() {
                           "—"
                         )}
                       </td>
+                      )}
+                      {vendorCols.show("link") && (
                       <td>
                         {v.booking_link ? (
                           <a
@@ -5858,6 +6323,8 @@ export default function Home() {
                           "—"
                         )}
                       </td>
+                      )}
+                      {vendorCols.show("money") && (
                       <td
                         title={
                           v.total_cost
@@ -5884,19 +6351,47 @@ export default function Home() {
                           "—"
                         )}
                       </td>
+                      )}
+                      {vendorCols.show("notes") && (
                       <td title={v.notes || undefined}>{v.notes || "—"}</td>
+                      )}
+                      {vendorCols.show("files") && (
                       <td>
-                        {canEdit && (
-                          <button
-                            type="button"
-                            className="btn-anim"
-                            style={{ ...btnGhost, padding: 5 }}
-                            onClick={() => startEditVendor(v)}
-                            aria-label={`Edit ${v.name}`}
-                            title="Edit vendor"
-                          >
-                            <Pencil size={13} />
-                          </button>
+                        <FileCount
+                          n={(vendorFiles[v.id] || []).length}
+                          onClick={() => setVendorFilesId(v.id)}
+                        />
+                      </td>
+                      )}
+                      <td style={{ overflow: "visible" }}>
+                        {(canEdit || canDelete(v) || showMoney) && (
+                          <DropdownMenu
+                            align="right"
+                            trigger={(_open, toggle) => (
+                              <button type="button" className="btn-anim" style={{ ...btnGhost, padding: 5 }} onClick={toggle} aria-label={`Actions for ${v.name}`}>
+                                <MoreVertical size={15} />
+                              </button>
+                            )}
+                            items={[
+                              ...(canEdit ? [{ label: "Edit vendor", icon: Pencil, onClick: () => startEditVendor(v) }] : []),
+                              ...(showMoney ? [{ label: "Files…", icon: Paperclip, onClick: () => setVendorFilesId(v.id) }] : []),
+                              ...(canDelete(v)
+                                ? [
+                                    {
+                                      label: "Delete vendor",
+                                      icon: Trash2,
+                                      danger: true,
+                                      onClick: () => {
+                                        const linked =
+                                          bookings.filter((b) => b.vendor_id === v.id).length;
+                                        const tail = linked > 0 ? ` ${linked} booking${linked === 1 ? "" : "s"} stay${linked === 1 ? "s" : ""}, just without a vendor.` : "";
+                                        if (window.confirm(`Delete ${v.name}?${tail} This can't be undone.`)) void deleteRows("vendors", [v.id], "vendors");
+                                      },
+                                    },
+                                  ]
+                                : []),
+                            ]}
+                          />
                         )}
                       </td>
                     </tr>
@@ -5904,12 +6399,12 @@ export default function Home() {
                 })}
                 {vendors.length === 0 && (
                   <tr>
-                    <td className="cell-detail" colSpan={VENDOR_COLUMNS.length}>
+                    <td className="cell-detail" colSpan={vendorCols.visibleCount}>
                       No vendors yet — add your first Airbnb host, wedding hall, or caterer above.
                     </td>
                   </tr>
                 )}
-                {vendors.length > 0 && filteredVendors.length === 0 && <NoMatches colSpan={VENDOR_COLUMNS.length} query={vendorQuery} />}
+                {vendors.length > 0 && filteredVendors.length === 0 && <NoMatches colSpan={vendorCols.visibleCount} query={vendorQuery} />}
               </DataTable>
               <Pager page={pagedVendors.page} totalPages={pagedVendors.totalPages} totalItems={pagedVendors.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedVendors.setPage} />
             </div>
@@ -6005,6 +6500,27 @@ export default function Home() {
                       onChange={(e) => setFCapacity(e.target.value)}
                     />
                   </Field>
+                  <Field label="Kids per room" help="Kids aged 2 and under each room takes, on top of its beds. Leave blank for no limit. Shown as supported or not when people are put in a room, never refused.">
+                    <input
+                      style={{ ...input, width: "100%" }}
+                      type="number"
+                      min={0}
+                      placeholder="no limit"
+                      value={fMaxKids}
+                      onChange={(e) => setFMaxKids(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Night by night" full group>
+                    <BookingVariations
+                      start={fStart}
+                      end={fEnd}
+                      rooms={Number(fRooms) || 0}
+                      adults={Math.max(1, Number(fCapacity) || DEFAULT_ROOM_CAPACITY)}
+                      kids={fMaxKids.trim() === "" ? null : Math.max(0, Number(fMaxKids) || 0)}
+                      value={fVariation}
+                      onChange={setFVariation}
+                    />
+                  </Field>
                 </FormSection>
 
                 <FormSection title="Notes">
@@ -6034,6 +6550,85 @@ export default function Home() {
                 </button>
               </div>
             </Modal>
+
+            {showMoney && activeEventId && (
+              <CollapsibleSection
+                icon={Receipt}
+                title="Miscellaneous expenses"
+                subtitle="Spending that isn't a vendor (tips, puja, printing), each with its receipt."
+                badge={<SectionCount n={expenses.length} />}
+              >
+                <ExpensesPanel
+                  eventId={activeEventId}
+                  expenses={expenses}
+                  vendors={vendors}
+                  attachments={attachments}
+                  canEdit={canEdit && online}
+                  canDelete={canDelete}
+                  userId={userId}
+                  onChanged={() => loadMoneyFiles()}
+                  onToast={toast}
+                  describeError={describeSaveError}
+                />
+              </CollapsibleSection>
+            )}
+
+            {showMoney && (
+              <CollapsibleSection
+                icon={FolderOpen}
+                title="All files"
+                subtitle="Every quote, invoice and receipt attached to a vendor or an expense, in one place."
+                badge={<SectionCount n={attachments.length} />}
+              >
+                <FilesPanel
+                  attachments={attachments}
+                  vendors={vendors}
+                  expenses={expenses}
+                  userId={userId}
+                  canDelete={canDelete}
+                  onChanged={() => loadMoneyFiles()}
+                  onToast={toast}
+                  onOpenVendor={(id) => setVendorFilesId(id)}
+                />
+              </CollapsibleSection>
+            )}
+
+            {vendorFilesId && activeEventId && vendorById[vendorFilesId] && (
+              <Modal open onClose={() => setVendorFilesId(null)} title={`${vendorById[vendorFilesId].name}: files`} icon={Paperclip} maxWidth={640}>
+                <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", marginTop: 0 }}>
+                  Quotes, contracts and invoices for this vendor. Click a file to preview it here.
+                </p>
+                <AttachmentsPanel
+                  eventId={activeEventId}
+                  parent={{ kind: "vendor", id: vendorFilesId }}
+                  files={attachments.filter((f) => f.vendor_id === vendorFilesId)}
+                  canUpload={canEdit && online}
+                  canDelete={canDelete}
+                  onChanged={() => loadMoneyFiles()}
+                  context={vendorById[vendorFilesId].name}
+                />
+                {(() => {
+                  const viaExpense = (vendorFiles[vendorFilesId] || []).filter((f) => !f.vendor_id);
+                  if (viaExpense.length === 0) return null;
+                  return (
+                    <div style={{ marginTop: 16 }}>
+                      <div style={{ fontSize: 12, fontWeight: 600, color: "var(--color-text-muted)", marginBottom: 6 }}>
+                        From its expenses
+                      </div>
+                      <AttachmentsPanel
+                        eventId={activeEventId}
+                        parent={{ kind: "expense", id: viaExpense[0].expense_id! }}
+                        files={viaExpense}
+                        canUpload={false}
+                        canDelete={canDelete}
+                        onChanged={() => loadMoneyFiles()}
+                        context={vendorById[vendorFilesId].name}
+                      />
+                    </div>
+                  );
+                })()}
+              </Modal>
+            )}
 
             <CollapsibleSection
               icon={CalendarRange}
@@ -6077,6 +6672,7 @@ export default function Home() {
                       <Plus size={14} /> Add booking
                     </button>
                   )}
+                  <ColumnsMenu cols={bookingCols} />
                   <DropdownMenu
                     align="right"
                     trigger={(open, toggle) => (
@@ -6089,7 +6685,6 @@ export default function Home() {
                         ? [{ label: bookingSelectMode ? "Hide select boxes" : "Select rows", icon: ListChecks, active: bookingSelectMode, onClick: toggleBookingSelectMode }]
                         : []),
                       { label: "Export bookings (CSV)", icon: Download, onClick: exportBookingsCSV },
-                      { label: "Reset column widths", icon: Columns3, onClick: bookingCols.reset },
                     ]}
                   />
                 </div>
@@ -6140,6 +6735,10 @@ export default function Home() {
                   saving={bulkBookingSaving}
                   onApply={applyBulkBookings}
                   onClear={() => setSelectedBookingIds(new Set())}
+                  deletable={bookings.filter((b) => selectedBookingIds.has(b.id) && canDelete(b)).length}
+                  onDelete={() =>
+                    deleteSelected("room_bookings", bookings, selectedBookingIds, () => setSelectedBookingIds(new Set()), "bookings")
+                  }
                 />
               </div>
               <DataTable
@@ -6190,17 +6789,23 @@ export default function Home() {
                           <span className="cell-clip" style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>{hotel.location}</span>
                         )}
                       </td>
+                      {bookingCols.show("dates") && (
                       <td>
                         {b.start_date === b.end_date
                           ? b.start_date
                           : `${b.start_date} → ${b.end_date} (${nights.length} nights)`}
                       </td>
+                      )}
+                      {bookingCols.show("rooms") && (
                       <td title={`${b.rooms_booked} rooms, ${bookingCapacity(b)} bed${bookingCapacity(b) === 1 ? "" : "s"} each`}>
                         {b.rooms_booked}
                         <span className="cell-note">
                           × {bookingCapacity(b)} bed{bookingCapacity(b) === 1 ? "" : "s"}
                         </span>
+                        {hasVariations(b) && <div className="cell-sub">varies by night or room</div>}
                       </td>
+                      )}
+                      {bookingCols.show("vendor") && (
                       <td
                         title={
                           vendor
@@ -6260,6 +6865,8 @@ export default function Home() {
                           </div>
                         )}
                       </td>
+                      )}
+                      {bookingCols.show("filled") && (
                       <td
                         title={
                           legacyGuestAssignments.length > 0
@@ -6285,6 +6892,7 @@ export default function Home() {
                           <span className="cell-note">+{legacyGuestAssignments.length} individual</span>
                         )}
                       </td>
+                      )}
                       <td>
                         <div style={{ display: "flex", gap: 6 }}>
                           {canEdit && (
@@ -6313,6 +6921,23 @@ export default function Home() {
                           >
                             <DoorOpen size={13} /> Rooms
                           </button>
+                          {canDelete(b) && (
+                            <button
+                              type="button"
+                              className="btn-anim"
+                              style={{ ...btnGhost, padding: "5px 8px", color: "var(--color-danger-fg)" }}
+                              onClick={() => {
+                                const held = assignments.filter((a) => a.room_booking_id === b.id).length;
+                                const what = `the booking at ${hotel?.name || "this hotel"} (${b.start_date} to ${b.end_date})`;
+                                const tail = held > 0 ? ` Its ${held} room assignment${held === 1 ? "" : "s"} go${held === 1 ? "es" : ""} with it, and those people need a bed again.` : "";
+                                if (window.confirm(`Delete ${what}?${tail} This can't be undone.`)) void deleteRows("room_bookings", [b.id], "bookings");
+                              }}
+                              title="Delete booking"
+                              aria-label={`Delete the booking at ${hotel?.name || "this hotel"}`}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -6320,13 +6945,13 @@ export default function Home() {
                 })}
                 {bookings.length === 0 && (
                   <tr>
-                    <td className="cell-detail" colSpan={bookingColumns.length}>
+                    <td className="cell-detail" colSpan={bookingCols.visibleCount}>
                       No bookings yet — add your first hotel booking above.
                     </td>
                   </tr>
                 )}
                 {bookings.length > 0 && filteredBookings.length === 0 && (
-                  <NoMatches colSpan={bookingColumns.length} query={bookingQuery} />
+                  <NoMatches colSpan={bookingCols.visibleCount} query={bookingQuery} />
                 )}
               </DataTable>
               <Pager page={pagedBookings.page} totalPages={pagedBookings.totalPages} totalItems={pagedBookings.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedBookings.setPage} />
@@ -6340,7 +6965,7 @@ export default function Home() {
             >
               <div style={{ display: "flex", justifyContent: "flex-end", flexWrap: "wrap", gap: 10 }}>
                 <SearchInput value={hotelQuery} onChange={setHotelQuery} placeholder="Search hotels…" width={200} />
-                <ResetColumnsButton onReset={hotelCols.reset} />
+                <ColumnsMenu cols={hotelCols} />
               </div>
               <DataTable label="Hotels" columns={HOTEL_COLUMNS} cols={hotelCols} pinned={{ hotel: 0 }}>
                 {filteredHotels.map((h) => {
@@ -6355,6 +6980,7 @@ export default function Home() {
                           <span className="cell-clip" style={{ fontWeight: 600 }}>{h.name}</span>
                         </span>
                       </td>
+                      {hotelCols.show("location") && (
                       <td title={value || undefined}>
                         {canEdit ? (
                           <input
@@ -6368,6 +6994,8 @@ export default function Home() {
                           <span>{value || "—"}</span>
                         )}
                       </td>
+                      )}
+                      {hotelCols.show("map") && (
                       <td>
                         {value.trim() ? (
                           <a
@@ -6384,6 +7012,8 @@ export default function Home() {
                           <span style={{ color: "var(--color-text-faint)" }}>—</span>
                         )}
                       </td>
+                      )}
+                      {hotelCols.show("contact") && (
                       <td title={[h.contact_name, h.contact_phone].filter(Boolean).join(" · ") || undefined}>
                         {h.contact_name || h.contact_phone ? (
                           <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
@@ -6394,6 +7024,7 @@ export default function Home() {
                           "—"
                         )}
                       </td>
+                      )}
                       <td>
                         {dirty && (
                           <button
@@ -6413,12 +7044,12 @@ export default function Home() {
                 })}
                 {hotels.length === 0 && (
                   <tr>
-                    <td className="cell-detail" colSpan={HOTEL_COLUMNS.length}>
+                    <td className="cell-detail" colSpan={hotelCols.visibleCount}>
                       No hotels yet — a hotel is created the first time you add a booking above.
                     </td>
                   </tr>
                 )}
-                {hotels.length > 0 && filteredHotels.length === 0 && <NoMatches colSpan={HOTEL_COLUMNS.length} query={hotelQuery} />}
+                {hotels.length > 0 && filteredHotels.length === 0 && <NoMatches colSpan={hotelCols.visibleCount} query={hotelQuery} />}
               </DataTable>
             </CollapsibleSection>
           </div>
@@ -6432,6 +7063,9 @@ export default function Home() {
             bookingEnabled={cabBookingOn}
             vendors={vendors}
             guests={guests}
+            currentUserId={userId}
+            showMoney={showMoney}
+            canDelete={canDelete}
           />
         )}
 
@@ -6732,6 +7366,13 @@ export default function Home() {
             onChanged={loadAll}
             onToast={toast}
             describeError={describeSaveError}
+            kidsFor={(ref) =>
+              ref.kind === "party"
+                ? (membersByParty[ref.id] || []).filter((g) => rsvpStatus(g) !== "declined").reduce((n, g) => n + kidsOf(g), 0)
+                : ref.kind === "guest"
+                  ? kidsOf(guests.find((g) => g.id === ref.id) || ({} as Guest))
+                  : 0
+            }
           />
         )}
 
@@ -6740,13 +7381,14 @@ export default function Home() {
             totals={guestTotalsAll}
             payments={paymentTotals}
             money={overviewMoney}
+            showMoney={showMoney}
             rooms={{ roomsBooked: totals.roomsBooked, unassigned: totals.unassigned, bookings: totals.bookings }}
             nights={demandSupply}
             nightsBooked={nightsBooked.length}
             weddingWindow={weddingDateAxis}
             ceremonies={ceremonyRows}
             velocity={velocity}
-            insights={insights}
+            insights={shownInsights}
             readiness={readiness}
             countdown={countdown}
             unknownAccommodationConfirmed={unknownAccommodationConfirmed}
