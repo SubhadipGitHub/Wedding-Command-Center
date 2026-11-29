@@ -75,6 +75,7 @@ Two things the server tells us that the app surfaces:
 - `app/components/BookingVariations.tsx`: the booking form's per-night rooms and per-room sizes
 - `app/components/TasksTab.tsx`, `MyDay.tsx`, `RitualWizard.tsx`: the Tasks tab, the role-aware *Your day* panel on the Overview, and *Set up rituals* (with the shared `TraditionPicker`). See "Rituals, tasks and automation"
 - `app/admin/templates/page.tsx`: `/admin/templates`, where an app administrator edits the ritual and task starter packs
+- `app/components/NotificationPrefs.tsx`, `Onboarding.tsx`: Profile → Notifications, and the first-run guidance (Getting started, role welcome, tab tips, What's new)
 - `lib/tasks.ts`: due dates read in IST, whose task it is (`isMine`, `canTick`), ordering, grouping by ritual, and the *Set up rituals* preview (`planRituals`)
 - `lib/attachments.ts`: what can be attached, uploading (photos downscaled on the device first), signed links, deleting
 - `app/components/ui.tsx` — the modals, pagers, search boxes and dropdowns shared across tabs. `DropdownMenu` renders its panel through a portal on `<body>`, positioned `fixed` from the trigger's rect: every long table here sits in a `.scroll-x` wrapper, and `overflow-x: auto` makes the browser compute `overflow-y` to `auto` as well, so an absolutely-positioned menu on the last row was clipped at the container's edge — a `z-index` can't escape an overflow ancestor. It flips above the trigger when there's no room below and clamps to the viewport.
@@ -778,6 +779,18 @@ Tasks that open and close themselves (`auto_key`, once per wedding): a guest who
 
 Any member may now turn notifications on (`admin_save_push_subscription` used to need edit rights), so coordinators get their reminders and digest.
 
+**Choosing what reaches you** (Profile → Notifications, `member_prefs`, migration 20261019): per wedding, each member switches My tasks, Rituals starting, Morning digest and Cabs on or off, and can set quiet hours (IST, may wrap midnight). `member_wants()` applies it inside every push builder (`push_jobs_family`, `push_jobs_user`, `push_jobs_role`), reading the category off the tag each push already carries. During quiet hours only cabs ring. No row means everything on.
+
+**In the open deck**, the bell polls tasks every minute (`useDeckAlerts`) and rings for a new task given to you, one reassigned to you, and one of yours becoming due today or overdue. A task due tomorrow is not news; one that crossed into overdue is.
+
+**Feedback that can be taken back.** Toasts carry an action: *Undo* after ticking a task off or deleting a guest, vendor or booking (the rows leave at once, and the delete reaches the database only after six seconds; a tab closed inside that window keeps them), *View* after making a task. Warning and offline tones, at most four on screen, and a toast with the same key replaces the last.
+
+**For someone new:**
+- *Getting started* on the Overview, for the owner and admins: date, traditions, team, guests, a hotel booking, the first invitations. Worked out from the data, not ticked by hand, and gone when all are done or dismissed.
+- A one-time welcome for each invited member saying what their role can do, with a shortcut or two.
+- One tip on the first visit to Tasks, Rooms, Guests, Transport, Vendors and Events, dismissed for good (`wcd.tips.<account>`).
+- A *What's new* toast once per release (`WHATS_NEW` in `app/components/Onboarding.tsx`; bump its id to announce the next one).
+
 ## Expenses and files
 
 The Vendors tab is the one place for money and the paper behind it.
@@ -1187,6 +1200,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261016_room_triggers_definer.sql` | 2026-11-29 |
 | `20261017_rituals_and_tasks.sql` | not yet applied (then run `supabase/seed/20261017_ritual_starter_packs.sql`) |
 | `20261018_task_automation.sql` | not yet applied |
+| `20261019_member_prefs.sql` | not yet applied |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 

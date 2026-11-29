@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "../../lib/supabaseClient";
 import { formatRideTime } from "../../lib/transport";
+import { dueState, isMine, isOpen } from "../../lib/tasks";
+import type { EventRole } from "../../lib/eventAccess";
+import type { Task } from "../../lib/types";
 import { useChangeAlerts, type NoticeFeed } from "./Notifications";
 
 // What the family needs telling about, from wherever they are in the deck.
@@ -49,6 +52,11 @@ type AlertGuest = {
   rsvp_attending_count: number | null;
 };
 
+// Tasks (migration 20261017): every minute, the handful of columns that decide
+// whether one has become yours, or due, or late.
+type AlertTask = Pick<Task, "id" | "title" | "status" | "due_at" | "assignee_id" | "assignee_role" | "created_by">;
+const TASK_POLL_MS = 60000;
+
 const RIDE_POLL_MS = 25000;
 const GUEST_POLL_MS = 120000;
 
@@ -86,8 +94,13 @@ export function useDeckAlerts({
   eventId,
   enabled,
   push,
+  userId = null,
+  role = null,
 }: {
   eventId: string | null;
+  /** Whose tasks ring: the signed-in member's, by name or by role. */
+  userId?: string | null;
+  role?: EventRole | null;
   /** False for a viewer of a project where transport was never set up, and
       while the deck is still working out which event it is showing. */
   enabled: boolean;
@@ -95,6 +108,17 @@ export function useDeckAlerts({
 }): DeckAlerts {
   const [rides, setRides] = useState<AlertRide[] | null>(null);
   const [guests, setGuests] = useState<AlertGuest[] | null>(null);
+  const [tasks, setTasks] = useState<AlertTask[] | null>(null);
+
+  const pollTasks = useCallback(async () => {
+    if (!eventId) return;
+    const { data, error } = await supabase
+      .from("tasks")
+      .select("id,title,status,due_at,assignee_id,assignee_role,created_by")
+      .eq("event_id", eventId);
+    if (error) return; // no tasks migration yet: nothing to ring about
+    setTasks((data as AlertTask[]) || []);
+  }, [eventId]);
 
   const poll = useCallback(async () => {
     if (!eventId) return;
@@ -128,13 +152,16 @@ export function useDeckAlerts({
     }
     poll();
     pollGuests();
+    pollTasks();
     const rideTimer = setInterval(poll, RIDE_POLL_MS);
     const guestTimer = setInterval(pollGuests, GUEST_POLL_MS);
+    const taskTimer = setInterval(pollTasks, TASK_POLL_MS);
     return () => {
       clearInterval(rideTimer);
       clearInterval(guestTimer);
+      clearInterval(taskTimer);
     };
-  }, [enabled, eventId, poll, pollGuests]);
+  }, [enabled, eventId, poll, pollGuests, pollTasks]);
 
   useChangeAlerts<AlertRide>({
     items: rides,
@@ -262,6 +289,36 @@ export function useDeckAlerts({
           body: "They've replied to their invitation.",
           tone: "info",
         };
+      }
+      return null;
+    },
+    onNotice: push,
+  });
+
+  // Your work: newly yours, due today, or late. Time moves a task between
+  // buckets without anybody touching the row, so the bucket is part of the
+  // signature; the notice ids match nothing twice, so a minute-by-minute
+  // poll rings each change once.
+  const bucket = (t: AlertTask) => (isOpen(t) ? dueState(t) : "done");
+  useChangeAlerts<AlertTask>({
+    items: tasks,
+    enabled: enabled && !!eventId && !!userId,
+    keyOf: (t) => t.id,
+    signatureOf: (t) => `${t.assignee_id || ""}|${t.assignee_role || ""}|${t.status}|${bucket(t)}`,
+    describe: (t, previous) => {
+      if (!isOpen(t) || !isMine(t, userId, role)) return null;
+      const [wasAssignee, wasRole, , wasBucket] = previous ? previous.split("|") : [null, null, null, null];
+      const becameMine =
+        previous === null ? t.created_by !== userId : (t.assignee_id || "") !== wasAssignee || (t.assignee_role || "") !== wasRole;
+      if (becameMine) {
+        return { id: `task:${t.id}:mine:${t.assignee_id || t.assignee_role}`, title: "New task for you", body: t.title, tone: "info" };
+      }
+      const now = bucket(t);
+      if (now !== wasBucket && now === "overdue") {
+        return { id: `task:${t.id}:overdue:${t.due_at}`, title: "Overdue", body: t.title, tone: "alert" };
+      }
+      if (now !== wasBucket && now === "today") {
+        return { id: `task:${t.id}:today:${t.due_at}`, title: "Due today", body: t.title, tone: "info" };
       }
       return null;
     },

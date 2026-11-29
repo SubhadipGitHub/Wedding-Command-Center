@@ -8821,3 +8821,36 @@ div.admin-item {
   display: inline-flex;
   flex-shrink: 0;
 }
+
+/* ---- First-run guidance (Onboarding.tsx) --------------------------------- */
+.onboard-steps {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.onboard-steps li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13.5px;
+  color: var(--color-text);
+}
+.onboard-steps li.is-done {
+  color: var(--color-text-faint);
+  text-decoration: line-through;
+}
+.tab-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-light);
+  color: var(--color-primary-dark);
+  font-size: 13px;
+  line-height: 1.45;
+}
