@@ -27,6 +27,7 @@ import {
   Users,
   Wallet,
   XCircle,
+  ListPlus,
 } from "lucide-react";
 import { KpiGroup, KpiGroups, SectionHeader, Tile } from "./ui";
 import { btnGhost, card, td, th } from "../../lib/ui";
@@ -80,6 +81,8 @@ type Props = {
   onScopeCeremony: (eventId: string) => void;
   /** False for a coordinator: the money band and the payments table go. */
   showMoney?: boolean;
+  /** Turn a suggestion into a task on the list. Absent for read-only members. */
+  onMakeTask?: (insight: Insight) => void;
 };
 
 const SEVERITY_STYLE: Record<Insight["severity"], { color: string; label: string }> = {
@@ -114,6 +117,7 @@ export default function OverviewTab({
   onFocusGuests,
   onScopeCeremony,
   showMoney = true,
+  onMakeTask,
 }: Props) {
   const [showAllInsights, setShowAllInsights] = useState(false);
   const suggestionsRef = useRef<HTMLDivElement | null>(null);
@@ -389,7 +393,7 @@ export default function OverviewTab({
         ) : (
           <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 2 }}>
             {shown.map((i) => (
-              <InsightRow key={i.id} insight={i} onAct={go} />
+              <InsightRow key={i.id} insight={i} onAct={go} onMakeTask={onMakeTask} />
             ))}
             {open.length > INSIGHTS_SHOWN && (
               <button
@@ -619,7 +623,15 @@ export default function OverviewTab({
 
 // ---- one suggestion --------------------------------------------------------
 
-function InsightRow({ insight, onAct }: { insight: Insight; onAct: (t: InsightTarget) => void }) {
+function InsightRow({
+  insight,
+  onAct,
+  onMakeTask,
+}: {
+  insight: Insight;
+  onAct: (t: InsightTarget) => void;
+  onMakeTask?: (insight: Insight) => void;
+}) {
   const tone = SEVERITY_STYLE[insight.severity];
   const Icon = insight.severity === "critical" ? AlertTriangle : insight.severity === "warning" ? Circle : Info;
   return (
@@ -653,6 +665,17 @@ function InsightRow({ insight, onAct }: { insight: Insight; onAct: (t: InsightTa
               {a.label} <ChevronRight size={12} />
             </button>
           ))}
+          {onMakeTask && (
+            <button
+              type="button"
+              className="btn-anim"
+              style={{ ...btnGhost, padding: "4px 11px", fontSize: 12 }}
+              onClick={() => onMakeTask(insight)}
+              title="Put this on the task list, so someone owns it and gets reminded"
+            >
+              <ListPlus size={12} /> Make a task
+            </button>
+          )}
         </div>
       </div>
     </div>

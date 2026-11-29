@@ -73,6 +73,9 @@ Two things the server tells us that the app surfaces:
 - `app/components/ReminderQueue.tsx` — Guests → Actions → Chase replies: everyone awaiting a reply, sorted into who can be reminded now and who can't, one WhatsApp Send each (see "Chasing replies")
 - `app/components/ExpensesPanel.tsx`, `FilesPanel.tsx`, `AttachmentsPanel.tsx`, `AttachmentPreview.tsx`: Vendors → Miscellaneous expenses and All files, a record's files with drag-and-drop upload, and the in-app preview (photos, PDF, Excel via SheetJS loaded on demand, CSV). See "Expenses and files"
 - `app/components/BookingVariations.tsx`: the booking form's per-night rooms and per-room sizes
+- `app/components/TasksTab.tsx`, `MyDay.tsx`, `RitualWizard.tsx`: the Tasks tab, the role-aware *Your day* panel on the Overview, and *Set up rituals* (with the shared `TraditionPicker`). See "Rituals, tasks and automation"
+- `app/admin/templates/page.tsx`: `/admin/templates`, where an app administrator edits the ritual and task starter packs
+- `lib/tasks.ts`: due dates read in IST, whose task it is (`isMine`, `canTick`), ordering, grouping by ritual, and the *Set up rituals* preview (`planRituals`)
 - `lib/attachments.ts`: what can be attached, uploading (photos downscaled on the device first), signed links, deleting
 - `app/components/ui.tsx` — the modals, pagers, search boxes and dropdowns shared across tabs. `DropdownMenu` renders its panel through a portal on `<body>`, positioned `fixed` from the trigger's rect: every long table here sits in a `.scroll-x` wrapper, and `overflow-x: auto` makes the browser compute `overflow-y` to `auto` as well, so an absolutely-positioned menu on the last row was clipped at the container's edge — a `z-index` can't escape an overflow ancestor. It flips above the trigger when there's no room below and clamps to the viewport.
 - `app/layout.tsx` — root layout, font loading
@@ -744,6 +747,37 @@ The deck also hides the Overview's money band, Balance due, the money columns an
 
 A member can always remove themselves (Sharing → Leave). The owner cannot be removed, demoted, or have their role edited by anyone, including an admin — handing the event over is the only way out of being the owner.
 
+## Rituals, tasks and automation
+
+A wedding is a run of rituals, and which ones depends on the families' traditions. The deck now knows them, lays out the work each one needs, says who should do what by when, and chases it.
+
+**Traditions and templates.** Starter packs ship for Hindu (Bengali, North Indian / Punjabi, South Indian, Marathi, Gujarati), Muslim, Christian and Sikh weddings (`supabase/seed/20261017_ritual_starter_packs.sql`). Each tradition has rituals placed relative to the wedding day (`day_offset`: Gaye Holud on the day, Aiburobhat two days before), and each ritual has tasks due relative to its own date, a default role and an optional checklist (a samagri list). **They are starting points to review, not rules**: customs differ by family and region. The templates are app-wide and only an **app administrator** may edit them, at `/admin/templates` (linked from Profile for an admin). That is a separate, app-wide role from any wedding's own Admin.
+
+To make yourself the first app administrator, once, in the SQL editor:
+
+```sql
+insert into public.app_admins (user_id)
+select id from auth.users where email = 'you@example.com';
+```
+
+**A wedding picks its traditions** when it is created (the event picker), or any time from *Set up rituals* (Tasks, the Events tab, or the *Your day* card). More than one is fine, for an interfaith or two-region wedding. The wizard previews every ritual with its date, side and task count; untick what you don't do; *Add* calls `apply_traditions()`, which writes the ceremonies (`timeline_events`, under the wedding's umbrella event when there is one) and the tasks. Applying again never duplicates. Family-only rituals (`is_private`, such as Dodhi Mangal) aren't ticked by default for new guests. Everything is the wedding's own copy afterwards: rename, move or drop it on the Events tab. **Moving a ritual's date moves its unfinished tasks with it.**
+
+**Tasks** (`tasks`, Tasks tab): *Mine* (given to me, or to my role with nobody named), *By ritual* (with a progress bar per ritual, also shown on the Events tab), *Everything* and *Overdue*. Quick add, tick to complete with **Undo**, checklists, assign to a person or a role, CSV export. Editors and up can change any task. **A coordinator can tick off only work given to them or to coordinators** (`task_set_status` / `task_toggle_item`); otherwise they stay read-only. Any suggestion under *What needs you* can be turned into a task in one tap.
+
+**Your day**, at the top of the Overview, is written for its reader: today's rituals (time, venue, dress code, a countdown) or the next one, my work due now, and for the owner and admins the team's overdue and unclaimed tasks and today's arrivals. A coordinator gets the run of the day and who is arriving. No money appears in it.
+
+**Automation: auto-plan, never auto-send** (`20261018_task_automation.sql`, pg_cron). Pushes go to the family's own team only, never to a guest or a vendor.
+
+| Job | When | What |
+| --- | --- | --- |
+| `wcd-task-reminders` | every 15 min | Due within 2 hours: one push per person listing their tasks. Overdue: one push per person. A day overdue, or urgent and overdue: the owner and admins hear about it. Each stamped once (`reminded_at`, `escalated_at`, `owner_escalated_at`); changing a due date earns a fresh reminder. |
+| `wcd-ritual-start` | every 15 min | A ritual starting within the hour: "Haldi at 10:00 · 3 tasks still open", to every member. |
+| `wcd-daily-digest` | 07:30 IST | Each member with notifications on gets their day: today's rituals, their open and overdue tasks, arrivals. Silent when there is nothing to say. |
+
+Tasks that open and close themselves (`auto_key`, once per wedding): a guest who confirms and asks for a room but has none opens *Find a room for …* (editors, 48 h), closed when a room is assigned; a vendor given a cost with nothing paid opens *Pay the advance to …* (owner, 3 days), closed once anything is paid.
+
+Any member may now turn notifications on (`admin_save_push_subscription` used to need edit rights), so coordinators get their reminders and digest.
+
 ## Expenses and files
 
 The Vendors tab is the one place for money and the paper behind it.
@@ -1151,6 +1185,8 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261014_expenses_and_attachments.sql` | 2026-11-29 (also creates the private Storage bucket `deck-attachments`) |
 | `20261015_money_views.sql` | 2026-11-29 |
 | `20261016_room_triggers_definer.sql` | 2026-11-29 |
+| `20261017_rituals_and_tasks.sql` | not yet applied (then run `supabase/seed/20261017_ritual_starter_packs.sql`) |
+| `20261018_task_automation.sql` | not yet applied |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 

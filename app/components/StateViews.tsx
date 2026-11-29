@@ -302,11 +302,28 @@ export function SectionSkeleton({ groups = [4], rows = 6, cols = 5 }: { groups?:
 // Success
 // ---------------------------------------------------------------------------
 
+export type ToastTone = "success" | "error" | "info" | "warning" | "offline";
+
+/** A button on the toast itself: Undo, Retry, View. Picking it dismisses. */
+export type ToastAction = { label: string; onClick: () => void };
+
 export type Toast = {
   id: number;
   message: string;
-  tone: "success" | "error" | "info";
+  tone: ToastTone;
+  action?: ToastAction;
 };
+
+export type ToastOptions = {
+  action?: ToastAction;
+  /** Override how long it stays, in ms. A toast with an action stays longer. */
+  duration?: number;
+  /** One toast per key: a second with the same key replaces the first. */
+  key?: string;
+};
+
+/** At most this many toasts on screen; the oldest goes first. */
+const MAX_TOASTS = 4;
 
 /**
  * A short-lived confirmation.
@@ -325,6 +342,7 @@ export function useToasts() {
   // Held so unmounting cancels the pending dismissals rather than leaving
   // timers that fire into a component that has gone.
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const keys = useRef(new Map<string, number>());
 
   useEffect(() => {
     const pending = timers.current;
@@ -336,13 +354,19 @@ export function useToasts() {
   }, []);
 
   const toast = useCallback(
-    (message: string, tone: Toast["tone"] = "success") => {
+    (message: string, tone: ToastTone = "success", options: ToastOptions = {}) => {
       const id = next.current++;
-      setToasts((list) => [...list, { id, message, tone }]);
-      // An error is worth reading twice; a "Saved" is not. Neither is sticky:
-      // anything that genuinely needs acting on belongs in an ErrorState, not
-      // in a corner that slides away.
-      const timer = setTimeout(() => dismiss(id), tone === "error" ? 7000 : 4000);
+      const replaces = options.key ? keys.current.get(options.key) : undefined;
+      if (options.key) keys.current.set(options.key, id);
+      setToasts((list) => {
+        const kept = list.filter((t) => t.id !== replaces);
+        return [...kept, { id, message, tone, action: options.action }].slice(-MAX_TOASTS);
+      });
+      // An error is worth reading twice; a "Saved" is not; an Undo needs time
+      // to reach. None is sticky: anything that genuinely needs acting on
+      // belongs in an ErrorState, not in a corner that slides away.
+      const ms = options.duration ?? (tone === "error" ? 7000 : options.action ? 6500 : tone === "warning" ? 6000 : 4000);
+      const timer = setTimeout(() => dismiss(id), ms);
       timers.current.push(timer);
       return id;
     },
@@ -352,10 +376,12 @@ export function useToasts() {
   return { toasts, toast, dismiss };
 }
 
-const TOAST_TONES: Record<Toast["tone"], { bg: string; fg: string }> = {
+const TOAST_TONES: Record<ToastTone, { bg: string; fg: string }> = {
   success: { bg: "var(--color-success-bg)", fg: "var(--color-success-fg)" },
   error: { bg: "var(--color-danger-bg)", fg: "var(--color-danger-fg)" },
   info: { bg: "var(--color-surface-alt)", fg: "var(--color-text)" },
+  warning: { bg: "var(--color-warning-bg)", fg: "var(--color-warning-fg)" },
+  offline: { bg: "var(--color-surface-alt)", fg: "var(--color-text-muted)" },
 };
 
 export function ToastStack({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: number) => void }) {
@@ -410,8 +436,37 @@ export function ToastStack({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: 
               boxShadow: "var(--shadow-md)",
             }}
           >
-            {t.tone === "error" ? <AlertCircle size={15} style={{ flexShrink: 0 }} /> : <CheckCircle2 size={15} style={{ flexShrink: 0 }} />}
+            {t.tone === "error" || t.tone === "warning" ? (
+              <AlertCircle size={15} style={{ flexShrink: 0 }} />
+            ) : t.tone === "offline" ? (
+              <WifiOff size={15} style={{ flexShrink: 0 }} />
+            ) : (
+              <CheckCircle2 size={15} style={{ flexShrink: 0 }} />
+            )}
             <span style={{ flex: 1, minWidth: 0 }}>{t.message}</span>
+            {t.action && (
+              <button
+                type="button"
+                className="btn-anim"
+                onClick={() => {
+                  onDismiss(t.id);
+                  t.action!.onClick();
+                }}
+                style={{
+                  border: "1px solid currentColor",
+                  background: "transparent",
+                  color: "inherit",
+                  borderRadius: "var(--radius-sm)",
+                  padding: "3px 9px",
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  flexShrink: 0,
+                }}
+              >
+                {t.action.label}
+              </button>
+            )}
             <button
               type="button"
               aria-label="Dismiss"

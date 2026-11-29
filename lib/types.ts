@@ -57,7 +57,12 @@ export type TimelineEvent = {
   sort_order: number | null;
   // A link to a hosted photo. Blank is fine — the guest page draws the
   // ceremony's own illustration instead.
-  hero_image_url: string | null;
+  hero_image_url: string | null;  // Rituals (migration 20261017): which template a ceremony came from, whose
+  // side it belongs to, and whether it is family-only. Optional because a
+  // database without the migration doesn't return them.
+  ritual_template_id?: string | null;
+  side?: "bride" | "groom" | "both" | null;
+  is_private?: boolean;
 };
 
 // One saved invite message. Several may exist; exactly one is active (a
@@ -276,4 +281,82 @@ export type QuizAnswerRow = {
   question_id: string;
   choice: number;
   answered_at: string;
+};
+
+// ---- rituals and tasks (migrations 20261017 / 20261018) --------------------
+
+export const RELIGIONS = ["hindu", "muslim", "christian", "sikh", "other"] as const;
+export type Religion = (typeof RELIGIONS)[number];
+
+export type RitualTradition = {
+  id: string;
+  religion: Religion;
+  region: string | null;
+  name: string;
+  description: string | null;
+  sort_order: number;
+  active: boolean;
+};
+
+export type RitualTemplate = {
+  id: string;
+  tradition_id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  day_offset: number;
+  default_start: string | null;
+  duration_min: number | null;
+  side: "bride" | "groom" | "both";
+  is_private: boolean;
+  dress_code_hint: string | null;
+  sort_order: number;
+  active: boolean;
+};
+
+export type TaskRole = "owner" | "admin" | "editor" | "coordinator";
+export const TASK_ROLES: TaskRole[] = ["owner", "admin", "editor", "coordinator"];
+export type TaskStatus = "todo" | "doing" | "done" | "skipped";
+export type TaskPriority = "low" | "normal" | "high" | "urgent";
+export const TASK_PRIORITIES: TaskPriority[] = ["low", "normal", "high", "urgent"];
+
+export type TaskTemplate = {
+  id: string;
+  tradition_id: string;
+  ritual_template_id: string | null;
+  title: string;
+  description: string | null;
+  category: string;
+  due_offset_days: number;
+  default_role: TaskRole;
+  priority: TaskPriority;
+  checklist: (string | { text: string })[];
+  sort_order: number;
+  active: boolean;
+};
+
+export type ChecklistItem = { text: string; done: boolean };
+
+export type Task = {
+  id: string;
+  event_id: string;
+  ceremony_id: string | null;
+  template_id: string | null;
+  auto_key: string | null;
+  title: string;
+  notes: string | null;
+  category: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  due_at: string | null;
+  assignee_id: string | null;
+  assignee_role: TaskRole | null;
+  checklist: ChecklistItem[];
+  vendor_id: string | null;
+  auto: boolean;
+  done_at: string | null;
+  done_by: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
 };
