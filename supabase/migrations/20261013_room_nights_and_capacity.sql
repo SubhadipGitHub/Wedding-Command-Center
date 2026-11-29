@@ -143,7 +143,7 @@ set search_path = public, pg_temp
 as $$
 declare
   b      public.room_bookings%rowtype;
-  night  date;
+  on_night  date;
   taken  integer;
   top    integer;
 begin
@@ -184,13 +184,14 @@ begin
     raise exception using errcode = 'check_violation',
       message = format('%s is outside this booking (%s to %s).', new.night, b.start_date, b.end_date);
   end if;
-  for night in
+  -- `on_night`, not `night`: room_slot_capacity has a column of that name.
+  for on_night in
     select d::date from generate_series(coalesce(new.night, b.start_date), coalesce(new.night, b.end_date), interval '1 day') d
   loop
     -- A whole-stay size doesn't apply on a night that has its own.
     if new.night is null and exists (
       select 1 from public.room_slot_capacity c
-       where c.booking_id = new.booking_id and c.slot_number = new.slot_number and c.night = night and c.id <> new.id
+       where c.booking_id = new.booking_id and c.slot_number = new.slot_number and c.night = on_night and c.id <> new.id
     ) then
       continue;
     end if;
@@ -198,11 +199,11 @@ begin
       from public.room_assignments a
      where a.room_booking_id = new.booking_id
        and a.slot_number = new.slot_number
-       and (a.assignment_date is null or a.assignment_date = night);
+       and (a.assignment_date is null or a.assignment_date = on_night);
     if taken > new.max_adults then
       raise exception using errcode = 'check_violation',
         message = format('Room %s already has %s people on %s — it can''t be made smaller than that. Free a bed first.',
-                         new.slot_number, taken, night);
+                         new.slot_number, taken, on_night);
     end if;
   end loop;
   return new;
