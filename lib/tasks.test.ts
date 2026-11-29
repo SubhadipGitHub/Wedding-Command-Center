@@ -141,6 +141,30 @@ describe("planning rituals from a tradition", () => {
     expect(plan.weddingWideTasks).toBe(1);
   });
 
+  it("counts a hand-made ceremony of the same name as already there", () => {
+    const plan = planRituals({
+      traditionIds: ["bengali"],
+      rituals: [rit("biye", "bengali", 0, { name: "Biye" }), rit("holud", "bengali", 0, { name: "Gaye Holud" })],
+      taskTemplates: [],
+      weddingDate: "2026-12-12",
+      existingTemplateIds: new Set(),
+      existingNames: ["  biye "],
+    });
+    expect(plan.rituals.map((r) => [r.template.id, r.exists])).toEqual([
+      ["biye", true],
+      ["holud", false],
+    ]);
+    const byAlias = planRituals({
+      traditionIds: ["bengali"],
+      rituals: [rit("holud", "bengali", 0, { name: "Gaye Holud", aliases: ["Haldi"] })],
+      taskTemplates: [],
+      weddingDate: "2026-12-12",
+      existingTemplateIds: new Set(),
+      existingNames: ["HALDI"],
+    });
+    expect(byAlias.rituals[0].exists).toBe(true);
+  });
+
   it("describes an offset in words", () => {
     expect(describeOffset(0)).toBe("Wedding day");
     expect(describeOffset(-2)).toBe("2 days before");

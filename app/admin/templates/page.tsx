@@ -382,6 +382,10 @@ function TemplateEditor({
         is_private: !!f.is_private,
         dress_code_hint: f.dress_code_hint?.trim() || null,
         sort_order: Number(f.sort_order) || 0,
+        aliases: String(f.aliases_text ?? (row.aliases || []).join(", "))
+          .split(",")
+          .map((x: string) => x.trim())
+          .filter(Boolean),
       };
       res = isNew ? await supabase.from("ritual_templates").insert(payload) : await supabase.from("ritual_templates").update(payload).eq("id", row.id);
     } else {
@@ -461,6 +465,14 @@ function TemplateEditor({
             </Field>
             <Field label="Dress code">
               <input style={{ ...input, width: "100%" }} value={f.dress_code_hint || ""} onChange={(e) => set("dress_code_hint", e.target.value)} />
+            </Field>
+            <Field label="Also called" full help="Other names families use, comma separated. A wedding's own ceremony with one of these names is adopted instead of duplicated.">
+              <input
+                style={{ ...input, width: "100%" }}
+                value={f.aliases_text ?? (row.aliases || []).join(", ")}
+                onChange={(e) => set("aliases_text", e.target.value)}
+                placeholder="Haldi, Holud"
+              />
             </Field>
             <Field label="Family only" group help="Not offered to guests by default.">
               <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}>

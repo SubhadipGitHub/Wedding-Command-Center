@@ -114,6 +114,7 @@ export function RitualWizard({
   weddingDate,
   initialTraditions,
   existingTemplateIds,
+  existingNames = [],
   onApplied,
   onToast,
   describeError,
@@ -125,6 +126,8 @@ export function RitualWizard({
   initialTraditions: string[];
   /** Ritual templates this wedding already has a ceremony for. */
   existingTemplateIds: ReadonlySet<string>;
+  /** Names of the wedding's ceremonies: a ritual of the same name is adopted. */
+  existingNames?: string[];
   onApplied: () => Promise<void> | void;
   onToast: (msg: string, tone?: "success" | "error" | "info" | "warning") => void;
   describeError: (err: any) => string;
@@ -155,15 +158,17 @@ export function RitualWizard({
   const plan = useMemo(
     () =>
       lib && weddingDate
-        ? planRituals({ traditionIds: picked, rituals: lib.rituals, taskTemplates: lib.tasks, weddingDate, existingTemplateIds })
+        ? planRituals({ traditionIds: picked, rituals: lib.rituals, taskTemplates: lib.tasks, weddingDate, existingTemplateIds, existingNames })
         : null,
-    [lib, picked, weddingDate, existingTemplateIds]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [lib, picked, weddingDate, existingTemplateIds, existingNames.join("|")]
   );
 
   const included = plan ? plan.rituals.filter((r) => !skip.has(r.template.id)) : [];
   const newRituals = included.filter((r) => !r.exists).length;
   // An existing ritual's tasks were made when it was added; only count new ones.
-  const newTasks = included.filter((r) => !r.exists).reduce((n, r) => n + r.taskCount, 0) + (plan?.weddingWideTasks || 0);
+  const newTasks =
+    included.filter((r) => !existingTemplateIds.has(r.template.id)).reduce((n, r) => n + r.taskCount, 0) + (plan?.weddingWideTasks || 0);
 
   async function apply() {
     if (!plan) return;
@@ -179,10 +184,12 @@ export function RitualWizard({
       setError(describeError(err));
       return;
     }
-    const d = (data || {}) as { rituals_added?: number; tasks_added?: number };
+    const d = (data || {}) as { rituals_added?: number; rituals_linked?: number; tasks_added?: number };
     onToast(
-      d.rituals_added || d.tasks_added
-        ? `${d.rituals_added || 0} ritual${d.rituals_added === 1 ? "" : "s"} and ${d.tasks_added || 0} task${d.tasks_added === 1 ? "" : "s"} added.`
+      d.rituals_added || d.tasks_added || d.rituals_linked
+        ? `${d.rituals_added || 0} ritual${d.rituals_added === 1 ? "" : "s"} added${
+            d.rituals_linked ? `, ${d.rituals_linked} of yours linked` : ""
+          }, ${d.tasks_added || 0} task${d.tasks_added === 1 ? "" : "s"}.`
         : "Traditions saved. Everything was already in place."
     );
     await onApplied();
@@ -226,7 +233,7 @@ export function RitualWizard({
                           type="checkbox"
                           className="checkbox-input"
                           checked={on}
-                          disabled={r.exists}
+                          disabled={existingTemplateIds.has(r.template.id)}
                           onChange={() =>
                             setSkip((s) => {
                               const next = new Set(s);
@@ -250,7 +257,13 @@ export function RitualWizard({
                         {r.template.default_start ? ` · ${r.template.default_start.slice(0, 5)}` : ""} · {describeOffset(r.template.day_offset)}
                         {r.template.side !== "both" ? ` · ${r.template.side}'s side` : ""}
                       </span>
-                      <span className="ritual-plan-tasks">{r.exists ? "Already added" : `${r.taskCount} task${r.taskCount === 1 ? "" : "s"}`}</span>
+                      <span className="ritual-plan-tasks">
+                        {r.exists
+                          ? existingTemplateIds.has(r.template.id)
+                            ? "Already added"
+                            : `Uses your ${r.template.name} · ${r.taskCount} task${r.taskCount === 1 ? "" : "s"}`
+                          : `${r.taskCount} task${r.taskCount === 1 ? "" : "s"}`}
+                      </span>
                     </li>
                   );
                 })}

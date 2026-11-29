@@ -784,7 +784,7 @@ insert into public.app_admins (user_id)
 select id from auth.users where email = 'you@example.com';
 ```
 
-**A wedding picks its traditions** when it is created (the event picker), or any time from *Set up rituals* (Tasks, the Events tab, or the *Your day* card). More than one is fine, for an interfaith or two-region wedding. The wizard previews every ritual with its date, side and task count; untick what you don't do; *Add* calls `apply_traditions()`, which writes the ceremonies (`timeline_events`, under the wedding's umbrella event when there is one) and the tasks. Applying again never duplicates. Family-only rituals (`is_private`, such as Dodhi Mangal) aren't ticked by default for new guests. Everything is the wedding's own copy afterwards: rename, move or drop it on the Events tab. **Moving a ritual's date moves its unfinished tasks with it.**
+**A wedding picks its traditions** when it is created (the event picker), or any time from *Set up rituals* (Tasks, the Events tab, or the *Your day* card). More than one is fine, for an interfaith or two-region wedding. The wizard previews every ritual with its date, side and task count; untick what you don't do; *Add* calls `apply_traditions()`, which writes the ceremonies (`timeline_events`, under the wedding's umbrella event when there is one) and the tasks. Applying again never duplicates, and a ceremony you already made by hand is adopted rather than duplicated when its name matches the ritual or one of its aliases (Gaye Holud is also "Haldi", Biye "Wedding", Bou Bhaat "Reception"; app administrators edit the aliases). Deleting a ritual's ceremony removes its unfinished template tasks with it (migration 20261021). Family-only rituals (`is_private`, such as Dodhi Mangal) aren't ticked by default for new guests. Everything is the wedding's own copy afterwards: rename, move or drop it on the Events tab. **Moving a ritual's date moves its unfinished tasks with it.**
 
 **Tasks** (`tasks`, Tasks tab): *Mine* (given to me, or to my role with nobody named), *By ritual* (with a progress bar per ritual, also shown on the Events tab), *Everything* and *Overdue*. Quick add, tick to complete with **Undo**, checklists, assign to a person or a role, CSV export. Editors and up can change any task. **A coordinator can tick off only work given to them or to coordinators** (`task_set_status` / `task_toggle_item`); otherwise they stay read-only. Any suggestion under *What needs you* can be turned into a task in one tap.
 
@@ -1221,10 +1221,11 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261014_expenses_and_attachments.sql` | 2026-11-29 (also creates the private Storage bucket `deck-attachments`) |
 | `20261015_money_views.sql` | 2026-11-29 |
 | `20261016_room_triggers_definer.sql` | 2026-11-29 |
-| `20261017_rituals_and_tasks.sql` | not yet applied (then run `supabase/seed/20261017_ritual_starter_packs.sql`) |
-| `20261018_task_automation.sql` | not yet applied |
-| `20261019_member_prefs.sql` | not yet applied |
-| `20261020_updated_at.sql` | not yet applied |
+| `20261017_rituals_and_tasks.sql` | 2026-11-30 |
+| `20261018_task_automation.sql` | 2026-11-30 |
+| `20261019_member_prefs.sql` | 2026-11-30 |
+| `20261020_updated_at.sql` | 2026-11-30 |
+| `20261021_ritual_dedupe.sql` | not yet applied |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 

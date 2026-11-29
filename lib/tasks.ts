@@ -211,7 +211,12 @@ export function planRituals(input: {
   taskTemplates: TaskTemplate[];
   weddingDate: string;
   existingTemplateIds: ReadonlySet<string>;
+  /** Names of ceremonies the wedding already has: one of the same name is
+      adopted, not duplicated (apply_traditions, 20261021). Compared
+      ignoring case and surrounding spaces. */
+  existingNames?: Iterable<string>;
 }): RitualPlan {
+  const names = new Set(Array.from(input.existingNames || [], (n) => n.trim().toLowerCase()));
   const chosen = new Set(input.traditionIds);
   const tasksPer = new Map<string, number>();
   let weddingWide = 0;
@@ -227,7 +232,9 @@ export function planRituals(input: {
       template: r,
       date: addDaysISO(input.weddingDate, r.day_offset),
       taskCount: tasksPer.get(r.id) || 0,
-      exists: input.existingTemplateIds.has(r.id),
+      exists:
+        input.existingTemplateIds.has(r.id) ||
+        [r.name, ...(r.aliases || [])].some((n) => names.has(n.trim().toLowerCase())),
     }));
   return { rituals, weddingWideTasks: weddingWide };
 }
