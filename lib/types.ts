@@ -312,6 +312,8 @@ export type RitualTemplate = {
   dress_code_hint: string | null;
   sort_order: number;
   active: boolean;
+  /** Other names families use ("Haldi" for Gaye Holud); migration 20261021. */
+  aliases?: string[];
 };
 
 export type TaskRole = "owner" | "admin" | "editor" | "coordinator";

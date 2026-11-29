@@ -4953,11 +4953,16 @@ export default function Home() {
                     onClick={() => {
                       const invited = guests.filter((g) => (g.events_invited || []).includes(editingEventId)).length;
                       const children = timelineEvents.filter((ev) => ev.parent_event_id === editingEventId).length;
+                      // Its unfinished template tasks go with it (20261021).
+                      const openTasks = tasks.filter(
+                        (t) => t.ceremony_id === editingEventId && t.auto && t.template_id && (t.status === "todo" || t.status === "doing")
+                      ).length;
                       if (
                         window.confirm(
                           `Delete "${eName}"?` +
                             (invited ? ` It will be removed from ${invited} guest invitation${invited === 1 ? "" : "s"}.` : "") +
-                            (children ? ` ${children} event${children === 1 ? "" : "s"} inside it will become top-level.` : "")
+                            (children ? ` ${children} event${children === 1 ? "" : "s"} inside it will become top-level.` : "") +
+                            (openTasks ? ` Its ${openTasks} unfinished ritual task${openTasks === 1 ? "" : "s"} will be removed too.` : "")
                         )
                       ) {
                         deleteEvent(editingEventId);
@@ -7763,6 +7768,7 @@ export default function Home() {
             weddingDate={activeEvent?.wedding_date ?? null}
             initialTraditions={traditionIds}
             existingTemplateIds={new Set(timelineEvents.map((e) => e.ritual_template_id).filter((x): x is string => !!x))}
+            existingNames={timelineEvents.filter((e) => !e.ritual_template_id).map((e) => e.name)}
             onApplied={async () => {
               await loadAll();
             }}
