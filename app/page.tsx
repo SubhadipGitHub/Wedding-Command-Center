@@ -165,6 +165,8 @@ import TasksTab from "./components/TasksTab";
 import MyDay from "./components/MyDay";
 import NotificationPrefs from "./components/NotificationPrefs";
 import { GettingStarted, RoleWelcome, TabTip, useWhatsNew } from "./components/Onboarding";
+import { useSync } from "./components/useSync";
+import { idbGet, idbSet, isNetworkError } from "../lib/offlineStore";
 import { RitualWizard } from "./components/RitualWizard";
 import type { Task } from "../lib/types";
 import { progressByCeremony } from "../lib/tasks";
@@ -253,6 +255,8 @@ import {
   Eye,
   Lock,
   CalendarHeart,
+  WifiOff,
+  RefreshCw,
   ShieldAlert,
   Car,
   Smartphone,
@@ -1082,6 +1086,8 @@ export default function Home() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [traditionIds, setTraditionIds] = useState<string[]>([]);
   const [ritualWizardOpen, setRitualWizardOpen] = useState(false);
+  // Set while the deck is showing its saved copy because there's no network.
+  const [offlineAt, setOfflineAt] = useState<string | null>(null);
   // App administrator (manages the ritual templates). Asked once per sign-in;
   // a database without 20261017 simply answers no.
   const [isAppAdmin, setIsAppAdmin] = useState(false);
@@ -1458,11 +1464,19 @@ export default function Home() {
       await supabase.rpc("claim_my_invitations");
       const { data, error } = await supabase.rpc("my_events");
       if (cancelled) return;
+      const uid = session?.user?.id;
       if (error) {
-        setLoadError(error.message);
-        setEvents([]);
+        // No network: the weddings this account had last time.
+        const cached = uid && (!navigator.onLine || isNetworkError(error)) ? await idbGet<EventSummary[]>(`events:${uid}`) : undefined;
+        if (cached && cached.length) {
+          setEvents(cached);
+        } else {
+          setLoadError(error.message);
+          setEvents([]);
+        }
       } else {
         setEvents((data as EventSummary[]) || []);
+        if (uid) void idbSet(`events:${uid}`, data || []);
       }
       setEventsLoading(false);
     })();
@@ -1536,6 +1550,18 @@ export default function Home() {
   // Watched from the shell rather than from the Transport tab, so a guest
   // booking a cab is heard while the family is in the middle of the guest list.
   useWhatsNew(session?.user?.id ?? null, loadState === "ready", toast, () => setTab("tasks"));
+  // Edits made without signal, and their sync (useSync / lib/outbox.ts).
+  const sync = useSync({
+    userId: session?.user?.id ?? null,
+    online,
+    onSynced: () => loadAll(),
+    toast,
+  });
+  // Back online while showing the saved copy: fetch the real thing.
+  useEffect(() => {
+    if (online && offlineAt && activeEventId) void loadAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online]);
   const { rides } = useDeckAlerts({
     eventId: activeEventId,
     enabled: !!session && !!activeEventId,
@@ -1648,7 +1674,7 @@ export default function Home() {
       if (rn.error || rc.error) console.warn("Per-night room overrides unavailable:", (rn.error || rc.error)?.message);
       setBookings(withRoomOverrides((b.data as RoomBooking[]) || [], (rn.data as RoomNightRow[]) || [], (rc.data as RoomCapRow[]) || []));
       await loadMoneyFiles(ev);
-      await loadTasks(ev);
+      const tk = await loadTasks(ev);
       setHotels(h.data || []);
       setGuests(g.data || []);
       setAssignments(a.data || []);
@@ -1656,7 +1682,28 @@ export default function Home() {
       setTimelineEvents(t.data || []);
       setParties(p.data || []);
       setLoadState("ready");
+      setOfflineAt(null);
+      // What the deck shows with no signal next time (lib/offlineStore).
+      // Money-only tables stay out of it: a phone left with a coordinator
+      // shouldn't carry what the coordinator can't see.
+      if (userId) {
+        void idbSet(`snapshot:${userId}:${ev}`, {
+          at: new Date().toISOString(),
+          hotels: h.data || [],
+          bookings: withRoomOverrides((b.data as RoomBooking[]) || [], (rn.data as RoomNightRow[]) || [], (rc.data as RoomCapRow[]) || []),
+          guests: g.data || [],
+          assignments: a.data || [],
+          vendors: v.data || [],
+          timelineEvents: t.data || [],
+          parties: p.data || [],
+          messageTemplates: (tpl.data as MessageTemplate[]) || [],
+          tasks: tk?.tasks || [],
+          traditionIds: tk?.traditionIds || [],
+        });
+      }
     } catch (err: any) {
+      // No network: open the last good copy instead, clearly marked.
+      if ((!navigator.onLine || isNetworkError(err)) && userId && (await openSnapshot(ev))) return;
       // Two translations, in order: `describeNetworkError` turns a timeout or an
       // unreachable host into something a reader can act on, and
       // `describeAccessError` does the same for a permissions refusal. Anything
@@ -1667,6 +1714,26 @@ export default function Home() {
       stopSlowTimer();
       setLoadSlow(false);
     }
+  }
+
+  /** The last good load of this wedding, for when there's no network. */
+  async function openSnapshot(ev: string): Promise<boolean> {
+    const snap = await idbGet<any>(`snapshot:${userId}:${ev}`);
+    if (!snap) return false;
+    setHotels(snap.hotels || []);
+    setBookings(snap.bookings || []);
+    setGuests(snap.guests || []);
+    setAssignments(snap.assignments || []);
+    setVendors(snap.vendors || []);
+    setTimelineEvents(snap.timelineEvents || []);
+    setParties(snap.parties || []);
+    setMessageTemplates(snap.messageTemplates || []);
+    setTasks(snap.tasks || []);
+    setTraditionIds(snap.traditionIds || []);
+    setOfflineAt(snap.at || null);
+    setLoadError(null);
+    setLoadState("ready");
+    return true;
   }
 
   /** Expenses and attachments: their own load, so a project without
@@ -1704,9 +1771,16 @@ export default function Home() {
       supabase.from("tasks").select("*").eq("event_id", ev).order("due_at", { ascending: true, nullsFirst: false }),
       supabase.from("events").select("tradition_ids").eq("id", ev).maybeSingle(),
     ]);
-    if (tk.error) console.warn("Tasks unavailable:", tk.error.message);
-    setTasks(((tk.data as Task[]) || []).map((t) => ({ ...t, checklist: Array.isArray(t.checklist) ? t.checklist : [] })));
-    setTraditionIds(((tr.data as { tradition_ids?: string[] } | null)?.tradition_ids as string[]) || []);
+    if (tk.error) {
+      console.warn("Tasks unavailable:", tk.error.message);
+      // No network: keep what's on screen (and any edits waiting to sync).
+      if (!navigator.onLine || isNetworkError(tk.error)) return null;
+    }
+    const rows = ((tk.data as Task[]) || []).map((t) => ({ ...t, checklist: Array.isArray(t.checklist) ? t.checklist : [] }));
+    const trad = ((tr.data as { tradition_ids?: string[] } | null)?.tradition_ids as string[]) || [];
+    setTasks(rows);
+    setTraditionIds(trad);
+    return { tasks: rows, traditionIds: trad };
   }
 
   async function loadMoneyFiles(ev: string | null = activeEventId) {
@@ -2877,7 +2951,7 @@ export default function Home() {
   async function saveGuest(e: React.FormEvent) {
     e.preventDefault();
     setFormError(null);
-    if (blockedOffline()) return;
+    // No early return offline: the save is queued and synced later (useSync).
     setSavingGuest(true);
     try {
       const payload = {
@@ -2904,16 +2978,32 @@ export default function Home() {
       };
       if (!payload.name) throw new Error("Guest name is required");
 
+      let queued = false;
       if (editingGuestId === "__new__") {
-        const { error } = await supabase.from("guests").insert({ id: nextGuestId(), event_id: activeEventId, ...payload });
-        if (error) throw error;
+        const row = { id: nextGuestId(), event_id: activeEventId, ...payload };
+        const res = await sync.run({ kind: "insert", table: "guests", payload: row as any, label: `Added ${payload.name}` });
+        if (res.ok === false) throw new Error((res as { message: string }).message);
+        queued = res.queued;
+        if (queued) setGuests((l) => [...l, row as unknown as Guest]);
       } else if (editingGuestId) {
-        const { error } = await supabase.from("guests").update(payload).eq("id", editingGuestId);
-        if (error) throw error;
+        const before = guests.find((g) => g.id === editingGuestId) as (Guest & { updated_at?: string }) | undefined;
+        const res = await sync.run({
+          kind: "update",
+          table: "guests",
+          rowId: editingGuestId,
+          payload,
+          baseUpdatedAt: before?.updated_at ?? null,
+          label: `Edited ${payload.name}`,
+        });
+        if (res.ok === false) throw new Error((res as { message: string }).message);
+        queued = res.queued;
+        if (queued) setGuests((l) => l.map((g) => (g.id === editingGuestId ? ({ ...g, ...payload } as Guest) : g)));
       }
       resetGuestForm();
-      toast(`${payload.name} saved.`);
-      await loadAll();
+      if (!queued) {
+        toast(`${payload.name} saved.`);
+        await loadAll();
+      }
     } catch (err: any) {
       setFormError(describeSaveError(err));
     } finally {
@@ -4182,6 +4272,37 @@ export default function Home() {
               <span className="topbar-search-text" aria-hidden="true">Jump to…</span>
               <kbd className="topbar-kbd" aria-hidden="true">⌘K</kbd>
             </button>
+            {(!online || sync.pending > 0 || sync.syncing || offlineAt) && (
+              <button
+                type="button"
+                className={"sync-chip btn-anim" + (!online ? " is-offline" : sync.pending ? " is-waiting" : "")}
+                onClick={() => online && void sync.flush()}
+                title={
+                  offlineAt
+                    ? `Showing what this device saved at ${new Date(offlineAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`
+                    : undefined
+                }
+                aria-live="polite"
+              >
+                {sync.syncing ? (
+                  <>
+                    <Loader2 size={13} className="spin" /> Syncing…
+                  </>
+                ) : !online ? (
+                  <>
+                    <WifiOff size={13} /> Offline{sync.pending ? ` · ${sync.pending} waiting` : ""}
+                  </>
+                ) : sync.pending ? (
+                  <>
+                    <RefreshCw size={13} /> {sync.pending} to sync
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 size={13} /> All saved
+                  </>
+                )}
+              </button>
+            )}
             <NotificationBell feed={feed} label="Alerts" />
             <button
               type="button"
@@ -7538,6 +7659,17 @@ export default function Home() {
           />
         )}
 
+        {dataLoaded && offlineAt && (
+          <div className="offline-banner" role="status">
+            <WifiOff size={15} aria-hidden style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>
+              <strong>Offline.</strong> Showing what this device saved at{" "}
+              {new Date(offlineAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}. Ticking off
+              tasks, adding tasks and editing guests still work: they&apos;re kept here and sync when you&apos;re back. Cabs and sharing need the network.
+            </span>
+          </div>
+        )}
+
         {dataLoaded && activeEventId && TAB_TIPS[tab] && (
           <TabTip id={`tab-${tab}`} userId={userId}>
             {TAB_TIPS[tab]}
@@ -7610,11 +7742,16 @@ export default function Home() {
             userId={userId}
             online={online}
             canDelete={canDelete}
-            onChanged={() => loadTasks()}
+            onChanged={async () => {
+              await loadTasks();
+            }}
             onToast={toast}
             describeError={describeSaveError}
             onOpenWizard={() => setRitualWizardOpen(true)}
             initialView={tasksView}
+            run={sync.run}
+            onPatch={(id, patch) => setTasks((l) => l.map((x) => (x.id === id ? { ...x, ...patch } : x)))}
+            onAdd={(task) => setTasks((l) => (l.some((x) => x.id === task.id) ? l : [...l, task]))}
           />
         )}
 
