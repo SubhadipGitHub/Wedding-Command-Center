@@ -2010,8 +2010,15 @@ never changes what the button does.
 
 1. Vendors tab → add the cab company as a **Transport** vendor with its cost.
 2. Transport → **Places** → *Add airport & stations* seeds Kolkata's four hubs; add your bus stands,
-   hotels and venues with coordinates (long-press the spot in Google Maps and copy the two numbers).
+   hotels and venues with coordinates. Either click the spot on the dialog's map (the latitude and
+   longitude boxes fill in, and the ring shows the geofence) or type the numbers. Pasting
+   "22.57, 88.36" or a Google Maps link into either box fills both. The boxes are the one copy of the
+   coordinates: a click writes into them and typing moves the pin, so whichever was done last is what
+   gets saved.
    Bus stands are not seeded on purpose — a geofence on a guessed spot breaks trip start and end.
+   A place can be deleted from its row, unless any ride, cancelled ones included, starts or ends
+   there. `rides` holds it `on delete restrict` so the ride history keeps its endpoints. Edit such a
+   place instead.
 3. Transport → **Fleet** → add each car, link it to that vendor, set hire dates and seats.
 4. Transport → **Drivers** → add each driver against a car with a PIN, then send them their link and
    their PIN as two separate messages.

@@ -68,7 +68,7 @@ export function formatDistance(meters: number | null): string {
 // see the family's whole hotel list. What people actually have to hand is a
 // Google Maps link or a pair of numbers copied out of one.
 
-function validLatLng(lat: number, lng: number): LatLng | null {
+export function validLatLng(lat: number, lng: number): LatLng | null {
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
   if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
   return { lat, lng };
