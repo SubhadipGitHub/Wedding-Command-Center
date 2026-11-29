@@ -230,7 +230,24 @@ export default function LiveMap({
         // as the night being looked at changes.
         if (m.sublabel) existing.marker.bindPopup(`<strong>${escapeHtml(m.label)}</strong><br/>${escapeHtml(m.sublabel)}`);
         else existing.marker.unbindPopup();
-        if (existing.circle) existing.circle.setLatLng([next.lat, next.lng]);
+        // The ring follows the radius too — the place dialog changes it as
+        // the geofence box is typed into.
+        if (m.radiusMeters) {
+          if (existing.circle) {
+            existing.circle.setLatLng([next.lat, next.lng]);
+            existing.circle.setRadius(m.radiusMeters);
+          } else {
+            existing.circle = L.circle([next.lat, next.lng], {
+              radius: m.radiusMeters,
+              color: m.color || "#8c1c1c",
+              weight: 1,
+              fillOpacity: 0.07,
+            }).addTo(map);
+          }
+        } else if (existing.circle) {
+          existing.circle.remove();
+          existing.circle = null;
+        }
       } else {
         const marker = L.marker([next.lat, next.lng], { icon }).addTo(map);
         if (m.sublabel) marker.bindPopup(`<strong>${escapeHtml(m.label)}</strong><br/>${escapeHtml(m.sublabel)}`);

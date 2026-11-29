@@ -70,7 +70,8 @@ import {
   type RideDecline,
   type TransportCoverage,
 } from "../../lib/transport";
-import type { LatLng } from "../../lib/geo";
+import { parseMapsLink, validLatLng, type LatLng } from "../../lib/geo";
+import PlacePicker, { roundCoord } from "./transport/PlacePicker";
 import type { MapMarker } from "./LiveMap";
 import DriverPhoto from "./DriverPhoto";
 import { oneOf, useStickyState } from "../../lib/sticky";
@@ -206,7 +207,7 @@ const PLACE_COLUMNS: ColumnSpec[] = [
   { key: "type", label: "Type", width: 150 },
   { key: "coords", label: "Coordinates", width: 200 },
   { key: "geofence", label: "Geofence", width: 110 },
-  ACTIONS,
+  { ...ACTIONS, width: 76, min: 76 },
 ];
 
 export default function TransportTab({
@@ -288,6 +289,9 @@ export default function TransportTab({
   const [plLng, setPlLng] = useState("");
   const [plRadius, setPlRadius] = useState("250");
   const [plType, setPlType] = useState<LocationType>("HOTEL");
+  // Where the dialog's map centres. Moved when coordinates are typed or pasted,
+  // never by a click on the map — that would yank the view out from under it.
+  const [plFocus, setPlFocus] = useState<LatLng | null>(null);
 
   // roster form
   const [shDriver, setShDriver] = useState("");
@@ -1121,6 +1125,57 @@ export default function TransportTab({
       return;
     }
     setPlaceModal(null);
+    loadAll();
+  }
+
+  function openPlace(l: AuthorizedLocation | null) {
+    setPlaceModal(l ? l.id : "__new__");
+    setPlName(l?.name ?? "");
+    setPlLat(l ? String(l.lat) : "");
+    setPlLng(l ? String(l.lng) : "");
+    setPlRadius(l ? String(l.radius_meters) : "250");
+    setPlType(l?.type ?? "HOTEL");
+    setPlFocus(l ? { lat: l.lat, lng: l.lng } : null);
+  }
+
+  /** Centre the map on whatever is in the boxes, once both make a point. */
+  function focusTypedCoords(lat = plLat, lng = plLng) {
+    if (!lat.trim() || !lng.trim()) return;
+    const p = validLatLng(Number(lat), Number(lng));
+    if (p) setPlFocus(p);
+  }
+
+  /** "22.57, 88.36" or a Google Maps link pasted into either box fills both. */
+  function pasteCoords(e: React.ClipboardEvent<HTMLInputElement>) {
+    const text = e.clipboardData.getData("text");
+    if (!/[,\s@=!]/.test(text.trim())) return; // a single number — let it paste as usual
+    const p = parseMapsLink(text);
+    if (!p) return;
+    e.preventDefault();
+    setPlLat(roundCoord(p.lat));
+    setPlLng(roundCoord(p.lng));
+    setPlFocus(p);
+  }
+
+  async function deletePlace(l: AuthorizedLocation) {
+    // Rides keep a hard link to the place they started and ended at, so the
+    // database refuses to drop one that any ride — cancelled ones included —
+    // still points to. Say so up front rather than after a confirm.
+    const used = rides.filter((r) => r.pickup_location_id === l.id || r.dropoff_location_id === l.id).length;
+    if (used > 0) {
+      setError(
+        `${l.name} can't be deleted: ${used} ride${used === 1 ? " starts or ends" : "s start or end"} there, and the ride history needs it. Edit it instead, or shrink its geofence.`
+      );
+      return;
+    }
+    if (!window.confirm(`Delete ${l.name}? Guests and drivers will no longer be able to pick it. This can't be undone.`)) return;
+    const { data, error: err } = await supabase.from("authorized_locations").delete().eq("id", l.id).select("id");
+    if (err) {
+      // 23503: a ride that wasn't loaded here (made on another device a moment ago) still uses it.
+      setError(err.code === "23503" ? `${l.name} is used by a ride, so it can't be deleted. Edit it instead.` : err.message);
+      return;
+    }
+    setNotice(data && data.length > 0 ? `${l.name} deleted.` : "You don't have permission to delete places on this wedding.");
     loadAll();
   }
 
@@ -2531,14 +2586,7 @@ export default function TransportTab({
                 <button
                   className="btn-anim"
                   style={btn}
-                  onClick={() => {
-                    setPlaceModal("__new__");
-                    setPlName("");
-                    setPlLat("");
-                    setPlLng("");
-                    setPlRadius("250");
-                    setPlType("HOTEL");
-                  }}
+                  onClick={() => openPlace(null)}
                 >
                   <Plus size={14} /> Add place
                 </button>
@@ -2583,22 +2631,28 @@ export default function TransportTab({
                 )}
                 <td>
                   {canEdit && (
+                  <>
                   <button
                     type="button"
                     className="btn-anim"
                     style={{ ...btnGhost, border: "none", padding: 5 }}
-                    onClick={() => {
-                      setPlaceModal(l.id);
-                      setPlName(l.name);
-                      setPlLat(String(l.lat));
-                      setPlLng(String(l.lng));
-                      setPlRadius(String(l.radius_meters));
-                      setPlType(l.type);
-                    }}
+                    onClick={() => openPlace(l)}
                     aria-label={`Edit ${l.name}`}
+                    title="Edit"
                   >
                     <Pencil size={15} />
                   </button>
+                  <button
+                    type="button"
+                    className="btn-anim"
+                    style={{ ...btnGhost, border: "none", padding: 5, color: "var(--color-danger-fg)" }}
+                    onClick={() => deletePlace(l)}
+                    aria-label={`Delete ${l.name}`}
+                    title="Delete"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                  </>
                   )}
                 </td>
               </tr>
@@ -2780,18 +2834,58 @@ export default function TransportTab({
               ))}
             </select>
           </LabeledField>
+          <div style={{ gridColumn: "1 / -1" }}>
+            <PlacePicker
+              lat={plLat}
+              lng={plLng}
+              radius={plRadius}
+              name={plName}
+              editingId={placeModal === "__new__" ? null : placeModal}
+              places={locations}
+              focus={plFocus}
+              onPick={(p) => {
+                setPlLat(String(p.lat));
+                setPlLng(String(p.lng));
+              }}
+            />
+          </div>
           <LabeledField label="Latitude" required>
-            <input style={input} required type="number" step="any" placeholder="e.g. 22.5726" value={plLat} onChange={(e) => setPlLat(e.target.value)} />
+            <input
+              style={input}
+              required
+              type="number"
+              step="any"
+              min={-90}
+              max={90}
+              placeholder="e.g. 22.5726"
+              value={plLat}
+              onChange={(e) => setPlLat(e.target.value)}
+              onBlur={() => focusTypedCoords()}
+              onPaste={pasteCoords}
+            />
           </LabeledField>
           <LabeledField label="Longitude" required>
-            <input style={input} required type="number" step="any" placeholder="e.g. 88.3639" value={plLng} onChange={(e) => setPlLng(e.target.value)} />
+            <input
+              style={input}
+              required
+              type="number"
+              step="any"
+              min={-180}
+              max={180}
+              placeholder="e.g. 88.3639"
+              value={plLng}
+              onChange={(e) => setPlLng(e.target.value)}
+              onBlur={() => focusTypedCoords()}
+              onPaste={pasteCoords}
+            />
           </LabeledField>
           <LabeledField label="Geofence radius (metres)">
             <input style={input} type="number" min={50} max={5000} placeholder="e.g. 200" value={plRadius} onChange={(e) => setPlRadius(e.target.value)} />
           </LabeledField>
         </form>
         <p style={{ fontSize: 12.5, color: "var(--color-text-muted)", margin: "12px 0 0" }}>
-          To get coordinates: open the spot in Google Maps, long-press it, and copy the two numbers it shows.
+          From Google Maps: long-press the spot and copy the two numbers it shows — pasting &ldquo;22.57, 88.36&rdquo; or a
+          Google Maps link into either box fills both.
         </p>
         <div className="modal-actions-row">
           <button className="btn-anim" style={btn} type="submit" form="place-form" disabled={busy}>
