@@ -40,6 +40,12 @@ import { TASK_PRIORITIES, TASK_ROLES, type ChecklistItem, type Task, type TaskRo
 import { DropdownMenu, Modal, SearchInput, SectionHeader } from "./ui";
 import { Field, FormSection } from "./forms";
 import { FormError, type ToastOptions, type ToastTone } from "./StateViews";
+import type { RunResult } from "./useSync";
+
+/** Send now, or queue for when the network is back (useSync). */
+export type Runner = (op: any) => Promise<RunResult>;
+
+const failMsg = (r: RunResult) => ({ message: (r as { message: string }).message });
 
 // The wedding's to-do list: made by the deck from the rituals (Set up
 // rituals), by the deck's own automations (a room to find, an advance to pay),
@@ -74,6 +80,9 @@ export default function TasksTab({
   onOpenWizard,
   focusTaskId,
   initialView,
+  run,
+  onPatch,
+  onAdd,
 }: {
   eventId: string;
   tasks: Task[];
@@ -90,8 +99,15 @@ export default function TasksTab({
   focusTaskId?: string | null;
   /** Arriving from My day: open on this view rather than the remembered one. */
   initialView?: View | null;
+  /** Edits go through here so they work offline (queued, synced later). */
+  run: Runner;
+  /** Show a change on the page's own copy at once (offline, or before reload). */
+  onPatch: (id: string, patch: Partial<Task>) => void;
+  onAdd: (task: Task) => void;
 }) {
-  const editor = canWrite(role) && online;
+  // Ticking, checklists, adding and editing work offline (queued); deleting
+  // and taking a task on wait for the network.
+  const editor = canWrite(role);
   const [view, setView] = useStickyState<View>(userId ? `wcd.tasks.view.${userId}` : null, "mine", oneOf("mine", "ritual", "all", "overdue"));
   // Runs after the remembered view is restored, so a link from My day wins.
   useEffect(() => {
@@ -166,33 +182,37 @@ export default function TasksTab({
     const before = t.status;
     setOver((o) => ({ ...o, [t.id]: { ...o[t.id], status } }));
     setBusy(t.id);
-    const { error } = editor
-      ? await supabase.from("tasks").update({ status }).eq("id", t.id)
-      : await supabase.rpc("task_set_status", { p_task: t.id, p_status: status });
+    const label = status === "done" ? `Ticked off ${t.title}` : `${t.title}: ${TASK_STATUS_LABELS[status].toLowerCase()}`;
+    const res = editor
+      ? await run({ kind: "update", table: "tasks", rowId: t.id, payload: { status }, baseUpdatedAt: t.updated_at, label })
+      : await run({ kind: "rpc", fn: "task_set_status", args: { p_task: t.id, p_status: status }, label });
     setBusy(null);
-    if (error) {
+    if (res.ok === false) {
       setOver((o) => ({ ...o, [t.id]: { ...o[t.id], status: before } }));
-      onToast(describeError(error), "error");
+      onToast(describeError(failMsg(res)), "error");
       return;
     }
-    if (announce && status === "done") {
+    onPatch(t.id, { status });
+    if (announce && status === "done" && !res.queued) {
       onToast(`Done: ${t.title}`, "success", { key: `task-${t.id}`, action: { label: "Undo", onClick: () => void setStatus(t, before, false) } });
     }
-    await onChanged();
+    if (!res.queued) await onChanged();
   }
 
   async function toggleItem(t: Task, index: number) {
     const list = (t.checklist || []).map((c, i) => (i === index ? { ...c, done: !c.done } : c));
     setOver((o) => ({ ...o, [t.id]: { ...o[t.id], checklist: list } }));
-    const { error } = editor
-      ? await supabase.from("tasks").update({ checklist: list }).eq("id", t.id)
-      : await supabase.rpc("task_toggle_item", { p_task: t.id, p_index: index });
-    if (error) {
+    const label = `${t.title}: ${list[index].done ? "ticked" : "unticked"} ${list[index].text}`;
+    const res = editor
+      ? await run({ kind: "update", table: "tasks", rowId: t.id, payload: { checklist: list }, baseUpdatedAt: t.updated_at, label })
+      : await run({ kind: "rpc", fn: "task_toggle_item", args: { p_task: t.id, p_index: index }, label });
+    if (res.ok === false) {
       setOver((o) => ({ ...o, [t.id]: { ...o[t.id], checklist: t.checklist } }));
-      onToast(describeError(error), "error");
+      onToast(describeError(failMsg(res)), "error");
       return;
     }
-    await onChanged();
+    onPatch(t.id, { checklist: list });
+    if (!res.queued) await onChanged();
   }
 
   async function assignToMe(t: Task) {
@@ -217,16 +237,35 @@ export default function TasksTab({
     const title = quick.trim();
     if (!title) return;
     const ceremony = ceremonyFilter && ceremonyFilter !== "__none__" ? ceremonyFilter : null;
-    const { error } = await supabase.from("tasks").insert({
-      event_id: eventId,
-      title,
-      ceremony_id: ceremony,
-      assignee_id: userId,
-    });
-    if (error) return onToast(describeError(error), "error");
+    // The id is made here, so a task added offline can be ticked off offline too.
+    const row = { id: crypto.randomUUID(), event_id: eventId, title, ceremony_id: ceremony, assignee_id: userId };
+    const res = await run({ kind: "insert", table: "tasks", payload: row, label: `Added ${title}` });
+    if (res.ok === false) return onToast(describeError(failMsg(res)), "error");
     setQuick("");
-    onToast(`Added "${title}" to your list.`);
-    await onChanged();
+    const now = new Date().toISOString();
+    onAdd({
+      ...row,
+      template_id: null,
+      auto_key: null,
+      notes: null,
+      category: "general",
+      status: "todo",
+      priority: "normal",
+      due_at: null,
+      assignee_role: null,
+      checklist: [],
+      vendor_id: null,
+      auto: false,
+      done_at: null,
+      done_by: null,
+      created_by: userId,
+      created_at: now,
+      updated_at: now,
+    });
+    if (!res.queued) {
+      onToast(`Added "${title}" to your list.`);
+      await onChanged();
+    }
   }
 
   function exportCSV() {
@@ -357,7 +396,7 @@ export default function TasksTab({
               <ul className="task-list">
                 {g.tasks.map((t) => {
                   const state = dueState(t, now);
-                  const tickable = online && canTick(role, t, userId);
+                  const tickable = canTick(role, t, userId);
                   const expanded = open.has(t.id);
                   const items = t.checklist || [];
                   const itemsDone = items.filter((c) => c.done).length;
@@ -453,11 +492,11 @@ export default function TasksTab({
                                     ...(t.status !== "doing" && isOpen(t)
                                       ? [{ label: "Mark in progress", icon: CircleDot, onClick: () => void setStatus(t, "doing", false) }]
                                       : []),
-                                    ...(t.assignee_id !== userId ? [{ label: "Take it on", icon: UserCheck, onClick: () => void assignToMe(t) }] : []),
+                                    ...(t.assignee_id !== userId && online ? [{ label: "Take it on", icon: UserCheck, onClick: () => void assignToMe(t) }] : []),
                                     ...(isOpen(t) ? [{ label: "Skip it", icon: X, onClick: () => void setStatus(t, "skipped", false) }] : []),
                                   ]
                                 : []),
-                              ...(canDelete(t) ? [{ label: "Delete", icon: Trash2, danger: true, onClick: () => void remove(t) }] : []),
+                              ...(canDelete(t) && online ? [{ label: "Delete", icon: Trash2, danger: true, onClick: () => void remove(t) }] : []),
                             ]}
                           />
                         )}
@@ -479,11 +518,17 @@ export default function TasksTab({
           vendors={vendors}
           members={members}
           defaultCeremony={ceremonyFilter && ceremonyFilter !== "__none__" ? ceremonyFilter : null}
+          run={run}
           onClose={() => setEditing(null)}
-          onSaved={async (msg) => {
+          onSaved={async (msg, queued, row) => {
+            const was = editing;
             setEditing(null);
-            onToast(msg);
-            await onChanged();
+            if (was && was !== "new") onPatch(was.id, row);
+            else onAdd(row as Task);
+            if (!queued) {
+              onToast(msg);
+              await onChanged();
+            }
           }}
           describeError={describeError}
         />
@@ -501,6 +546,7 @@ function TaskEditor({
   vendors,
   members,
   defaultCeremony,
+  run,
   onClose,
   onSaved,
   describeError,
@@ -511,8 +557,9 @@ function TaskEditor({
   vendors: Vendor[];
   members: Member[];
   defaultCeremony: string | null;
+  run: Runner;
   onClose: () => void;
-  onSaved: (msg: string) => Promise<void>;
+  onSaved: (msg: string, queued: boolean, row: Partial<Task>) => Promise<void>;
   describeError: (err: any) => string;
 }) {
   const [title, setTitle] = useState(task?.title || "");
@@ -547,12 +594,30 @@ function TaskEditor({
       checklist: extra.filter((c) => c.text.trim()),
     };
     setSaving(true);
-    const { error: err } = task
-      ? await supabase.from("tasks").update(payload).eq("id", task.id)
-      : await supabase.from("tasks").insert({ ...payload, event_id: eventId });
+    const id = task ? task.id : crypto.randomUUID();
+    const res = task
+      ? await run({ kind: "update", table: "tasks", rowId: task.id, payload, baseUpdatedAt: task.updated_at, label: `Edited ${payload.title}` })
+      : await run({ kind: "insert", table: "tasks", payload: { ...payload, id, event_id: eventId }, label: `Added ${payload.title}` });
     setSaving(false);
-    if (err) return setError(describeError(err));
-    await onSaved(task ? `Saved "${payload.title}".` : `Added "${payload.title}".`);
+    if (res.ok === false) return setError(describeError(failMsg(res)));
+    const now = new Date().toISOString();
+    const row: Partial<Task> = task
+      ? (payload as Partial<Task>)
+      : ({
+          ...payload,
+          id,
+          event_id: eventId,
+          status: "todo",
+          template_id: null,
+          auto_key: null,
+          auto: false,
+          done_at: null,
+          done_by: null,
+          created_by: null,
+          created_at: now,
+          updated_at: now,
+        } as Partial<Task>);
+    await onSaved(task ? `Saved "${payload.title}".` : `Added "${payload.title}".`, res.queued, row);
   }
 
   return (

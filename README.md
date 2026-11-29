@@ -76,6 +76,7 @@ Two things the server tells us that the app surfaces:
 - `app/components/TasksTab.tsx`, `MyDay.tsx`, `RitualWizard.tsx`: the Tasks tab, the role-aware *Your day* panel on the Overview, and *Set up rituals* (with the shared `TraditionPicker`). See "Rituals, tasks and automation"
 - `app/admin/templates/page.tsx`: `/admin/templates`, where an app administrator edits the ritual and task starter packs
 - `app/components/NotificationPrefs.tsx`, `Onboarding.tsx`: Profile → Notifications, and the first-run guidance (Getting started, role welcome, tab tips, What's new)
+- `lib/offlineStore.ts`, `lib/outbox.ts`, `app/components/useSync.ts`: the saved copy of a wedding for opening offline, the queue of edits made offline, and sending them when the network is back (see "Working without signal")
 - `lib/tasks.ts`: due dates read in IST, whose task it is (`isMine`, `canTick`), ordering, grouping by ritual, and the *Set up rituals* preview (`planRituals`)
 - `lib/attachments.ts`: what can be attached, uploading (photos downscaled on the device first), signed links, deleting
 - `app/components/ui.tsx` — the modals, pagers, search boxes and dropdowns shared across tabs. `DropdownMenu` renders its panel through a portal on `<body>`, positioned `fixed` from the trigger's rect: every long table here sits in a `.scroll-x` wrapper, and `overflow-x: auto` makes the browser compute `overflow-y` to `auto` as well, so an absolutely-positioned menu on the last row was clipped at the container's edge — a `z-index` can't escape an overflow ancestor. It flips above the trigger when there's no room below and clamps to the viewport.
@@ -547,13 +548,35 @@ for the deck, and a route handler per token for the other two (Next's manifest f
 root-only, and these have to carry a token). Every driver's link and every guest's link therefore
 installs as its own app that opens where it should.
 
-### The service worker caches nothing
+### Working without signal (the deck only)
 
-Deliberately. The usual reason to add one is offline support, and here that would be a bug rather than
-a feature: every screen is a live view of something that changes under it, and a driver shown a cached
-runsheet is a driver heading for a trip that was called off twenty minutes ago, with no way to tell.
-When the network is gone the honest answer is the browser's own failure. `public/sw.js` has no `fetch`
-handler at all — only `push` and `notificationclick`.
+Hotel basements and venue dead zones are where wedding work happens, so the **family's deck** now works
+offline. The driver console, guest invitations and hotel arrivals lists deliberately don't: a driver
+shown a cached runsheet is a driver heading for a trip that was called off twenty minutes ago, with no
+way to tell. For those the honest answer to no network is still the browser's own failure.
+
+- **Opening.** `public/sw.js` caches the app shell: `/_next/static/*` and icons cache-first (they're
+  content-hashed), and the deck page (`/`, `/help`) network-first with the saved copy as the fallback. It
+  never touches `/drive`, `/rsvp`, `/arrivals`, `/api` or any other origin (Supabase).
+- **Reading.** Every good load of a wedding is saved in IndexedDB (`lib/offlineStore.ts`,
+  `snapshot:<account>:<event>`), and so is the list of weddings (`events:<account>`). With no network
+  the deck opens that copy, with a banner saying when it was saved and a grey *Offline* chip by the
+  bell. Money-only data (expenses, files) is never saved, so a coordinator's phone doesn't carry it. When
+  the connection comes back the deck reloads on its own.
+- **Writing.** Ticking tasks and checklist items off, adding and editing tasks, and adding and editing
+  guests go through `useSync`. With a network the change is sent at once. Without one, or if the request
+  dies on the way, it shows on screen straight away and waits in the outbox (`lib/outbox.ts`,
+  `outbox:<account>`). The outbox is flushed in order when the connection returns, when the tab is looked
+  at again, and every 30 seconds while anything waits; the chip says *Offline · 3 waiting*, then
+  *Syncing…*, then *All saved*. A change the database refuses (permissions, a full room) is dropped with
+  the reason, so it can't block the rest. New rows get their id on the device, so a task added offline
+  can be ticked off offline too.
+- **Collisions: last write wins, and you're told.** Before an offline edit lands, its row's `updated_at`
+  is compared with the one the person saw (migration 20261020 keeps `updated_at` moving on every table
+  the outbox writes). If someone else changed it meanwhile, the edit is still applied, and a toast says it
+  was saved over theirs.
+- **Still needs the network:** cabs and dispatch, sharing and invitations, deleting, room assignments,
+  vendors, bookings, expenses and file uploads. Those say so rather than pretend.
 
 ### One browser, one subscription
 
@@ -1201,6 +1224,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261017_rituals_and_tasks.sql` | not yet applied (then run `supabase/seed/20261017_ritual_starter_packs.sql`) |
 | `20261018_task_automation.sql` | not yet applied |
 | `20261019_member_prefs.sql` | not yet applied |
+| `20261020_updated_at.sql` | not yet applied |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 

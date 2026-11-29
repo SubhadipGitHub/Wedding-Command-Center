@@ -4,14 +4,22 @@
 // surfaces — the family's deck, every driver's console, every guest's
 // invitation — from one registration and one file.
 //
-// **It deliberately does not cache anything.** The usual reason to add a
-// service worker is offline support, and here that would be a bug rather than a
-// feature: every screen in this app is a live view of something that changes
-// under it. A driver shown a cached runsheet is a driver driving to a trip that
-// was cancelled twenty minutes ago, and they would have no way of telling. When
-// the network is gone the honest thing is the browser's own failure, not a
-// confident stale answer. So: no `fetch` handler at all, which also means the
-// worker adds nothing to the cost of a page load.
+// **What it caches, and what it never will.** The family's deck now works
+// without signal (hotel basements, a wedding venue's dead zone): it opens from
+// the app shell cached here, shows its last saved copy of the wedding with a
+// clear "offline" mark (lib/offlineStore.ts), and queues edits to sync later
+// (lib/outbox.ts). So the worker caches:
+//
+//   /_next/static/* and icons   cache first: content-hashed, never change.
+//   the deck page (/), /help    network first, the cached copy only when the
+//                               network fails.
+//
+// It never touches the driver console (/drive), a guest's invitation (/rsvp),
+// a hotel's arrivals list (/arrivals), the API, or any other origin (Supabase).
+// Those stay live-only on purpose: a driver shown a cached runsheet is a
+// driver heading to a trip that was cancelled twenty minutes ago, with no way
+// to tell. For them the honest answer to no network is still the browser's
+// own failure.
 //
 // Kept in `public/` as a plain file rather than bundled, so the URL is stable
 // and the scope is the origin root without needing a `Service-Worker-Allowed`
@@ -23,8 +31,69 @@
 // should not have to fully quit the app to get a fix.
 self.addEventListener("install", () => self.skipWaiting());
 
+const SHELL_CACHE = "wcd-shell-v1";
+const STATIC_CACHE = "wcd-static-v1";
+const STATIC_LIMIT = 250;
+const LIVE_ONLY = [/^\/drive(\/|$)/, /^\/rsvp(\/|$)/, /^\/arrivals(\/|$)/, /^\/api(\/|$)/];
+const SHELL_PAGES = ["/", "/help"];
+
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    (async () => {
+      const keep = new Set([SHELL_CACHE, STATIC_CACHE]);
+      for (const name of await caches.keys()) if (!keep.has(name)) await caches.delete(name);
+      await self.clients.claim();
+    })()
+  );
+});
+
+async function trim(cache, limit) {
+  const keys = await cache.keys();
+  for (let i = 0; i < keys.length - limit; i++) await cache.delete(keys[i]);
+}
+
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return; // Supabase and everything else: untouched
+  if (LIVE_ONLY.some((r) => r.test(url.pathname))) return;
+
+  // Built assets: content-hashed, so a cached copy is always right.
+  if (url.pathname.startsWith("/_next/static/") || /^\/(icon|apple-touch-icon)[^/]*\.(png|svg)$/.test(url.pathname)) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(STATIC_CACHE);
+        const hit = await cache.match(req);
+        if (hit) return hit;
+        const res = await fetch(req);
+        if (res.ok) {
+          cache.put(req, res.clone());
+          trim(cache, STATIC_LIMIT);
+        }
+        return res;
+      })()
+    );
+    return;
+  }
+
+  // The deck itself: the network when there is one, the saved shell when not.
+  if (req.mode === "navigate" && SHELL_PAGES.includes(url.pathname)) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(SHELL_CACHE);
+        try {
+          const res = await fetch(req);
+          if (res.ok) cache.put(url.pathname, res.clone());
+          return res;
+        } catch (err) {
+          const hit = (await cache.match(url.pathname)) || (await cache.match("/"));
+          if (hit) return hit;
+          throw err;
+        }
+      })()
+    );
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -80,6 +149,10 @@ self.addEventListener("notificationclick", (event) => {
         // Compare paths, not whole URLs: the open console may have a hash or a
         // query on it, and it is still the window we mean.
         if (new URL(client.url).pathname === target.pathname && "focus" in client) {
+          // A reminder for the Tasks tab should land on it, not just raise the deck.
+          if (target.search && new URL(client.url).search !== target.search && "navigate" in client) {
+            return client.navigate(target.href).then((c) => (c || client).focus());
+          }
           return client.focus();
         }
       }
