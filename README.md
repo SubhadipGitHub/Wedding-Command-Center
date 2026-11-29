@@ -737,6 +737,7 @@ Three things RLS can't express on its own are functions instead:
 
 - Expenses and attachments, and their Storage objects, are refused to a coordinator by RLS.
 - The cost columns on `vendors` (`total_cost`, `amount_paid`), `room_bookings` (those plus `payment_status`) and `fleet_vehicles` (those plus `rate_amount`, `extra_hour_rate`, `extra_km_rate`, `extra_charges`) can't be read from the tables at all (migration 20261015). Signed-in users keep `select` on every other column and keep writing costs as before. The money is read from three views, `vendor_money`, `room_booking_money` and `fleet_vehicle_money`, which return rows only where `can_see_money()` holds. `lib/money.ts` (`selectWithMoney`) reads each table and its view and merges them by id. A coordinator's rows come back with no cost.
+- **Any SQL that runs as the caller can't `select *` from those three tables** any more (it needs every column). The two room triggers that did were moved to `security definer` in 20261016. Name the columns, or run as the owner.
 - **Adding a column to one of those three tables** needs `select public.grant_non_money_columns();` after it, and the column added to the list in `lib/money.ts`. Otherwise the deck can't read it.
 
 The deck also hides the Overview's money band, Balance due, the money columns and the money in every export.
@@ -1143,12 +1144,13 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261007_fleet_contracts_planned_rides.sql` | 2026-11-08 |
 | `20261008_rides_planned_by_index.sql` | 2026-11-08 |
 | `20261009_hotel_coordinates.sql` | 2026-11-26 |
-| `20261010_creator_and_delete_rule.sql` | not yet applied |
-| `20261011_coordinator_role.sql` | not yet applied |
-| `20261012_guest_kids_and_event_counts.sql` | not yet applied |
-| `20261013_room_nights_and_capacity.sql` | not yet applied |
-| `20261014_expenses_and_attachments.sql` | not yet applied (also creates the private Storage bucket `deck-attachments`) |
-| `20261015_money_views.sql` | not yet applied (run after 20261010 and 20261013) |
+| `20261010_creator_and_delete_rule.sql` | 2026-11-29 |
+| `20261011_coordinator_role.sql` | 2026-11-29 |
+| `20261012_guest_kids_and_event_counts.sql` | 2026-11-29 |
+| `20261013_room_nights_and_capacity.sql` | 2026-11-29 |
+| `20261014_expenses_and_attachments.sql` | 2026-11-29 (also creates the private Storage bucket `deck-attachments`) |
+| `20261015_money_views.sql` | 2026-11-29 |
+| `20261016_room_triggers_definer.sql` | not yet applied (fixes room assignments after 20261015) |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
