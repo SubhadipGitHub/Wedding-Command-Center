@@ -138,6 +138,7 @@ import {
   readinessScore,
   rsvpVelocity,
   type NightDemand,
+  type Insight,
 } from "../lib/insights";
 import { downloadCSV } from "../lib/csv";
 import {
@@ -160,6 +161,11 @@ import { FilesPanel } from "./components/FilesPanel";
 import { AttachmentsPanel, FileCount } from "./components/AttachmentsPanel";
 import type { Attachment, Expense } from "../lib/attachments";
 import { selectWithMoney } from "../lib/money";
+import TasksTab from "./components/TasksTab";
+import MyDay from "./components/MyDay";
+import { RitualWizard } from "./components/RitualWizard";
+import type { Task } from "../lib/types";
+import { progressByCeremony } from "../lib/tasks";
 import { ContactImportModal } from "./components/ContactImportModal";
 import AuthScreen from "./AuthScreen";
 import ThemeToggle from "./ThemeToggle";
@@ -185,6 +191,7 @@ import {
 } from "../lib/passwordPolicy";
 import {
   LayoutDashboard,
+  ListTodo,
   CalendarDays,
   BedDouble,
   ChevronLeft,
@@ -243,6 +250,7 @@ import {
   ChevronsUpDown,
   Eye,
   Lock,
+  CalendarHeart,
   ShieldAlert,
   Car,
   Smartphone,
@@ -487,6 +495,12 @@ const TAB_META = [
     help: "Demand vs. supply at a glance — who needs a room, and whether you have one for them.",
   },
   {
+    key: "tasks" as const,
+    label: "Tasks",
+    icon: ListTodo,
+    help: "Everything that needs doing, ritual by ritual: who has it and when it's due. The deck adds the work for each ritual, opens and closes tasks on its own, and reminds whoever a task is for.",
+  },
+  {
     key: "calendar" as const,
     label: "Calendar",
     icon: CalendarDays,
@@ -562,6 +576,7 @@ type TabKey = (typeof TAB_META)[number]["key"];
 // the top bar), Help sits in the sidebar's footer.
 const NAV_GROUPS: { key: string; label: string; icon: React.ComponentType<{ size?: number }>; tabs: TabKey[] }[] = [
   { key: "overview", label: "Overview", icon: LayoutDashboard, tabs: ["overview"] },
+  { key: "tasks", label: "Tasks", icon: ListTodo, tabs: ["tasks"] },
   { key: "rooms", label: "Rooms", icon: BedDouble, tabs: ["rooms", "calendar"] },
   { key: "invitation", label: "Invitation", icon: ScrollText, tabs: ["events", "invitation", "messages"] },
   { key: "guests", label: "Guests", icon: Users, tabs: ["guests"] },
@@ -1051,6 +1066,19 @@ export default function Home() {
   // (migration 20261014). Empty for a coordinator: the database returns them
   // only to members who may see money.
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  // The to-do list and the wedding's chosen traditions (migration 20261017).
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [traditionIds, setTraditionIds] = useState<string[]>([]);
+  const [ritualWizardOpen, setRitualWizardOpen] = useState(false);
+  // App administrator (manages the ritual templates). Asked once per sign-in;
+  // a database without 20261017 simply answers no.
+  const [isAppAdmin, setIsAppAdmin] = useState(false);
+  useEffect(() => {
+    if (!session?.user?.id) return setIsAppAdmin(false);
+    supabase.rpc("is_app_admin").then(({ data, error }) => setIsAppAdmin(!error && data === true));
+  }, [session?.user?.id]);
+  const [tasksView, setTasksView] = useState<"mine" | "ritual" | "overdue" | null>(null);
+  const ceremonyProgress = useMemo(() => progressByCeremony(tasks), [tasks]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [vendorFilesId, setVendorFilesId] = useState<string | null>(null);
   const { toasts, toast, dismiss: dismissToast } = useToasts();
@@ -1091,6 +1119,7 @@ export default function Home() {
   // the tabs are the same everywhere, and "where was I" is about the person.
   const [tab, setTab] = useUrlState<
     | "overview"
+    | "tasks"
     | "calendar"
     | "rooms"
     | "events"
@@ -1106,7 +1135,7 @@ export default function Home() {
     "tab",
     session?.user?.id ? `wcd.tab.${session.user.id}` : null,
     "rooms",
-    oneOf("overview", "calendar", "rooms", "events", "invitation", "messages", "guests", "vendors", "transport", "sharing", "profile", "help")
+    oneOf("overview", "tasks", "calendar", "rooms", "events", "invitation", "messages", "guests", "vendors", "transport", "sharing", "profile", "help")
   );
 
   // The About panel: what this tab is for and how its numbers are counted.
@@ -1600,6 +1629,7 @@ export default function Home() {
       if (rn.error || rc.error) console.warn("Per-night room overrides unavailable:", (rn.error || rc.error)?.message);
       setBookings(withRoomOverrides((b.data as RoomBooking[]) || [], (rn.data as RoomNightRow[]) || [], (rc.data as RoomCapRow[]) || []));
       await loadMoneyFiles(ev);
+      await loadTasks(ev);
       setHotels(h.data || []);
       setGuests(g.data || []);
       setAssignments(a.data || []);
@@ -1622,6 +1652,44 @@ export default function Home() {
 
   /** Expenses and attachments: their own load, so a project without
       20261014 still opens, and so a file upload refreshes only these. */
+  /** A suggestion from What needs you, put on the task list. Made once per
+      suggestion (auto_key), so pressing it twice says so instead of
+      doubling the list. */
+  async function makeTaskFromInsight(i: Insight) {
+    if (!activeEventId) return;
+    const { error } = await supabase.from("tasks").insert({
+      event_id: activeEventId,
+      auto_key: `insight:${i.id}`,
+      title: i.title,
+      notes: i.body,
+      priority: i.severity === "critical" ? "urgent" : i.severity === "warning" ? "high" : "normal",
+      due_at: new Date(Date.now() + (i.severity === "critical" ? 1 : 3) * 86400000).toISOString(),
+      assignee_role: "editor",
+    });
+    if (error) {
+      if (error.code === "23505") toast("That's already on the task list.", "info");
+      else toast(describeSaveError(error), "error");
+      return;
+    }
+    toast(`Added to Tasks: ${i.title}`, "success", {
+      action: { label: "View", onClick: () => setTab("tasks") },
+    });
+    await loadTasks();
+  }
+
+  /** Tasks and the chosen traditions: their own load, so a project without
+      20261017 still opens, and so ticking a task refreshes only these. */
+  async function loadTasks(ev: string | null = activeEventId) {
+    if (!ev) return;
+    const [tk, tr] = await Promise.all([
+      supabase.from("tasks").select("*").eq("event_id", ev).order("due_at", { ascending: true, nullsFirst: false }),
+      supabase.from("events").select("tradition_ids").eq("id", ev).maybeSingle(),
+    ]);
+    if (tk.error) console.warn("Tasks unavailable:", tk.error.message);
+    setTasks(((tk.data as Task[]) || []).map((t) => ({ ...t, checklist: Array.isArray(t.checklist) ? t.checklist : [] })));
+    setTraditionIds(((tr.data as { tradition_ids?: string[] } | null)?.tradition_ids as string[]) || []);
+  }
+
   async function loadMoneyFiles(ev: string | null = activeEventId) {
     if (!ev) return;
     const [ex, at] = await Promise.all([
@@ -2758,7 +2826,8 @@ export default function Home() {
     setGKids("0");
     setGEventCounts({});
     setGRsvp("draft");
-    setGEvents(eventOptions.length ? eventOptions.map((ev) => ev.value) : [...EVENTS]);
+    // Family-only rituals (Dodhi Mangal, a private Roka) aren't offered by default.
+    setGEvents(eventOptions.length ? eventOptions.filter((ev) => !eventById[ev.value]?.is_private).map((ev) => ev.value) : [...EVENTS]);
     setGAccommodation("");
     setGPlatePref("");
     setGContact("");
@@ -4794,6 +4863,11 @@ export default function Home() {
                 />
                 <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                   {canEdit && (
+                    <button className="btn-anim" style={btnGhost} onClick={() => setRitualWizardOpen(true)} title="Add the rituals of your traditions, with the work each needs">
+                      <CalendarHeart size={14} /> Set up rituals
+                    </button>
+                  )}
+                  {canEdit && (
                     <button className="btn-anim" style={btn} onClick={() => startNewEvent()}>
                       <Plus size={14} /> Add event
                     </button>
@@ -4904,8 +4978,32 @@ export default function Home() {
                                     style={stickyColStyle(eventCols.show("photo") ? 64 : 0)}
                                     title={[ev.name, ev.event_id, ev.guest_note ? `Note to guests: ${ev.guest_note}` : null].filter(Boolean).join("\n")}
                                   >
-                                    <span className="cell-clip" style={{ fontWeight: 600 }}>{ev.name}</span>
-                                    <span className="cell-sub">{ev.guest_note || ev.event_id}</span>
+                                    <span className="cell-clip" style={{ fontWeight: 600 }}>
+                                      {ev.name}
+                                      {ev.is_private && (
+                                        <span title="Family only: not offered to guests by default" style={{ marginLeft: 5, color: "var(--color-text-faint)" }}>
+                                          <Lock size={11} aria-label="Family only" />
+                                        </span>
+                                      )}
+                                    </span>
+                                    {(() => {
+                                      const p = ceremonyProgress[ev.event_id];
+                                      if (!p || p.total === 0) return <span className="cell-sub">{ev.guest_note || ev.event_id}</span>;
+                                      return (
+                                        <button
+                                          type="button"
+                                          className="link-button cell-sub"
+                                          style={{ color: p.overdue ? "var(--color-danger-fg)" : undefined }}
+                                          onClick={() => {
+                                            setTasksView("ritual");
+                                            setTab("tasks");
+                                          }}
+                                          title={p.next ? `Next: ${p.next.title}` : "All done"}
+                                        >
+                                          {p.done}/{p.total} tasks done{p.overdue ? ` · ${p.overdue} overdue` : ""}
+                                        </button>
+                                      );
+                                    })()}
                                   </td>
                                   {eventCols.show("date") && (
                                   <td>{ev.event_date || "—"}</td>
@@ -7251,6 +7349,21 @@ export default function Home() {
               </button>
             </div>
 
+            {isAppAdmin && (
+              <div style={{ ...card, marginBottom: 18, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+                <CalendarHeart size={20} color="var(--color-primary)" aria-hidden />
+                <div style={{ flex: 1, minWidth: 200 }}>
+                  <div style={{ fontWeight: 600 }}>Ritual templates</div>
+                  <div style={{ fontSize: 12.5, color: "var(--color-text-muted)" }}>
+                    You're an app administrator: you manage the traditions, rituals and tasks every wedding picks from.
+                  </div>
+                </div>
+                <a href="/admin/templates" className="btn-anim" style={{ ...btnGhost, textDecoration: "none" }}>
+                  Manage templates
+                </a>
+              </div>
+            )}
+
             <DisplayNameCard
               currentName={session?.user?.user_metadata?.display_name || ""}
               onSaved={(user) => setSession((prev: any) => (prev ? { ...prev, user } : prev))}
@@ -7376,12 +7489,64 @@ export default function Home() {
           />
         )}
 
+        {dataLoaded && tab === "overview" && activeEventId && (
+          <MyDay
+            role={role}
+            userId={userId}
+            tasks={tasks}
+            ceremonies={timelineEvents}
+            guests={guests}
+            traditionsChosen={traditionIds.length > 0 && !timelineEvents.some((e) => e.ritual_template_id)}
+            onOpenWizard={() => setRitualWizardOpen(true)}
+            onGoToTasks={(view) => {
+              setTasksView(view ?? null);
+              setTab("tasks");
+            }}
+          />
+        )}
+
+        {dataLoaded && tab === "tasks" && activeEventId && (
+          <TasksTab
+            key={tasksView || "tasks"}
+            eventId={activeEventId}
+            tasks={tasks}
+            ceremonies={leafEvents}
+            vendors={vendors}
+            role={role}
+            userId={userId}
+            online={online}
+            canDelete={canDelete}
+            onChanged={() => loadTasks()}
+            onToast={toast}
+            describeError={describeSaveError}
+            onOpenWizard={() => setRitualWizardOpen(true)}
+            initialView={tasksView}
+          />
+        )}
+
+        {activeEventId && ritualWizardOpen && (
+          <RitualWizard
+            open
+            onClose={() => setRitualWizardOpen(false)}
+            eventId={activeEventId}
+            weddingDate={activeEvent?.wedding_date ?? null}
+            initialTraditions={traditionIds}
+            existingTemplateIds={new Set(timelineEvents.map((e) => e.ritual_template_id).filter((x): x is string => !!x))}
+            onApplied={async () => {
+              await loadAll();
+            }}
+            onToast={toast}
+            describeError={describeSaveError}
+          />
+        )}
+
         {dataLoaded && tab === "overview" && (
           <OverviewTab
             totals={guestTotalsAll}
             payments={paymentTotals}
             money={overviewMoney}
             showMoney={showMoney}
+            onMakeTask={canEdit && online ? makeTaskFromInsight : undefined}
             rooms={{ roomsBooked: totals.roomsBooked, unassigned: totals.unassigned, bookings: totals.bookings }}
             nights={demandSupply}
             nightsBooked={nightsBooked.length}

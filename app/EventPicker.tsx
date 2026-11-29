@@ -1,10 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { AlertCircle, CalendarDays, HeartHandshake, Loader2, LogOut, MapPin, Plus, Users2 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import { btn, btnGhost, card, input } from "../lib/ui";
 import { EventSummary, ROLE_LABELS } from "../lib/eventAccess";
+import type { RitualTradition } from "../lib/types";
+import { TraditionPicker } from "./components/RitualWizard";
 
 // The screen between signing in and the deck itself: which wedding are we
 // looking at? Most people will only ever have one, so the list is short and
@@ -33,6 +35,18 @@ export default function EventPicker({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  // Which traditions the wedding follows (migration 20261017). Saved on the
+  // new event; the deck then offers to lay out the rituals from them.
+  const [traditions, setTraditions] = useState<RitualTradition[]>([]);
+  const [picked, setPicked] = useState<string[]>([]);
+  useEffect(() => {
+    if (!showForm || traditions.length) return;
+    supabase
+      .from("ritual_traditions")
+      .select("*")
+      .order("sort_order")
+      .then(({ data }) => setTraditions(((data as RitualTradition[]) || []).filter((t) => t.active)));
+  }, [showForm, traditions.length]);
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
@@ -47,11 +61,17 @@ export default function EventPicker({
       p_wedding_date: date || null,
       p_location: location.trim() || null,
     });
-    setCreating(false);
     if (error) {
+      setCreating(false);
       setError(error.message);
       return;
     }
+    if (picked.length) {
+      // Best effort: the event exists either way, and traditions can be
+      // picked again from Tasks → Set up rituals.
+      await supabase.from("events").update({ tradition_ids: picked }).eq("id", data as string);
+    }
+    setCreating(false);
     onCreated(data as string);
   }
 
@@ -157,6 +177,15 @@ export default function EventPicker({
                     <input style={input} placeholder="e.g. Kolkata" value={location} onChange={(e) => setLocation(e.target.value)} />
                   </label>
                 </div>
+                {traditions.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <span style={{ fontSize: 12, color: "var(--color-text-muted)" }}>
+                      Traditions (optional): the deck lays out each ritual and the work it needs. Pick more than one for an interfaith or
+                      two-region wedding.
+                    </span>
+                    <TraditionPicker traditions={traditions} value={picked} onChange={setPicked} disabled={creating} />
+                  </div>
+                )}
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <button className="btn-anim" style={btn} type="submit" disabled={creating}>
                     {creating ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}

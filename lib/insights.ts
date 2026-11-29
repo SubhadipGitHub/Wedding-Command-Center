@@ -20,6 +20,7 @@ import type { Guest, RoomBooking, TimelineEvent, Vendor } from "./types";
 
 export type DeckTab =
   | "overview"
+  | "tasks"
   | "calendar"
   | "rooms"
   | "events"
