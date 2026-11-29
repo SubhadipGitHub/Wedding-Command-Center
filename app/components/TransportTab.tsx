@@ -1158,24 +1158,35 @@ export default function TransportTab({
   }
 
   async function deletePlace(l: AuthorizedLocation) {
-    // Rides keep a hard link to the place they started and ended at, so the
-    // database refuses to drop one that any ride — cancelled ones included —
-    // still points to. Say so up front rather than after a confirm.
-    const used = rides.filter((r) => r.pickup_location_id === l.id || r.dropoff_location_id === l.id).length;
-    if (used > 0) {
-      setError(
-        `${l.name} can't be deleted: ${used} ride${used === 1 ? " starts or ends" : "s start or end"} there, and the ride history needs it. Edit it instead, or shrink its geofence.`
-      );
-      return;
-    }
-    if (!window.confirm(`Delete ${l.name}? Guests and drivers will no longer be able to pick it. This can't be undone.`)) return;
+    // Every ride to or from the place goes with it (20261022 cascades both
+    // keys), history and trips under way included — so the confirm counts
+    // them, and calls out the live ones separately.
+    const used = rides.filter((r) => r.pickup_location_id === l.id || r.dropoff_location_id === l.id);
+    const live = used.filter((r) => r.status !== "COMPLETED" && r.status !== "CANCELLED").length;
+    const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+    const tail =
+      used.length === 0
+        ? ""
+        : `\n\n${plural(used.length, "ride starts or ends", "rides start or end")} there and will be deleted too, with ${
+            used.length === 1 ? "its" : "their"
+          } guests and route history.` +
+          (live > 0
+            ? ` ${plural(live, "of them is", "of them are")} still booked or on the road — that driver and guest lose the trip.`
+            : "");
+    if (!window.confirm(`Delete ${l.name}? Guests and drivers will no longer be able to pick it.${tail}\n\nThis can't be undone.`)) return;
     const { data, error: err } = await supabase.from("authorized_locations").delete().eq("id", l.id).select("id");
     if (err) {
-      // 23503: a ride that wasn't loaded here (made on another device a moment ago) still uses it.
-      setError(err.code === "23503" ? `${l.name} is used by a ride, so it can't be deleted. Edit it instead.` : err.message);
+      // 23503: 20261022 hasn't been applied, so rides still hold the place.
+      setError(err.code === "23503" ? `${l.name} is still used by a ride. Migration 20261022 lets a place be deleted with its rides — apply it, then try again.` : err.message);
       return;
     }
-    setNotice(data && data.length > 0 ? `${l.name} deleted.` : "You don't have permission to delete places on this wedding.");
+    setNotice(
+      data && data.length > 0
+        ? used.length > 0
+          ? `${l.name} deleted, with ${plural(used.length, "ride", "rides")}.`
+          : `${l.name} deleted.`
+        : "You don't have permission to delete places on this wedding."
+    );
     loadAll();
   }
 
