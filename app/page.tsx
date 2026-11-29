@@ -163,6 +163,8 @@ import type { Attachment, Expense } from "../lib/attachments";
 import { selectWithMoney } from "../lib/money";
 import TasksTab from "./components/TasksTab";
 import MyDay from "./components/MyDay";
+import NotificationPrefs from "./components/NotificationPrefs";
+import { GettingStarted, RoleWelcome, TabTip, useWhatsNew } from "./components/Onboarding";
 import { RitualWizard } from "./components/RitualWizard";
 import type { Task } from "../lib/types";
 import { progressByCeremony } from "../lib/tasks";
@@ -584,6 +586,16 @@ const NAV_GROUPS: { key: string; label: string; icon: React.ComponentType<{ size
   { key: "transport", label: "Transport", icon: Car, tabs: ["transport"] },
   { key: "sharing", label: "Sharing", icon: Share2, tabs: ["sharing"] },
 ];
+
+// One line on a tab's first visit (Onboarding.tsx → TabTip), then never again.
+const TAB_TIPS: Partial<Record<TabKey, string>> = {
+  tasks: "Tick a task off with the circle, and Undo if you slipped. Mine shows what's yours by name or by role; reminders reach you two hours before anything is due.",
+  rooms: "Each tile is a room. Pick a night above to see who sleeps where, then click a room to put someone in it.",
+  guests: "Every tile above the list is a filter: click Awaiting a room to see exactly who still needs a bed.",
+  transport: "Guests book their own cabs from their invitation; the nearest free driver is assigned on its own. You step in only when something's stuck.",
+  vendors: "Costs, bookings, expenses and every quote or receipt live here. Attach files from a vendor's row menu.",
+  events: "Set up rituals adds every ritual of your traditions, with the work each needs. Moving a ritual's date moves its tasks too.",
+};
 
 // What a sub-tab is called in the row under its group's title, where the
 // group's name is already on screen.
@@ -1523,7 +1535,14 @@ export default function Home() {
   useAudioUnlock();
   // Watched from the shell rather than from the Transport tab, so a guest
   // booking a cab is heard while the family is in the middle of the guest list.
-  const { rides } = useDeckAlerts({ eventId: activeEventId, enabled: !!session && !!activeEventId, push: feed.push });
+  useWhatsNew(session?.user?.id ?? null, loadState === "ready", toast, () => setTab("tasks"));
+  const { rides } = useDeckAlerts({
+    eventId: activeEventId,
+    enabled: !!session && !!activeEventId,
+    push: feed.push,
+    userId: session?.user?.id ?? null,
+    role,
+  });
 
   useEffect(() => {
     if (session && activeEventId) loadAll();
@@ -3488,21 +3507,47 @@ export default function Home() {
    * RLS silently skips a row the delete policy refuses, so `.select("id")`
    * is how we learn how many actually went.
    */
+  /**
+   * Delete rows, with a few seconds to take it back. The rows leave the
+   * screen at once and a toast offers Undo; only when that runs out does the
+   * delete reach the database. A tab closed inside the window simply keeps
+   * the rows, which is the safe way round. RLS still decides: a row this
+   * member may not delete comes back with a word about why.
+   */
   async function deleteRows(table: "guests" | "vendors" | "room_bookings", ids: string[], noun: string): Promise<number> {
     if (ids.length === 0) return 0;
-    const { data, error } = await supabase.from(table).delete().in("id", ids).select("id");
-    if (error) {
-      setLoadError(describeAccessError(error.message, role));
-      return 0;
-    }
-    const n = data?.length ?? 0;
-    if (n < ids.length) {
-      toast(`Deleted ${n} of ${ids.length} ${noun}. The rest were refused — you can delete only what you added.`);
-    } else {
-      toast(n === 1 ? `Deleted 1 ${noun.replace(/s$/, "")}.` : `Deleted ${n} ${noun}.`);
-    }
-    await loadAll();
-    return n;
+    const gone = new Set(ids);
+    const one = noun.replace(/s$/, "");
+    let undone = false;
+    if (table === "guests") setGuests((l) => l.filter((r) => !gone.has(r.id)));
+    else if (table === "vendors") setVendors((l) => l.filter((r) => !gone.has(r.id)));
+    else setBookings((l) => l.filter((r) => !gone.has(r.id)));
+
+    const commit = async () => {
+      if (undone) return;
+      const { data, error } = await supabase.from(table).delete().in("id", ids).select("id");
+      if (error) {
+        toast(describeAccessError(error.message, role), "error");
+      } else {
+        const n = data?.length ?? 0;
+        if (n < ids.length) toast(`${ids.length - n} of those ${noun} were added by someone else, so they stay.`, "warning");
+      }
+      await loadAll();
+    };
+    const timer = setTimeout(commit, 6000);
+    toast(ids.length === 1 ? `Deleted 1 ${one}.` : `Deleted ${ids.length} ${noun}.`, "success", {
+      duration: 6000,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          undone = true;
+          clearTimeout(timer);
+          toast(ids.length === 1 ? `Kept the ${one}.` : `Kept all ${ids.length} ${noun}.`, "info");
+          void loadAll();
+        },
+      },
+    });
+    return ids.length;
   }
 
   async function deleteSelected(
@@ -7349,6 +7394,10 @@ export default function Home() {
               </button>
             </div>
 
+            {activeEventId && userId && (
+              <NotificationPrefs eventId={activeEventId} userId={userId} eventName={activeEvent?.name || "this wedding"} onToast={toast} />
+            )}
+
             {isAppAdmin && (
               <div style={{ ...card, marginBottom: 18, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
                 <CalendarHeart size={20} color="var(--color-primary)" aria-hidden />
@@ -7486,6 +7535,51 @@ export default function Home() {
                   ? kidsOf(guests.find((g) => g.id === ref.id) || ({} as Guest))
                   : 0
             }
+          />
+        )}
+
+        {dataLoaded && activeEventId && TAB_TIPS[tab] && (
+          <TabTip id={`tab-${tab}`} userId={userId}>
+            {TAB_TIPS[tab]}
+          </TabTip>
+        )}
+
+        {dataLoaded && tab === "overview" && activeEventId && role && (
+          <RoleWelcome
+            role={role}
+            userId={userId}
+            eventId={activeEventId}
+            eventName={activeEvent?.name || "this wedding"}
+            tips={[
+              { label: "My tasks", run: () => setTab("tasks") },
+              ...(role === "coordinator" || role === "viewer" ? [{ label: "Who's staying where", run: () => setTab("rooms") }] : []),
+              { label: "The guest list", run: () => setTab("guests") },
+            ]}
+          />
+        )}
+
+        {dataLoaded && tab === "overview" && activeEventId && (role === "owner" || role === "admin") && (
+          <GettingStarted
+            userId={userId}
+            eventId={activeEventId}
+            steps={[
+              { key: "date", label: "Set the wedding date", done: !!activeEvent?.wedding_date, action: { label: "Set it", run: () => setTab("sharing") } },
+              {
+                key: "rituals",
+                label: "Pick your traditions and lay out the rituals",
+                done: tasks.length > 0 || timelineEvents.some((e) => !!e.ritual_template_id),
+                action: { label: "Set up", run: () => setRitualWizardOpen(true) },
+              },
+              { key: "team", label: "Invite the family who are helping", done: (activeEvent?.member_count || 0) > 1, action: { label: "Invite", run: () => setTab("sharing") } },
+              { key: "guests", label: "Add your guests", done: guests.length > 0, action: { label: "Add", run: () => setTab("guests") } },
+              { key: "rooms", label: "Add a hotel booking", done: bookings.length > 0, action: { label: "Add", run: () => setTab("vendors") } },
+              {
+                key: "invites",
+                label: "Send the first invitations",
+                done: guests.some((g) => g.rsvp_status && g.rsvp_status !== "draft"),
+                action: { label: "Send", run: () => setTab("guests") },
+              },
+            ]}
           />
         )}
 
