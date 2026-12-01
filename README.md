@@ -71,6 +71,7 @@ Two things the server tells us that the app surfaces:
 - `app/components/ContactImportModal.tsx` — Guests → Actions → Import from phone: reads a phone's `.vcf` export in the browser and links each contact to a guest or adds them as a new one (see "Importing contacts from a phone")
 - `app/components/ArrivalsPanel.tsx` — Rooms → Arrivals by hotel: each hotel's count, whether it has seen the latest list, and its link (see "Hotel arrivals")
 - `app/components/ReminderQueue.tsx` — Guests → Actions → Chase replies: everyone awaiting a reply, sorted into who can be reminded now and who can't, one WhatsApp Send each (see "Chasing replies")
+- `app/components/EventDetailsDialog.tsx`, `lib/eventDetails.ts` — Events → a ceremony's **Send**: its invited guests, one WhatsApp Send each with the date, time, venue and map link written out (see "Sending a ceremony's details")
 - `app/components/ExpensesPanel.tsx`, `FilesPanel.tsx`, `AttachmentsPanel.tsx`, `AttachmentPreview.tsx`: Vendors → Miscellaneous expenses and All files, a record's files with drag-and-drop upload, and the in-app preview (photos, PDF, Excel via SheetJS loaded on demand, CSV). See "Expenses and files"
 - `app/components/BookingVariations.tsx`: the booking form's per-night rooms and per-room sizes
 - `app/components/TasksTab.tsx`, `MyDay.tsx`, `RitualWizard.tsx`: the Tasks tab, the role-aware *Your day* panel on the Overview, and *Set up rituals* (with the shared `TraditionPicker`). See "Rituals, tasks and automation"
@@ -950,7 +951,7 @@ Each guest row has an unguessable `rsvp_token` (uuid). Their personal link is:
 https://wedding-command-center-orcin.vercel.app/rsvp/<rsvp_token>
 ```
 
-From the Guests tab, the row menu offers **Copy RSVP link**, **Send RSVP link on WhatsApp** (pre-written invite message), and **Preview their RSVP page**. Once a guest replies, the RSVP cell shows `self-replied <date>` with their headcount and stay dates.
+From the Guests tab, the row menu offers **Copy RSVP link**, **Send RSVP link on WhatsApp** (pre-written invite message), **Send event details on WhatsApp** (see "Sending a ceremony's details") and **Preview their RSVP page**. Once a guest replies, the RSVP cell shows `self-replied <date>` with their headcount and stay dates.
 
 ### The invitation around the form
 
@@ -1087,6 +1088,32 @@ first invitation.
 Sending the link now also stamps `invite_sent_at` (the first time only), and each reminder stamps
 `last_reminded_at` and bumps `reminder_count` — migration `20260930`. A viewer can open the messages, but the
 deck can't record them, and the dialog says so.
+
+### Sending a ceremony's details
+
+Once a guest is coming, what they ask next is *where, and what time?* Two places send the answer on
+WhatsApp, both built by `lib/eventDetails.ts`:
+
+- **Events → Send** on a ceremony row lists everyone invited to it, with a preview of the message and one
+  **Send** each. It sends either *all their ceremonies* (the default, so someone asked to three gets one
+  message, not three) or *only* this one. Like Chase replies it's a list to walk: WhatsApp can't send in
+  bulk, each Send opens that guest's chat, a person presses send, and the row ticks to *Sent* for as long
+  as the dialog is open. Nothing is recorded on the guest.
+- **Guests → row menu → Send event details on WhatsApp** sends one guest every ceremony they're invited to.
+
+Each ceremony is a block, earliest first: the name in bold, then *Date* (`Thursday, 10 December 2026`),
+*Time* (`6:30 PM – 10:00 PM`, or `9:00 AM onwards` with no end time), *Venue* (name and address), *Map*,
+and *Dress code*. Anything not filled in on the ceremony is left out rather than printed as blank — the
+dialog warns which of date, time, venue or map a ceremony is missing, so it can be fixed first. *Map* is
+the pasted map link if there is one, otherwise a Google Maps search for the venue name and address; a
+venue name on its own isn't searched, since "Dutta Bari" alone could land anywhere. Dates and times are
+put together from their parts, not one locale call, so the text is the same from every phone.
+
+The wording follows the invitation-voice rules — one emoji, plain labels a grandparent can read aloud,
+signed with the couple's names from the **Invitation** tab. A slug in `events_invited` with no ceremony
+behind it is skipped, family-only ceremonies are included for the guests invited to them, and a guest
+with no usable number gets WhatsApp's contact picker with the message filled in. Sending is a read, so a
+viewer can use both.
 
 **Guest links use the real site.** The link in an invitation or reminder is built from
 `NEXT_PUBLIC_SITE_URL` when it's set, like the driver links already were. It used to be whatever address

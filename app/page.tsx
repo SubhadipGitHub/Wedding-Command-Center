@@ -53,6 +53,7 @@ import { Field, FormLegend, FormSection } from "./components/forms";
 import VendorEditor, { type VendorPayload } from "./components/VendorEditor";
 import TemplateEditor, { type TemplatePayload } from "./components/TemplateEditor";
 import ReminderQueue from "./components/ReminderQueue";
+import EventDetailsDialog from "./components/EventDetailsDialog";
 import ArrivalsPanel from "./components/ArrivalsPanel";
 import RoomBoard, { RoomDialog, type NeedingBed, type OccupantOption } from "./components/RoomBoard";
 import RoomTimeline from "./components/RoomTimeline";
@@ -83,6 +84,7 @@ import {
   type OccupantRef,
 } from "../lib/rooms";
 import { describeReminders, reminderMessage, reminderState } from "../lib/reminders";
+import { eventDetailsMessage, guestEvents } from "../lib/eventDetails";
 import {
   NotificationBell,
   useAudioUnlock,
@@ -1000,7 +1002,7 @@ const EVENT_COLUMNS: ColumnSpec[] = [
   { key: "venue", label: "Venue", width: 240, min: 110 },
   { key: "dress", label: "Dress code", width: 130 },
   { key: "invited", label: "Invited", width: 80 },
-  { key: "actions", label: "Actions", width: 84, min: 84, resizable: false },
+  { key: "actions", label: "Actions", width: 156, min: 156, resizable: false },
 ];
 const HOTEL_COLUMNS: ColumnSpec[] = [
   { key: "hotel", label: "Hotel", width: 210, min: 120, hideable: false },
@@ -1397,6 +1399,8 @@ export default function Home() {
   const [creatingParties, setCreatingParties] = useState(false);
   // events form
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  // The ceremony whose "where and when" is being sent to its guests.
+  const [detailsEvent, setDetailsEvent] = useState<TimelineEvent | null>(null);
   const eventCols = useColumnWidths("events", EVENT_COLUMNS, { userId });
   const [savingEvent, setSavingEvent] = useState(false);
   const [eSlug, setESlug] = useState("");
@@ -2150,6 +2154,18 @@ export default function Home() {
       return;
     }
     setGuests((prev) => prev.map((x) => (x.id === g.id ? { ...x, ...change } : x)));
+  }
+
+  // Date, time, venue and map link for every ceremony this guest is invited
+  // to, in one message (lib/eventDetails). Null when they're invited to none.
+  // A missing number still opens WhatsApp, on its contact picker.
+  function eventDetailsWhatsAppUrl(g: Guest): string | null {
+    const message = eventDetailsMessage({
+      name: g.name,
+      events: guestEvents(g, leafEvents),
+      signOff: inviteWording.coupleNames,
+    });
+    return message ? whatsappUrl(toWhatsAppDigits(g.contact), message) : null;
   }
 
   async function copyRsvpLink(g: Guest) {
@@ -4781,6 +4797,13 @@ export default function Home() {
 
         {dataLoaded && tab === "events" && (
           <div key="events" className="fade-slide-up">
+            <EventDetailsDialog
+              ceremony={detailsEvent}
+              guests={guests}
+              ceremonies={leafEvents}
+              signOff={inviteWording.coupleNames}
+              onClose={() => setDetailsEvent(null)}
+            />
             <Modal
               open={!!editingEventId}
               onClose={resetEventForm}
@@ -5216,17 +5239,32 @@ export default function Home() {
                                   </td>
                                   )}
                                   <td>
-                                    {canEdit && (
-                                      <button
-                                        type="button"
-                                        className="btn-anim"
-                                        style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }}
-                                        onClick={() => startEditEvent(ev)}
-                                        aria-label={`Edit ${ev.name}`}
-                                      >
-                                        <Pencil size={12} /> Edit
-                                      </button>
-                                    )}
+                                    <span style={{ display: "inline-flex", gap: 6 }}>
+                                      {/* Sending the details is a read, so it isn't behind edit access. */}
+                                      {invited > 0 && (
+                                        <button
+                                          type="button"
+                                          className="btn-anim"
+                                          style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }}
+                                          onClick={() => setDetailsEvent(ev)}
+                                          aria-label={`Send ${ev.name} details to guests on WhatsApp`}
+                                          title="Send the date, time, venue and map link to the guests invited to this, on WhatsApp"
+                                        >
+                                          <MessageCircle size={12} /> Send
+                                        </button>
+                                      )}
+                                      {canEdit && (
+                                        <button
+                                          type="button"
+                                          className="btn-anim"
+                                          style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }}
+                                          onClick={() => startEditEvent(ev)}
+                                          aria-label={`Edit ${ev.name}`}
+                                        >
+                                          <Pencil size={12} /> Edit
+                                        </button>
+                                      )}
+                                    </span>
                                   </td>
                                 </tr>
                               );
@@ -6269,6 +6307,18 @@ export default function Home() {
                                       label: "Send RSVP link on WhatsApp",
                                       icon: MessageCircle,
                                       onClick: () => sendRsvpOnWhatsApp(g),
+                                    },
+                                  ]
+                                : []),
+                              ...(guestEvents(g, leafEvents).length > 0
+                                ? [
+                                    {
+                                      label: "Send event details on WhatsApp",
+                                      icon: MapPin,
+                                      onClick: () => {
+                                        const url = eventDetailsWhatsAppUrl(g);
+                                        if (url) window.open(url, "_blank", "noreferrer");
+                                      },
                                     },
                                   ]
                                 : []),
