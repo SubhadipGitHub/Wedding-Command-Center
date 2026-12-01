@@ -1276,7 +1276,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261020_updated_at.sql` | 2026-11-30 |
 | `20261021_ritual_dedupe.sql` | 2026-11-30 |
 | `20261022_place_delete_cascades_rides.sql` | 2026-11-30 |
-| `20261023_event_details_message.sql` | not yet applied |
+| `20261023_event_details_message.sql` | 2026-12-01 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
