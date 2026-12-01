@@ -54,6 +54,7 @@ import VendorEditor, { type VendorPayload } from "./components/VendorEditor";
 import TemplateEditor, { type TemplatePayload } from "./components/TemplateEditor";
 import ReminderQueue from "./components/ReminderQueue";
 import EventDetailsDialog from "./components/EventDetailsDialog";
+import EventDetailsTemplateCard from "./components/EventDetailsTemplateCard";
 import ArrivalsPanel from "./components/ArrivalsPanel";
 import RoomBoard, { RoomDialog, type NeedingBed, type OccupantOption } from "./components/RoomBoard";
 import RoomTimeline from "./components/RoomTimeline";
@@ -1307,22 +1308,34 @@ export default function Home() {
     coupleNames: null,
     dateLine: null,
   });
+  // The family's own wording for the "where and when" message (20261023).
+  // Null boxes mean the built-in wording; `missing` is a database without
+  // the migration, where the editor explains rather than offering to save.
+  const [detailsTemplate, setDetailsTemplate] = useState<{ message: string | null; item: string | null; missing: boolean }>({
+    message: null,
+    item: null,
+    missing: false,
+  });
   useEffect(() => {
     if (!activeEventId) return;
     let cancelled = false;
-    supabase
-      .from("events")
-      .select("couple_names, invite_date_line")
-      .eq("id", activeEventId)
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (cancelled) return;
-        setInviteWording(
-          error || !data
-            ? { coupleNames: null, dateLine: null }
-            : { coupleNames: (data as any).couple_names ?? null, dateLine: (data as any).invite_date_line ?? null }
-        );
-      });
+    (async () => {
+      const base = "couple_names, invite_date_line";
+      let { data, error } = await supabase
+        .from("events")
+        .select(`${base}, details_message, details_item`)
+        .eq("id", activeEventId)
+        .maybeSingle();
+      let missing = false;
+      if (error && /does not exist|could not find|schema cache/i.test(error.message)) {
+        missing = true;
+        ({ data, error } = await supabase.from("events").select(base).eq("id", activeEventId).maybeSingle());
+      }
+      if (cancelled) return;
+      const row = (error ? null : data) as Record<string, string | null> | null;
+      setInviteWording({ coupleNames: row?.couple_names ?? null, dateLine: row?.invite_date_line ?? null });
+      setDetailsTemplate({ message: row?.details_message ?? null, item: row?.details_item ?? null, missing });
+    })();
     return () => {
       cancelled = true;
     };
@@ -2164,6 +2177,7 @@ export default function Home() {
       name: g.name,
       events: guestEvents(g, leafEvents),
       signOff: inviteWording.coupleNames,
+      template: detailsTemplate,
     });
     return message ? whatsappUrl(toWhatsAppDigits(g.contact), message) : null;
   }
@@ -4802,6 +4816,7 @@ export default function Home() {
               guests={guests}
               ceremonies={leafEvents}
               signOff={inviteWording.coupleNames}
+              template={detailsTemplate}
               onClose={() => setDetailsEvent(null)}
             />
             <Modal
@@ -7539,6 +7554,18 @@ export default function Home() {
                 here, and better than a bare file.
               </div>
             </div>
+
+            {activeEventId && (
+              <EventDetailsTemplateCard
+                eventId={activeEventId}
+                role={role}
+                saved={detailsTemplate}
+                guests={guests}
+                ceremonies={leafEvents}
+                signOff={inviteWording.coupleNames}
+                onSaved={(message, item) => setDetailsTemplate((t) => ({ ...t, message, item }))}
+              />
+            )}
           </div>
         )}
 

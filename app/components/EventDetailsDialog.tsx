@@ -15,7 +15,13 @@ import React, { useMemo, useState } from "react";
 import { Check, MapPin, MessageCircle, PhoneOff } from "lucide-react";
 import { btn, btnGhost } from "../../lib/ui";
 import { filterRows, toWhatsAppDigits, whatsappUrl } from "../../lib/format";
-import { eventDetailsMessage, guestEvents, formatEventDate, formatEventTime } from "../../lib/eventDetails";
+import {
+  eventDetailsMessage,
+  guestEvents,
+  formatEventDate,
+  formatEventTime,
+  type DetailsTemplate,
+} from "../../lib/eventDetails";
 import type { Guest, TimelineEvent } from "../../lib/types";
 import { Modal, SearchInput } from "./ui";
 
@@ -26,6 +32,7 @@ export default function EventDetailsDialog({
   guests,
   ceremonies,
   signOff,
+  template,
   onClose,
 }: {
   /** The ceremony whose guests are listed; null keeps the dialog closed. */
@@ -34,6 +41,8 @@ export default function EventDetailsDialog({
   /** Every invitable ceremony, for "all their ceremonies". */
   ceremonies: TimelineEvent[];
   signOff: string | null;
+  /** The family's wording from Invitation → Messages; blank boxes use the built-in one. */
+  template?: DetailsTemplate | null;
   onClose: () => void;
 }) {
   const [scope, setScope] = useState<Scope>("all");
@@ -55,7 +64,7 @@ export default function EventDetailsDialog({
   function messageFor(g: Guest): string | null {
     if (!ceremony) return null;
     const events = scope === "this" ? [ceremony] : guestEvents(g, ceremonies);
-    return eventDetailsMessage({ name: g.name, events, signOff });
+    return eventDetailsMessage({ name: g.name, events, signOff, template });
   }
 
   function send(g: Guest) {

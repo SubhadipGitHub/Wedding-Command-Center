@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   eventDetailsMessage,
   eventMapLink,
+  fillTemplate,
+  listNames,
   formatClock,
   formatEventDate,
   formatEventTime,
@@ -97,7 +99,7 @@ describe("eventDetailsMessage", () => {
     });
     expect(msg).toBe(
       [
-        "Hi Rina! 🙏 Here are the details for the ceremonies you're invited to:",
+        "Hi Rina! 🙏 Here are the details for Haldi and Reception:",
         "",
         "*Haldi*",
         "Date: Thursday, 10 December 2026",
@@ -118,7 +120,46 @@ describe("eventDetailsMessage", () => {
 
   it("names a single ceremony and drops a missing sign-off", () => {
     const msg = eventDetailsMessage({ name: "Arnab", events: [ev({ event_id: "biye", name: "Biye" })] });
-    expect(msg).toBe(["Hi Arnab! 🙏 Here are the details for the Biye:", "", "*Biye*", "", "We look forward to celebrating with you."].join("\n"));
+    expect(msg).toBe(["Hi Arnab! 🙏 Here are the details for Biye:", "", "*Biye*", "", "We look forward to celebrating with you."].join("\n"));
+  });
+
+  it("uses the family's own wording for the message and each ceremony", () => {
+    const msg = eventDetailsMessage({
+      name: "Rina",
+      signOff: "Subhadip & Sneha",
+      template: {
+        message: "Namaskar {{name}},\n\n{{events}}\n\nWith love, {{couple}}",
+        item: "{{event}} — {{date}}\nWhen: {{time}}\nNote: {{note}}",
+      },
+      events: [ev({ event_id: "biye", name: "Biye", event_date: "2026-12-11", guest_note: "Lagna at 9:12 PM" })],
+    });
+    expect(msg).toBe("Namaskar Rina,\n\nBiye — Friday, 11 December 2026\nNote: Lagna at 9:12 PM\n\nWith love, Subhadip & Sneha");
+  });
+
+  it("falls back to the built-in wording for a blank box", () => {
+    const own = eventDetailsMessage({ name: "Rina", events: [ev({ event_id: "biye", name: "Biye" })], template: { message: "  ", item: null } });
+    const builtIn = eventDetailsMessage({ name: "Rina", events: [ev({ event_id: "biye", name: "Biye" })] });
+    expect(own).toBe(builtIn);
+  });
+});
+
+describe("fillTemplate", () => {
+  it("drops a line whose placeholders are all empty, and keeps one with any filled", () => {
+    expect(fillTemplate("A: {{a}}\nB: {{b}}\n{{a}}{{c}}", { a: "", b: "2", c: "3" })).toBe("B: 2\n3");
+  });
+  it("leaves an unknown placeholder as typed", () => {
+    expect(fillTemplate("Hi {{nmae}}", { name: "Rina" })).toBe("Hi {{nmae}}");
+  });
+  it("collapses the blank lines a dropped line leaves behind", () => {
+    expect(fillTemplate("\nTop\n\n{{x}}\n\nEnd\n", { x: "" })).toBe("Top\n\nEnd");
+  });
+});
+
+describe("listNames", () => {
+  it("joins names the way a sentence would", () => {
+    expect(listNames(["Haldi"])).toBe("Haldi");
+    expect(listNames(["Haldi", "Biye"])).toBe("Haldi and Biye");
+    expect(listNames(["Haldi", "Sangeet", "Biye"])).toBe("Haldi, Sangeet and Biye");
   });
 
   it("doesn't repeat a venue name the address already starts with", () => {

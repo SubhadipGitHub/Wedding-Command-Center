@@ -2,10 +2,12 @@
 // every ceremony they're invited to, with its date, time, venue and a map
 // link they can tap.
 //
-// Written to the invitation-voice rules: one emoji, plain labels a
-// grandmother can read aloud ("Date:", "Venue:"), the map link on its own
-// line so WhatsApp makes it tappable, and every optional part — a time not
-// yet fixed, no dress code, no sign-off — dropping out cleanly.
+// The built-in wording follows the invitation-voice rules: one emoji, plain
+// labels a grandmother can read aloud ("Date:", "Venue:"), the map link on
+// its own line so WhatsApp makes it tappable, and every optional part — a
+// time not yet fixed, no dress code, no sign-off — dropping out cleanly. The
+// family can rewrite it (DEFAULT_DETAILS_* below); a rewrite gets the same
+// dropping-out, line by line, from fillTemplate.
 //
 // Dates and times are assembled from their parts rather than one locale
 // call, whose punctuation varies between ICU builds: this text goes out in a
@@ -20,7 +22,78 @@ export type EventDetailsFields = Pick<
   TimelineEvent,
   "event_id" | "name" | "event_date" | "start_time" | "end_time" | "venue_name" | "venue_address" | "venue_map_url" | "dress_code"
 > &
-  Partial<Pick<TimelineEvent, "sort_order">>;
+  Partial<Pick<TimelineEvent, "sort_order" | "guest_note">>;
+
+// ---- the wording, which the family can rewrite (Invitation → Messages,
+// stored on events.details_message / details_item, migration 20261023).
+// These defaults are what a wedding that never touches it sends.
+
+export const DEFAULT_DETAILS_MESSAGE = [
+  "Hi {{name}}! 🙏 Here are the details for {{ceremonies}}:",
+  "",
+  "{{events}}",
+  "",
+  "We look forward to celebrating with you.",
+  "— {{couple}}",
+].join("\n");
+
+export const DEFAULT_DETAILS_ITEM = [
+  "*{{event}}*",
+  "Date: {{date}}",
+  "Time: {{time}}",
+  "Venue: {{venue}}",
+  "Map: {{map}}",
+  "Dress code: {{dress_code}}",
+].join("\n");
+
+/** What each box understands, for the editor's help text. */
+export const DETAILS_MESSAGE_PLACEHOLDERS: { key: string; help: string }[] = [
+  { key: "name", help: "the guest's name" },
+  { key: "ceremonies", help: "their ceremonies by name — “Haldi, Sangeet and Reception”" },
+  { key: "events", help: "every ceremony's block, written with the box below" },
+  { key: "couple", help: "the couple's names from the Invitation tab" },
+];
+
+export const DETAILS_ITEM_PLACEHOLDERS: { key: string; help: string }[] = [
+  { key: "event", help: "the ceremony's name" },
+  { key: "date", help: "Thursday, 10 December 2026" },
+  { key: "time", help: "6:30 PM – 10:00 PM" },
+  { key: "venue", help: "venue name and address" },
+  { key: "map", help: "the map link" },
+  { key: "dress_code", help: "the dress code" },
+  { key: "note", help: "the ceremony's note to guests" },
+];
+
+export type DetailsTemplate = { message?: string | null; item?: string | null };
+
+/**
+ * Fills `{{placeholders}}` from `vars`. A line whose placeholders all come
+ * out empty is dropped — so "Time: {{time}}" disappears for a ceremony with
+ * no time yet instead of going out as a bare "Time:". A placeholder `vars`
+ * doesn't know (a typo) is left exactly as typed, so the preview shows it.
+ * Runs of blank lines left behind collapse to one.
+ */
+export function fillTemplate(body: string, vars: Record<string, string>): string {
+  const known = (key: string) => Object.prototype.hasOwnProperty.call(vars, key);
+  const out: string[] = [];
+  for (const line of body.replace(/\r\n?/g, "\n").split("\n")) {
+    const keys = [...line.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]!).filter(known);
+    if (keys.length > 0 && keys.every((k) => !vars[k]!.trim())) continue;
+    out.push(line.replace(/\{\{\s*(\w+)\s*\}\}/g, (whole, k: string) => (known(k) ? vars[k]! : whole)));
+  }
+  return out
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/^(\s*\n)+/, "")
+    .replace(/(\n\s*)+$/, "");
+}
+
+/** "Haldi", "Haldi and Reception", "Haldi, Sangeet and Reception". */
+export function listNames(names: string[]): string {
+  const n = names.map((s) => s.trim()).filter(Boolean);
+  if (n.length <= 1) return n[0] || "";
+  return `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
+}
 
 /** "Thursday, 10 December 2026" for a `YYYY-MM-DD` ceremony date. */
 export function formatEventDate(isoDate: string): string {
@@ -83,41 +156,46 @@ export function guestEvents<E extends EventDetailsFields>(g: Pick<Guest, "events
   return events.filter((e) => invited.has(e.event_id)).sort(compareByWhen);
 }
 
-/** One ceremony's block: bold name, then whichever of its details are known. */
-export function eventDetailsBlock(ev: EventDetailsFields): string[] {
-  const lines = [`*${ev.name.trim()}*`];
-  if (ev.event_date) lines.push(`Date: ${formatEventDate(ev.event_date)}`);
-  const time = formatEventTime(ev.start_time, ev.end_time);
-  if (time) lines.push(`Time: ${time}`);
-  const venue = [ev.venue_name?.trim(), ev.venue_address?.trim()].filter(Boolean);
+/** What one ceremony's placeholders fill in with; empty where it isn't known. */
+export function eventDetailsVars(ev: EventDetailsFields): Record<string, string> {
+  const venue = [ev.venue_name?.trim(), ev.venue_address?.trim()].filter(Boolean) as string[];
   // An address that already starts with the hall's name shouldn't say it twice.
   if (venue.length === 2 && venue[1]!.toLowerCase().startsWith(venue[0]!.toLowerCase())) venue.shift();
-  if (venue.length) lines.push(`Venue: ${venue.join(", ")}`);
-  const map = eventMapLink(ev);
-  if (map) lines.push(`Map: ${map}`);
-  if (ev.dress_code?.trim()) lines.push(`Dress code: ${ev.dress_code.trim()}`);
-  return lines;
+  return {
+    event: ev.name.trim(),
+    date: ev.event_date ? formatEventDate(ev.event_date) : "",
+    time: formatEventTime(ev.start_time, ev.end_time) || "",
+    venue: venue.join(", "),
+    map: eventMapLink(ev) || "",
+    dress_code: ev.dress_code?.trim() || "",
+    note: ev.guest_note?.trim() || "",
+  };
+}
+
+/** One ceremony's block, written with the family's template or the built-in one. */
+export function eventDetailsBlock(ev: EventDetailsFields, itemTemplate?: string | null): string {
+  return fillTemplate(itemTemplate?.trim() ? itemTemplate : DEFAULT_DETAILS_ITEM, eventDetailsVars(ev));
 }
 
 /**
  * The whole message. Null when there's nothing to send — a guest invited to
- * no ceremony gets no message rather than an empty greeting.
+ * no ceremony gets no message rather than an empty greeting. A blank
+ * template box means the built-in wording for that box.
  */
 export function eventDetailsMessage(opts: {
   name: string;
   events: EventDetailsFields[];
   /** "Subhadip & Sneha". */
   signOff?: string | null;
+  template?: DetailsTemplate | null;
 }): string | null {
   if (opts.events.length === 0) return null;
   const events = [...opts.events].sort(compareByWhen);
-  const intro =
-    events.length === 1
-      ? `Here are the details for the ${events[0]!.name.trim()}:`
-      : "Here are the details for the ceremonies you're invited to:";
-  const lines = [`Hi ${opts.name.trim()}! 🙏 ${intro}`];
-  for (const ev of events) lines.push("", ...eventDetailsBlock(ev));
-  lines.push("", "We look forward to celebrating with you.");
-  if (opts.signOff?.trim()) lines.push(`— ${opts.signOff.trim()}`);
-  return lines.join("\n");
+  const message = opts.template?.message?.trim() ? opts.template.message : DEFAULT_DETAILS_MESSAGE;
+  return fillTemplate(message, {
+    name: opts.name.trim(),
+    ceremonies: listNames(events.map((e) => e.name)),
+    events: events.map((ev) => eventDetailsBlock(ev, opts.template?.item)).join("\n\n"),
+    couple: opts.signOff?.trim() || "",
+  });
 }
