@@ -72,6 +72,7 @@ Two things the server tells us that the app surfaces:
 - `app/components/ArrivalsPanel.tsx` — Rooms → Arrivals by hotel: each hotel's count, whether it has seen the latest list, and its link (see "Hotel arrivals")
 - `app/components/ReminderQueue.tsx` — Guests → Actions → Chase replies: everyone awaiting a reply, sorted into who can be reminded now and who can't, one WhatsApp Send each (see "Chasing replies")
 - `app/components/EventDetailsDialog.tsx`, `lib/eventDetails.ts` — Events → a ceremony's **Send**: its invited guests, one WhatsApp Send each with the date, time, venue and map link written out (see "Sending a ceremony's details")
+- `app/components/EventDetailsTemplateCard.tsx` — Invitation → Messages → Event details message: the family's own wording for that message, with a live preview
 - `app/components/ExpensesPanel.tsx`, `FilesPanel.tsx`, `AttachmentsPanel.tsx`, `AttachmentPreview.tsx`: Vendors → Miscellaneous expenses and All files, a record's files with drag-and-drop upload, and the in-app preview (photos, PDF, Excel via SheetJS loaded on demand, CSV). See "Expenses and files"
 - `app/components/BookingVariations.tsx`: the booking form's per-night rooms and per-room sizes
 - `app/components/TasksTab.tsx`, `MyDay.tsx`, `RitualWizard.tsx`: the Tasks tab, the role-aware *Your day* panel on the Overview, and *Set up rituals* (with the shared `TraditionPicker`). See "Rituals, tasks and automation"
@@ -138,6 +139,7 @@ Three rules are built into all of them. Check the branch isn't behind `origin/ma
 - `timeline_events` is one row per ceremony, keyed by the same slug stored in `guests.events_invited`. Alongside the venue/date/dress-code detail it carries `hero_image_url` — a link to a hosted photo that becomes the banner for that ceremony on the guest's RSVP page. Leave it blank and the page draws its own illustration for the ceremony instead.
 - A `room_assignments` row puts one occupant in one numbered room (`slot_number`) of a booking, for the whole stay (`assignment_date` null) or one night. The occupant is a **party** (`party_id`, with `headcount` beds), a **guest** on their own (`guest_id`), or a hold for the **bride or groom** (`reserved_for`, one bed). Several rows may share a room on the same night as long as their beds fit `room_capacity` — see "Rooms by night". `guests.party_id` is what ties a person to their party's rooms. (An older per-guest path sets `room_assignments.guest_id` with no room number; it is still honoured.) `hotels.location` is free text — either an address or a pasted map link — and both the admin and the guest page turn it into a Maps URL at render time. `hotels.lat`/`lng` (both or neither) are where its pin goes on Rooms → Map; they are set by hand, never geocoded.
 - Transport adds `authorized_locations` (geofenced pickup/drop-off points), `fleet_vehicles` (a hired car and what it costs), `drivers` (including `photo_url`, the driver's own photograph — see "The driver's photo"), `driver_shifts` (one driver's hours on one day), `driver_locations` (one row per driver, upserted), `driver_sessions`, `rides`, `ride_guests` (a guest on a ride, and their PIN) and `ride_route_points` (the breadcrumb trail). All nine carry `event_id` and sit behind the same per-role policies as everything else. `events` also carries `transport_window_start` / `transport_window_end` / `transport_buffer_days`, which decide the dates a guest may book within.
+- `events.details_message` and `events.details_item` (migration 20261023) hold the family's own wording for the "where and when" WhatsApp message; null means the built-in wording (see "Sending a ceremony's details")
 - `room_blocks_archived_20260901` is a leftover archive table from an earlier per-date booking model — safe to drop once the range-booking model has been in use a while
 
 ## The Overview
@@ -1109,11 +1111,31 @@ the pasted map link if there is one, otherwise a Google Maps search for the venu
 venue name on its own isn't searched, since "Dutta Bari" alone could land anywhere. Dates and times are
 put together from their parts, not one locale call, so the text is the same from every phone.
 
-The wording follows the invitation-voice rules — one emoji, plain labels a grandparent can read aloud,
-signed with the couple's names from the **Invitation** tab. A slug in `events_invited` with no ceremony
-behind it is skipped, family-only ceremonies are included for the guests invited to them, and a guest
-with no usable number gets WhatsApp's contact picker with the message filled in. Sending is a read, so a
-viewer can use both.
+The built-in wording follows the invitation-voice rules — one emoji, plain labels a grandparent can read
+aloud, signed with the couple's names from the **Invitation** tab. A slug in `events_invited` with no
+ceremony behind it is skipped, family-only ceremonies are included for the guests invited to them, and a
+guest with no usable number gets WhatsApp's contact picker with the message filled in. Sending is a read,
+so a viewer can use both.
+
+**Writing your own wording.** **Invitation → Messages → Event details message** has two boxes, because
+part of the message repeats:
+
+| Box | Placeholders |
+| --- | --- |
+| **The message** — greeting and sign-off | `{{name}}`, `{{ceremonies}}` (*Haldi, Sangeet and Reception*), `{{events}}` (where the ceremonies go), `{{couple}}` |
+| **Each ceremony** — written once per ceremony | `{{event}}`, `{{date}}`, `{{time}}`, `{{venue}}`, `{{map}}`, `{{dress_code}}`, `{{note}}` (the ceremony's note to guests) |
+
+Clicking a placeholder puts it at the cursor, and the preview beside the boxes is the real message for a
+guest on the list. One rule makes a template safe for ceremonies that aren't fully filled in: **a line
+whose placeholders all come out empty is left out**, so `Time: {{time}}` disappears for a ceremony with
+no time yet rather than going out as a bare *Time:*. A placeholder the app doesn't know (a typo) is left
+as typed, so it shows up in the preview.
+
+The wording lives on the wedding's own row (`events.details_message`, `events.details_item`, migration
+`20261023`), so the whole family sends the same thing, and — like the rest of the invitation's wording —
+only the owner and admins can change it. A box saved as the built-in wording, or left empty, is stored as
+`null` and keeps following the app's default; **Use the built-in wording** puts both back. On a database
+without the migration the card says so and the built-in wording goes out.
 
 **Guest links use the real site.** The link in an invitation or reminder is built from
 `NEXT_PUBLIC_SITE_URL` when it's set, like the driver links already were. It used to be whatever address
@@ -1254,6 +1276,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261020_updated_at.sql` | 2026-11-30 |
 | `20261021_ritual_dedupe.sql` | 2026-11-30 |
 | `20261022_place_delete_cascades_rides.sql` | 2026-11-30 |
+| `20261023_event_details_message.sql` | 2026-12-01 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
