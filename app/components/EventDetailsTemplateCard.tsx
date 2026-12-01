@@ -28,6 +28,7 @@ import {
   eventDetailsMessage,
   guestEvents,
   type EventDetailsFields,
+  type GuestStay,
 } from "../../lib/eventDetails";
 import type { Guest, TimelineEvent } from "../../lib/types";
 import { SectionHeader } from "./ui";
@@ -49,6 +50,14 @@ const SAMPLE_CEREMONY: EventDetailsFields = {
   guest_note: null,
 };
 
+const SAMPLE_STAY: GuestStay = {
+  hotel: "Hotel Elgin",
+  location: "Park Street, Kolkata",
+  rooms: ["204"],
+  firstNight: "2026-12-10",
+  lastNight: "2026-12-12",
+};
+
 export default function EventDetailsTemplateCard({
   eventId,
   role,
@@ -56,6 +65,7 @@ export default function EventDetailsTemplateCard({
   guests,
   ceremonies,
   signOff,
+  staysFor,
   onSaved,
 }: {
   eventId: string;
@@ -65,6 +75,8 @@ export default function EventDetailsTemplateCard({
   guests: Guest[];
   ceremonies: TimelineEvent[];
   signOff: string | null;
+  /** Where a guest is staying (lib/eventDetails guestStays). */
+  staysFor?: (g: Guest) => GuestStay[];
   onSaved: (message: string | null, item: string | null) => void;
 }) {
   const editable = canAdmin(role) && !saved.missing;
@@ -89,15 +101,18 @@ export default function EventDetailsTemplateCard({
   const dirty = nextMessage !== (saved.message?.trim() || null) || nextItem !== (saved.item?.trim() || null);
   const isBuiltIn = message.trim() === DEFAULT_DETAILS_MESSAGE && item.trim() === DEFAULT_DETAILS_ITEM;
 
-  // Preview with a real guest who's invited somewhere, else a sample.
+  // Preview with a real guest who's invited somewhere — one with a room if
+  // there is one, so the stay section shows — else a sample with a room.
   const preview = useMemo(() => {
-    const g = guests.find((x) => guestEvents(x, ceremonies).length > 0);
+    const invited = guests.filter((x) => guestEvents(x, ceremonies).length > 0);
+    const g = invited.find((x) => (staysFor?.(x) || []).length > 0) || invited[0];
     const events: EventDetailsFields[] = g ? guestEvents(g, ceremonies) : ceremonies.length ? ceremonies.slice(0, 2) : [SAMPLE_CEREMONY];
+    const stays = g ? staysFor?.(g) || [] : [SAMPLE_STAY];
     return {
       name: g?.name || "Arnab",
-      text: eventDetailsMessage({ name: g?.name || "Arnab", events, signOff, template: { message, item } }) || "",
+      text: eventDetailsMessage({ name: g?.name || "Arnab", events, signOff, template: { message, item }, stays }) || "",
     };
-  }, [guests, ceremonies, signOff, message, item]);
+  }, [guests, ceremonies, signOff, message, item, staysFor]);
 
   // Puts a placeholder where the cursor is, or at the end.
   function insert(which: "message" | "item", key: string) {
@@ -166,7 +181,7 @@ export default function EventDetailsTemplateCard({
       <SectionHeader
         icon={MapPin}
         title="Event details message"
-        help="What Events → Send and the guest row's “Send event details on WhatsApp” open: the date, time, venue and map link of each ceremony the guest is invited to."
+        help="What Events → Send and the guest row's “Send event details on WhatsApp” open: the date, time, venue and map link of each ceremony the guest is invited to, and where they're staying if they have a room."
       />
 
       {saved.missing ? (
@@ -215,6 +230,10 @@ export default function EventDetailsTemplateCard({
               Written once for every ceremony and placed where <code>{"{{events}}"}</code> sits above, earliest first. A line
               whose placeholders are all empty is left out — “Time: {"{{time}}"}” disappears for a ceremony with no time yet.
               Use <code>*bold*</code> for WhatsApp bold.
+            </div>
+            <div style={hint}>
+              A guest with a room also gets their hotel, room, check-in and check-out where <code>{"{{stay}}"}</code>{" "}
+              sits — or straight after the ceremonies if the message doesn&apos;t mention it.
             </div>
           </div>
         </div>

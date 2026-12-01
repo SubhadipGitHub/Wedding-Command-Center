@@ -30,6 +30,10 @@ export type InvitationRow = {
   max_party?: number | null;
   stay_from?: string | null;
   stay_to?: string | null;
+  // Migration 20261024: the locked invitation's line for a guest who
+  // declined. Only ever filled in for that guest; false/null for everyone else.
+  declined_note_on?: boolean | null;
+  declined_note?: string | null;
 };
 
 export type GalleryRow = {

@@ -140,6 +140,7 @@ Three rules are built into all of them. Check the branch isn't behind `origin/ma
 - A `room_assignments` row puts one occupant in one numbered room (`slot_number`) of a booking, for the whole stay (`assignment_date` null) or one night. The occupant is a **party** (`party_id`, with `headcount` beds), a **guest** on their own (`guest_id`), or a hold for the **bride or groom** (`reserved_for`, one bed). Several rows may share a room on the same night as long as their beds fit `room_capacity` — see "Rooms by night". `guests.party_id` is what ties a person to their party's rooms. (An older per-guest path sets `room_assignments.guest_id` with no room number; it is still honoured.) `hotels.location` is free text — either an address or a pasted map link — and both the admin and the guest page turn it into a Maps URL at render time. `hotels.lat`/`lng` (both or neither) are where its pin goes on Rooms → Map; they are set by hand, never geocoded.
 - Transport adds `authorized_locations` (geofenced pickup/drop-off points), `fleet_vehicles` (a hired car and what it costs), `drivers` (including `photo_url`, the driver's own photograph — see "The driver's photo"), `driver_shifts` (one driver's hours on one day), `driver_locations` (one row per driver, upserted), `driver_sessions`, `rides`, `ride_guests` (a guest on a ride, and their PIN) and `ride_route_points` (the breadcrumb trail). All nine carry `event_id` and sit behind the same per-role policies as everything else. `events` also carries `transport_window_start` / `transport_window_end` / `transport_buffer_days`, which decide the dates a guest may book within.
 - `events.details_message` and `events.details_item` (migration 20261023) hold the family's own wording for the "where and when" WhatsApp message; null means the built-in wording (see "Sending a ceremony's details")
+- `events.declined_note_enabled` and `events.declined_note` (migration 20261024) are the line a guest who declined sees on the locked invitation; null wording means the built-in line. `rsvp_invitation` returns them only to that guest
 - `room_blocks_archived_20260901` is a leftover archive table from an earlier per-date booking model — safe to drop once the range-booking model has been in use a while
 
 ## The Overview
@@ -1003,7 +1004,7 @@ The settings for all of this live under **Invitation → What guests can do** (`
 - the cab switch (the same one as on Events)
 - a one-line cab note
 
-**Closing replies is enforced in the database.** With the switch off, `rsvp_submit` refuses every reply, and the guest page shows what the guest told you plus who to call, with no form. The *reply by* date is only a reminder, and the switch is the one gate. A database without `20261004_invitation_callouts.sql` shows the page exactly as before, minus the call tile. The list of contacts is `events.invite_contacts` from `20261005_invitation_contacts.sql`, which filled it once from 20261004's single contact and cab-desk number. Those older columns are no longer read.
+**Closing replies locks every guest page, and the database enforces it.** With the switch off, `rsvp_submit` refuses every reply, and the guest page becomes a details page with nothing about replying on it: no form, no summary of their answer, no *Replies have closed* note, and no reply section in the Call sheet. Everyone invited sees their ceremonies (date, time, venue, map), whatever they answered. A guest who is coming also gets their room and the *Travel & cab* pane. That includes a guest the family marked as coming without a reply from the link. The Call button stays for anyone whose plans have changed. A guest who declined also gets one line above their ceremonies, so the venues and times don't read as if they're still expected. By default it says *We're sorry you can't make it, and we'll miss you. These details are here in case your plans change — if they do, just give us a call.* The family can switch the line off or write their own (up to 300 characters) under **A note for guests who declined** (`20261024_declined_guest_note.sql`). `rsvp_invitation` fills the setting in only for a guest whose status is *declined*, so it never reaches anyone else's page. A database without the migration shows the built-in line. The *reply by* date is only a reminder, and the switch is the one gate. A database without `20261004_invitation_callouts.sql` shows the page exactly as before, minus the call tile. The list of contacts is `events.invite_contacts` from `20261005_invitation_contacts.sql`, which filled it once from 20261004's single contact and cab-desk number. Those older columns are no longer read.
 
 **The headcount ceiling and the room dates are enforced in the database too** (`20261006_invitation_reply_limits.sql`). `rsvp_submit` caps the headcount at the wedding's own limit. It refuses a room whose departure is before its arrival, or whose dates fall outside the window. The page says the same things under the fields first, through one rule in `lib/stay.ts`. On the way in, the migration set each wedding's window from its own ceremonies: two days before the first to three days after the last. For a 10–13 December wedding that's 8–16 December, which is what the page had in code before.
 
@@ -1111,6 +1112,14 @@ the pasted map link if there is one, otherwise a Google Maps search for the venu
 venue name on its own isn't searched, since "Dutta Bari" alone could land anywhere. Dates and times are
 put together from their parts, not one locale call, so the text is the same from every phone.
 
+A guest the family has given a room also gets **Where you're staying** after the ceremonies (in both
+the *all* and *only this one* sends): *Hotel* (name and location), *Room* (its label, else its number),
+*Check-in*, *Check-out* — the morning after the last night — and *Map*, the hotel's location as a link
+or a Google Maps search. It reads the same rows as the guest's RSVP page (`rsvp_room`): their own rooms
+and their party's, never a bride/groom hold. Rooms at one hotel over consecutive nights are one stay,
+so a party spread over two rooms, or placed night by night, gets one check-in and one check-out. A guest
+with no room yet gets no stay section.
+
 The built-in wording follows the invitation-voice rules — one emoji, plain labels a grandparent can read
 aloud, signed with the couple's names from the **Invitation** tab. A slug in `events_invited` with no
 ceremony behind it is skipped, family-only ceremonies are included for the guests invited to them, and a
@@ -1122,7 +1131,7 @@ part of the message repeats:
 
 | Box | Placeholders |
 | --- | --- |
-| **The message** — greeting and sign-off | `{{name}}`, `{{ceremonies}}` (*Haldi, Sangeet and Reception*), `{{events}}` (where the ceremonies go), `{{couple}}` |
+| **The message** — greeting and sign-off | `{{name}}`, `{{ceremonies}}` (*Haldi, Sangeet and Reception*), `{{events}}` (where the ceremonies go), `{{stay}}` (their hotel and dates; added straight after `{{events}}` if the wording doesn't mention it), `{{couple}}` |
 | **Each ceremony** — written once per ceremony | `{{event}}`, `{{date}}`, `{{time}}`, `{{venue}}`, `{{map}}`, `{{dress_code}}`, `{{note}}` (the ceremony's note to guests) |
 
 Clicking a placeholder puts it at the cursor, and the preview beside the boxes is the real message for a
@@ -1277,6 +1286,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261021_ritual_dedupe.sql` | 2026-11-30 |
 | `20261022_place_delete_cascades_rides.sql` | 2026-11-30 |
 | `20261023_event_details_message.sql` | 2026-12-01 |
+| `20261024_declined_guest_note.sql` | 2026-12-01 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 

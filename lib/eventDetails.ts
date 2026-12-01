@@ -13,10 +13,16 @@
 // call, whose punctuation varies between ICU builds: this text goes out in a
 // message, so it should read the same from every phone the deck runs on.
 //
+// A guest the family has given a room also gets where they're staying —
+// hotel, room, check-in and check-out, and a map link — after the
+// ceremonies ({{stay}}). A guest with no room gets no stay section at all.
+//
 // Pure functions: no React, no network.
 
-import type { Guest, TimelineEvent } from "./types";
+import type { Assignment, Guest, Hotel, RoomBooking, TimelineEvent } from "./types";
 import { mapsUrl } from "./format";
+import { addDaysISO } from "./dates";
+import { nightsHeld } from "./rooms";
 
 export type EventDetailsFields = Pick<
   TimelineEvent,
@@ -32,6 +38,8 @@ export const DEFAULT_DETAILS_MESSAGE = [
   "Hi {{name}}! 🙏 Here are the details for {{ceremonies}}:",
   "",
   "{{events}}",
+  "",
+  "{{stay}}",
   "",
   "We look forward to celebrating with you.",
   "— {{couple}}",
@@ -51,6 +59,7 @@ export const DETAILS_MESSAGE_PLACEHOLDERS: { key: string; help: string }[] = [
   { key: "name", help: "the guest's name" },
   { key: "ceremonies", help: "their ceremonies by name — “Haldi, Sangeet and Reception”" },
   { key: "events", help: "every ceremony's block, written with the box below" },
+  { key: "stay", help: "their hotel, room and dates — left out for a guest with no room yet" },
   { key: "couple", help: "the couple's names from the Invitation tab" },
 ];
 
@@ -177,6 +186,122 @@ export function eventDetailsBlock(ev: EventDetailsFields, itemTemplate?: string 
   return fillTemplate(itemTemplate?.trim() ? itemTemplate : DEFAULT_DETAILS_ITEM, eventDetailsVars(ev));
 }
 
+// ---- where the guest is staying ------------------------------------------
+
+/** One run of consecutive nights at one hotel. Nights are YYYY-MM-DD. */
+export type GuestStay = {
+  hotel: string;
+  location: string | null;
+  /** "204", "2" — a room's label, else its number. */
+  rooms: string[];
+  firstNight: string;
+  lastNight: string;
+};
+
+/**
+ * Where the family has put this guest: rows for the guest themselves or for
+ * their party (the same rows rsvp_room shows on their RSVP page). Rooms at
+ * one hotel over consecutive nights are one stay — a party spread over two
+ * rooms, or written night by night, reads as one check-in and one check-out.
+ * Holds for the bride and groom are nobody's stay.
+ */
+export function guestStays(
+  g: Pick<Guest, "id" | "party_id">,
+  assignments: Assignment[],
+  bookings: RoomBooking[],
+  hotels: Pick<Hotel, "id" | "name" | "location">[]
+): GuestStay[] {
+  const bookingById = new Map(bookings.map((b) => [b.id, b]));
+  const hotelById = new Map(hotels.map((h) => [h.id, h]));
+  // hotel id -> night -> room names
+  const byHotel = new Map<string, Map<string, Set<string>>>();
+  for (const a of assignments) {
+    if (a.reserved_for) continue;
+    if (a.guest_id !== g.id && !(g.party_id && a.party_id === g.party_id)) continue;
+    const b = bookingById.get(a.room_booking_id);
+    if (!b) continue;
+    const room = a.room_label?.trim() || (a.slot_number != null ? String(a.slot_number) : "");
+    const nights = byHotel.get(b.hotel_id) || new Map<string, Set<string>>();
+    byHotel.set(b.hotel_id, nights);
+    for (const n of nightsHeld(a, b)) {
+      const rooms = nights.get(n) || new Set<string>();
+      if (room) rooms.add(room);
+      nights.set(n, rooms);
+    }
+  }
+
+  const out: GuestStay[] = [];
+  byHotel.forEach((nights, hotelId) => {
+    const hotel = hotelById.get(hotelId);
+    let run: string[] = [];
+    const flush = () => {
+      if (run.length === 0) return;
+      const rooms = new Set<string>();
+      run.forEach((n) => nights.get(n)!.forEach((r) => rooms.add(r)));
+      out.push({
+        hotel: hotel?.name?.trim() || "",
+        location: hotel?.location?.trim() || null,
+        rooms: [...rooms].sort((x, y) => x.localeCompare(y, undefined, { numeric: true })),
+        firstNight: run[0]!,
+        lastNight: run[run.length - 1]!,
+      });
+      run = [];
+    };
+    [...nights.keys()].sort().forEach((n) => {
+      if (run.length > 0 && addDaysISO(run[run.length - 1]!, 1) !== n) flush();
+      run.push(n);
+    });
+    flush();
+  });
+  return out.sort((a, b) => a.firstNight.localeCompare(b.firstNight) || a.hotel.localeCompare(b.hotel));
+}
+
+/**
+ * The stay section of the message, or "" when there's no room. Check-out is
+ * the morning after the last night, which is the date a guest plans around.
+ */
+export function stayBlock(stays: GuestStay[]): string {
+  if (stays.length === 0) return "";
+  const blocks = stays.map((s) => {
+    const isLink = !!s.location && /^https?:\/\//i.test(s.location);
+    const address = isLink ? null : s.location;
+    const hotel = [s.hotel, address].filter(Boolean) as string[];
+    if (hotel.length === 2 && hotel[1]!.toLowerCase().startsWith(hotel[0]!.toLowerCase())) hotel.shift();
+    const map = eventMapLink({ venue_name: s.hotel, venue_address: address, venue_map_url: isLink ? s.location : null });
+    return fillTemplate(
+      [
+        "Hotel: {{hotel}}",
+        `${s.rooms.length > 1 ? "Rooms" : "Room"}: {{rooms}}`,
+        "Check-in: {{in}}",
+        "Check-out: {{out}}",
+        "Map: {{map}}",
+      ].join("\n"),
+      {
+        hotel: hotel.join(", "),
+        rooms: listNames(s.rooms),
+        in: formatEventDate(s.firstNight),
+        out: formatEventDate(addDaysISO(s.lastNight, 1)),
+        map: map || "",
+      }
+    );
+  });
+  return ["*Where you're staying*", blocks.join("\n\n")].join("\n");
+}
+
+/**
+ * Wording saved before {{stay}} existed doesn't mention it. Rather than leave
+ * those guests without their room, the stay goes straight after the
+ * ceremonies — or at the end, if the wording has no {{events}} either.
+ */
+function withStayPlaceholder(message: string): string {
+  if (/\{\{\s*stay\s*\}\}/.test(message)) return message;
+  const lines = message.replace(/\r\n?/g, "\n").split("\n");
+  const at = lines.findIndex((l) => /\{\{\s*events\s*\}\}/.test(l));
+  if (at < 0) return `${message}\n\n{{stay}}`;
+  lines.splice(at + 1, 0, "", "{{stay}}");
+  return lines.join("\n");
+}
+
 /**
  * The whole message. Null when there's nothing to send — a guest invited to
  * no ceremony gets no message rather than an empty greeting. A blank
@@ -188,14 +313,17 @@ export function eventDetailsMessage(opts: {
   /** "Subhadip & Sneha". */
   signOff?: string | null;
   template?: DetailsTemplate | null;
+  /** Where they're staying (guestStays); none or empty leaves the section out. */
+  stays?: GuestStay[] | null;
 }): string | null {
   if (opts.events.length === 0) return null;
   const events = [...opts.events].sort(compareByWhen);
   const message = opts.template?.message?.trim() ? opts.template.message : DEFAULT_DETAILS_MESSAGE;
-  return fillTemplate(message, {
+  return fillTemplate(withStayPlaceholder(message), {
     name: opts.name.trim(),
     ceremonies: listNames(events.map((e) => e.name)),
     events: events.map((ev) => eventDetailsBlock(ev, opts.template?.item)).join("\n\n"),
+    stay: stayBlock(opts.stays || []),
     couple: opts.signOff?.trim() || "",
   });
 }

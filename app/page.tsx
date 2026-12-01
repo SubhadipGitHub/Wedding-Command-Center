@@ -85,7 +85,7 @@ import {
   type OccupantRef,
 } from "../lib/rooms";
 import { describeReminders, reminderMessage, reminderState } from "../lib/reminders";
-import { eventDetailsMessage, guestEvents } from "../lib/eventDetails";
+import { eventDetailsMessage, guestEvents, guestStays } from "../lib/eventDetails";
 import {
   NotificationBell,
   useAudioUnlock,
@@ -2169,15 +2169,24 @@ export default function Home() {
     setGuests((prev) => prev.map((x) => (x.id === g.id ? { ...x, ...change } : x)));
   }
 
+  // Where a guest is staying, for the event details message: their own rooms
+  // and their party's, grouped by hotel and run of nights.
+  const staysFor = useMemo(
+    () => (g: Guest) => guestStays(g, assignments, bookings, hotels),
+    [assignments, bookings, hotels]
+  );
+
   // Date, time, venue and map link for every ceremony this guest is invited
-  // to, in one message (lib/eventDetails). Null when they're invited to none.
-  // A missing number still opens WhatsApp, on its contact picker.
+  // to, plus their stay if they have a room, in one message
+  // (lib/eventDetails). Null when they're invited to none. A missing number
+  // still opens WhatsApp, on its contact picker.
   function eventDetailsWhatsAppUrl(g: Guest): string | null {
     const message = eventDetailsMessage({
       name: g.name,
       events: guestEvents(g, leafEvents),
       signOff: inviteWording.coupleNames,
       template: detailsTemplate,
+      stays: staysFor(g),
     });
     return message ? whatsappUrl(toWhatsAppDigits(g.contact), message) : null;
   }
@@ -4817,6 +4826,7 @@ export default function Home() {
               ceremonies={leafEvents}
               signOff={inviteWording.coupleNames}
               template={detailsTemplate}
+              staysFor={staysFor}
               onClose={() => setDetailsEvent(null)}
             />
             <Modal
@@ -7563,6 +7573,7 @@ export default function Home() {
                 guests={guests}
                 ceremonies={leafEvents}
                 signOff={inviteWording.coupleNames}
+                staysFor={staysFor}
                 onSaved={(message, item) => setDetailsTemplate((t) => ({ ...t, message, item }))}
               />
             )}

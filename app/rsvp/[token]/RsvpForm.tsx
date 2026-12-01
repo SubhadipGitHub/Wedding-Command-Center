@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
-import { CheckCircle2, AlertCircle, Pencil, RefreshCw, Users, Utensils, Car, Phone } from "lucide-react";
+import { CheckCircle2, AlertCircle, Pencil, RefreshCw, Users, Utensils, Car } from "lucide-react";
 import ThemeToggle from "../../ThemeToggle";
 import CategoryArt from "./CategoryArt";
 import TravelTab from "./TravelTab";
@@ -38,6 +38,7 @@ import {
 import { formatLongDate, PLATE_OPTIONS } from "../../../lib/format";
 import { stayDateErrors, stayWindowLine } from "../../../lib/stay";
 import { useOnline } from "../../../lib/useOnline";
+import { DEFAULT_DECLINED_NOTE } from "../../../lib/types";
 import { slowAfter, withTimeout } from "../../../lib/request";
 import { OfflineBanner, SlowHint, FieldError } from "../../components/StateViews";
 
@@ -931,8 +932,13 @@ export default function RsvpForm({ token }: { token: string }) {
 
   // ---- the call-outs under the hero ----------------------------------------
   const inSummary = replied && !editing;
+  // Replies switched off (Invitation → call-outs → Accepting replies) locks the
+  // page: no form, no summary of what they said, just the details of the days
+  // — their ceremonies, and for a guest who's coming, their room and cab. A
+  // guest the family marked as coming by phone counts too, link reply or not.
+  const locked = !rsvpOpen;
   const replyState: ReplyState = !rsvpOpen && !replied ? "closed" : !replied ? "todo" : coming ? "coming" : "declined";
-  const cabAvailable = inSummary && coming && showTravelPane;
+  const cabAvailable = (locked || inSummary) && coming && showTravelPane;
   const onTravel = cabAvailable && pane === "travel";
   const aboutCabs = onTravel && cabContacts.length > 0;
   const callContacts = aboutCabs ? cabContacts : contacts;
@@ -969,7 +975,7 @@ export default function RsvpForm({ token }: { token: string }) {
     <ActionsSheet
       open={sheetOpen}
       onClose={() => setSheetOpen(false)}
-      reply={replyState}
+      reply={locked ? null : replyState}
       replyBy={replyBy}
       rsvpOpen={rsvpOpen}
       onReply={goToReply}
@@ -1001,6 +1007,135 @@ export default function RsvpForm({ token }: { token: string }) {
 
   const greeting = <CategoryArt compact category={row?.category ?? null} name={row?.name || null} />;
 
+  // "Your details | Travel & cab", for a guest who's coming and can have a cab.
+  const paneTabs =
+    coming && showTravelPane ? (
+      <div className="subtab-row" id="invite-panes" style={{ scrollMarginTop: 12 }}>
+        <button
+          type="button"
+          className={`subtab-btn${pane === "details" ? " active" : ""}`}
+          onClick={() => setPane("details")}
+        >
+          Your details
+        </button>
+        <button
+          type="button"
+          className={`subtab-btn${pane === "travel" ? " active" : ""}`}
+          onClick={() => setPane("travel")}
+        >
+          <Car size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
+          Travel &amp; cab
+          {/* A car actually moving for them, so the tab says so from the
+              other pane rather than only once they open it. */}
+          {liveRide && (
+            <span
+              className="pulse-soft"
+              style={{
+                display: "inline-block",
+                width: 7,
+                height: 7,
+                borderRadius: "50%",
+                background: "var(--color-success-fg)",
+                marginLeft: 6,
+                verticalAlign: "middle",
+              }}
+              title={RIDE_STATUS_LABELS[liveRide.status]}
+            />
+          )}
+        </button>
+      </div>
+    ) : null;
+
+  const travelPane =
+    coming && showTravelPane && pane === "travel" ? (
+      <TravelTab
+        token={token}
+        maxParty={maxParty}
+        bookingOpen={cabBookingOpen}
+        bookingWindow={bookingWindow}
+        rides={rides}
+        ridesLoading={ridesLoading}
+        ridesError={ridesError}
+        reloadRides={loadRides}
+        onSelfCancel={noteSelfCancel}
+      />
+    ) : null;
+
+  // Where to be and when, and — for a guest who's coming — their room and the
+  // nudge to keep the page on their phone for cab updates.
+  const dayDetails = (
+    <>
+      <EventCards
+        events={eventRows}
+        celebrationName={celebrationName}
+        selectable={false}
+        selected={events}
+        onToggle={toggleEvent}
+      />
+      {coming && (
+        <>
+          <StayCard
+            rooms={roomRows}
+            requested={!!row?.accommodation_needed}
+            arrival={row?.arrival_date ?? null}
+            departure={row?.departure_date ?? null}
+          />
+          {/* Only a guest who is coming has a cab to be told about, so
+              only they are asked to install anything. */}
+          <InstallPrompt
+            surface="guest"
+            label="Keep this on your phone"
+            hint="Add your invitation to the home screen for travel updates."
+          />
+        </>
+      )}
+    </>
+  );
+
+  // Locked: the details of the days and nothing about replying — no form, no
+  // "you're coming" card, no "replies have closed". Everyone invited still
+  // sees their ceremonies; the Call button is there if anything has changed.
+  // A guest who declined would otherwise see venues and times with nothing
+  // saying they aren't expected. The family can turn the line off or reword it
+  // (20261024); a database without that migration doesn't return the setting
+  // at all, and gets the line in the built-in wording.
+  const declinedNote =
+    locked && row?.rsvp_status === "declined"
+      ? invitation && "declined_note_on" in invitation
+        ? invitation.declined_note_on
+          ? invitation.declined_note?.trim() || DEFAULT_DECLINED_NOTE
+          : null
+        : DEFAULT_DECLINED_NOTE
+      : null;
+
+  if (locked) {
+    return (
+      <InviteRoom className={scriptFont.variable} roomRef={pageRef}>
+        {gate}
+        {musicButton}
+        {actionBar}
+        <div className="invite-card" style={card}>
+          <OfflineBanner
+            online={online}
+            detail="You're offline. These are the details from your last visit — anything about your cab may be out of date until you're back."
+          />
+          {header}
+          {quickBar}
+          {greeting}
+          {declinedNote && (
+            <p role="note" className="invite-summary fade-slide-up" style={{ margin: "0 0 24px", fontSize: 15, lineHeight: 1.55, textAlign: "center" }}>
+              {declinedNote}
+            </p>
+          )}
+          {paneTabs}
+          {travelPane || dayDetails}
+          {extras}
+          <LegalFooter />
+        </div>
+      </InviteRoom>
+    );
+  }
+
   // Once a guest has replied they get their own details back, not the form
   // again: what they said, where to be and when, and their room if we have
   // given them one. Anything that does not apply to them is simply not here.
@@ -1020,56 +1155,9 @@ export default function RsvpForm({ token }: { token: string }) {
           {quickBar}
           {greeting}
 
-          {coming && showTravelPane && (
-            <div className="subtab-row" id="invite-panes" style={{ scrollMarginTop: 12 }}>
-              <button
-                type="button"
-                className={`subtab-btn${pane === "details" ? " active" : ""}`}
-                onClick={() => setPane("details")}
-              >
-                Your details
-              </button>
-              <button
-                type="button"
-                className={`subtab-btn${pane === "travel" ? " active" : ""}`}
-                onClick={() => setPane("travel")}
-              >
-                <Car size={13} style={{ verticalAlign: "-2px", marginRight: 5 }} />
-                Travel &amp; cab
-                {/* A car actually moving for them, so the tab says so from the
-                    other pane rather than only once they open it. */}
-                {liveRide && (
-                  <span
-                    className="pulse-soft"
-                    style={{
-                      display: "inline-block",
-                      width: 7,
-                      height: 7,
-                      borderRadius: "50%",
-                      background: "var(--color-success-fg)",
-                      marginLeft: 6,
-                      verticalAlign: "middle",
-                    }}
-                    title={RIDE_STATUS_LABELS[liveRide.status]}
-                  />
-                )}
-              </button>
-            </div>
-          )}
+          {paneTabs}
 
-          {coming && showTravelPane && pane === "travel" ? (
-            <TravelTab
-              token={token}
-              maxParty={maxParty}
-              bookingOpen={cabBookingOpen}
-              bookingWindow={bookingWindow}
-              rides={rides}
-              ridesLoading={ridesLoading}
-              ridesError={ridesError}
-              reloadRides={loadRides}
-              onSelfCancel={noteSelfCancel}
-            />
-          ) : (
+          {travelPane || (
           <>
           {/* One card for the whole reply: what they said, what they told us,
               when, and the way to change it. */}
@@ -1117,102 +1205,30 @@ export default function RsvpForm({ token }: { token: string }) {
                   here as they&apos;re confirmed.
                 </span>
               )}
-              {rsvpOpen ? (
-                <button
-                  type="button"
-                  className="btn-anim"
-                  style={{
-                    ...btnPrimary,
-                    background: "transparent",
-                    color: "var(--color-primary)",
-                    border: "1px solid var(--color-primary)",
-                  }}
-                  onClick={() => {
-                    setDone(false);
-                    setStep(0);
-                    setEditing(true);
-                    requestAnimationFrame(() => scrollToId("invite-reply"));
-                  }}
-                >
-                  <Pencil size={15} /> Update my reply
-                </button>
-              ) : (
-                <span className="invite-closed-note">
-                  {contacts.length
-                    ? `Replies have closed. To change anything, please call ${namesLine(contacts)}.`
-                    : "Replies have closed. To change anything, please get in touch with the family."}
-                </span>
-              )}
+              <button
+                type="button"
+                className="btn-anim"
+                style={{
+                  ...btnPrimary,
+                  background: "transparent",
+                  color: "var(--color-primary)",
+                  border: "1px solid var(--color-primary)",
+                }}
+                onClick={() => {
+                  setDone(false);
+                  setStep(0);
+                  setEditing(true);
+                  requestAnimationFrame(() => scrollToId("invite-reply"));
+                }}
+              >
+                <Pencil size={15} /> Update my reply
+              </button>
             </div>
           </section>
 
-          {coming && (
-            <>
-              <EventCards
-                events={eventRows}
-                celebrationName={celebrationName}
-                selectable={false}
-                selected={events}
-                onToggle={toggleEvent}
-              />
-
-              <StayCard
-                rooms={roomRows}
-                requested={!!row?.accommodation_needed}
-                arrival={row?.arrival_date ?? null}
-                departure={row?.departure_date ?? null}
-              />
-
-              {/* Only a guest who is coming has a cab to be told about, so
-                  only they are asked to install anything. */}
-              <InstallPrompt
-                surface="guest"
-                label="Keep this on your phone"
-                hint="Add your invitation to the home screen for travel updates."
-              />
-            </>
-          )}
+          {coming && dayDetails}
           </>
           )}
-          {extras}
-          <LegalFooter />
-        </div>
-      </InviteRoom>
-    );
-  }
-
-  // Replies closed before this guest answered: no form to fill in, just who to
-  // tell instead.
-  if (!rsvpOpen && !replied) {
-    return (
-      <InviteRoom className={scriptFont.variable} roomRef={pageRef}>
-        {gate}
-        {musicButton}
-        {actionBar}
-        <div className="invite-card" style={card}>
-          {header}
-          {quickBar}
-          {greeting}
-          <section id="invite-reply" className="invite-summary" style={{ textAlign: "center" }}>
-            <p style={{ margin: 0, fontSize: 15, lineHeight: 1.55 }}>{closedSentence}</p>
-            {contacts.map((c) => (
-              <a
-                key={`${c.name}|${c.phone}`}
-                className="btn-anim"
-                style={{ ...btnPrimary, marginTop: 10, textDecoration: "none" }}
-                href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}
-              >
-                <Phone size={16} /> Call {c.name}
-              </a>
-            ))}
-          </section>
-          <EventCards
-            events={eventRows}
-            celebrationName={celebrationName}
-            selectable={false}
-            selected={events}
-            onToggle={toggleEvent}
-          />
           {extras}
           <LegalFooter />
         </div>

@@ -5,7 +5,7 @@ import { AlertCircle, ArrowDown, ArrowUp, BedDouble, Car, CheckCircle2, Loader2,
 import { supabase } from "../lib/supabaseClient";
 import { btn, btnGhost, card, input } from "../lib/ui";
 import { EventRole, canAdmin, canWrite, describeAccessError } from "../lib/eventAccess";
-import type { GuestCallOutSettings, InviteContact } from "../lib/types";
+import { DECLINED_NOTE_MAX, DEFAULT_DECLINED_NOTE, type GuestCallOutSettings, type InviteContact } from "../lib/types";
 import { toWhatsAppDigits } from "../lib/format";
 import { SectionHeader } from "./components/ui";
 
@@ -28,6 +28,8 @@ const EMPTY: GuestCallOutSettings = {
   rsvp_max_party: 5,
   stay_window_start: null,
   stay_window_end: null,
+  declined_note_enabled: true,
+  declined_note: null,
 };
 
 // The database holds the list to four: enough for a parent, the couple and
@@ -98,6 +100,9 @@ export default function GuestCallOutsCard({
   // 20261004/5 are there but 20261006 isn't: everything but the headcount
   // ceiling and the room dates still works, so only those are held back.
   const [limitsMissing, setLimitsMissing] = useState(false);
+  // Likewise 20261024: without it there's no note setting to read or write,
+  // and guests who declined get the built-in line.
+  const [declinedMissing, setDeclinedMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [settings, setSettings] = useState<GuestCallOutSettings>(EMPTY);
@@ -130,7 +135,14 @@ export default function GuestCallOutsCard({
       setLoading(false);
       return;
     }
-    const row = data as Partial<GuestCallOutSettings>;
+    // Read on its own so a database without 20261024 loads everything else.
+    const { data: note, error: noteErr } = await supabase
+      .from("events")
+      .select("declined_note_enabled, declined_note")
+      .eq("id", eventId)
+      .single();
+    setDeclinedMissing(!!noteErr && isMissing(noteErr.message));
+    const row = { ...(data as Partial<GuestCallOutSettings>), ...((noteErr ? {} : note) as Partial<GuestCallOutSettings>) };
     const s: GuestCallOutSettings = {
       ...EMPTY,
       ...row,
@@ -202,14 +214,19 @@ export default function GuestCallOutsCard({
       rsvp_max_party: Math.min(10, Math.max(1, Number(settings.rsvp_max_party) || 5)),
       stay_window_start: settings.stay_window_start || null,
       stay_window_end: settings.stay_window_end || null,
+      declined_note_enabled: settings.declined_note_enabled,
+      // The built-in wording is stored as null, so it keeps following the app's.
+      declined_note: clean(settings.declined_note) === DEFAULT_DECLINED_NOTE ? null : clean(settings.declined_note),
     };
     setSaving(true);
-    // Without 20261006 those three columns don't exist to be written.
-    const { rsvp_max_party, stay_window_start, stay_window_end, ...older } = payload;
+    // Without 20261006 / 20261024 those columns don't exist to be written.
+    const { rsvp_max_party, stay_window_start, stay_window_end, declined_note_enabled, declined_note, ...older } = payload;
     const { error: err } = await supabase
       .from("events")
       .update({
-        ...(limitsMissing ? older : { ...older, rsvp_max_party, stay_window_start, stay_window_end }),
+        ...older,
+        ...(limitsMissing ? {} : { rsvp_max_party, stay_window_start, stay_window_end }),
+        ...(declinedMissing ? {} : { declined_note_enabled, declined_note }),
         updated_at: new Date().toISOString(),
       })
       .eq("id", eventId);
@@ -298,7 +315,7 @@ export default function GuestCallOutsCard({
             <div style={{ ...hint, marginTop: 2 }}>
               {settings.rsvp_open
                 ? "Guests can reply and change their reply from their link."
-                : "Closed. Guests see what they told you and who to call; the form is gone, and the database refuses any reply."}
+                : "Locked. Each guest's page is just their details — ceremonies for everyone invited, plus room and cab for those coming. The form and their reply are gone, and the database refuses any reply."}
             </div>
           </div>
           <button
@@ -309,6 +326,46 @@ export default function GuestCallOutsCard({
             className="feature-switch"
             onClick={() => set("rsvp_open", !settings.rsvp_open)}
           />
+        </div>
+        <div style={{ ...switchRow, marginTop: 10, flexDirection: "column", alignItems: "stretch" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14 }}>
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 14 }}>A note for guests who declined</div>
+              <div style={{ ...hint, marginTop: 2 }}>
+                Shown above their ceremony details while replies are locked, so the venues and times don&apos;t read as
+                if they&apos;re still expected.
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.declined_note_enabled}
+              aria-label="A note for guests who declined"
+              className="feature-switch"
+              disabled={declinedMissing}
+              onClick={() => set("declined_note_enabled", !settings.declined_note_enabled)}
+            />
+          </div>
+          {declinedMissing ? (
+            <p style={{ ...warn, margin: "8px 0 0" }}>
+              Run migration <code>20261024_declined_guest_note.sql</code> to change or switch off this note. Until then
+              guests who declined see: “{DEFAULT_DECLINED_NOTE}”
+            </p>
+          ) : (
+            settings.declined_note_enabled && (
+              <label style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 10 }}>
+                <span style={labelText}>Wording</span>
+                <textarea
+                  style={{ ...input, width: "100%", minHeight: 64, resize: "vertical", lineHeight: 1.5, fontFamily: "var(--font-body)" }}
+                  value={settings.declined_note || ""}
+                  placeholder={DEFAULT_DECLINED_NOTE}
+                  maxLength={DECLINED_NOTE_MAX}
+                  onChange={(e) => set("declined_note", e.target.value || null)}
+                />
+                <span style={hint}>Leave blank to use the wording shown. Up to {DECLINED_NOTE_MAX} characters.</span>
+              </label>
+            )
+          )}
         </div>
         <div className="form-grid" style={{ alignItems: "start", marginTop: 12 }}>
           <Labeled
