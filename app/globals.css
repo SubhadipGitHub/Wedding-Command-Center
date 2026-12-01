@@ -6789,11 +6789,6 @@ body.is-col-resizing {
   color: var(--color-text-muted);
   text-align: center;
 }
-.invite-closed-note {
-  font-size: 14px;
-  color: var(--color-text);
-}
-
 /* ---- the phone's bottom bar (ActionBar in CallOuts.tsx) ----
    A phone only: on a tablet or a laptop the tiles are never far away. Slides
    up once the tiles have scrolled off, and goes again whenever the form's own

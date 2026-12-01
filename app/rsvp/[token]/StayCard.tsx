@@ -3,6 +3,7 @@
 import React from "react";
 import { BedDouble, CalendarDays, MapPin, Navigation } from "lucide-react";
 import { formatEventDate } from "./EventCards";
+import { addDaysISO } from "../../../lib/dates";
 
 // One room the family has put this guest in. Read live from rsvp_room(token),
 // so the moment a room is assigned in the Command Deck it appears here.
@@ -133,7 +134,6 @@ export default function StayCard({
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {stays.map((stay, i) => {
             const rooms = joinRooms(stay.rooms);
-            const sameDay = stay.from && stay.from === stay.to;
             const link = stay.location ? mapsUrl(stay.location) : null;
             return (
               <div
@@ -171,13 +171,12 @@ export default function StayCard({
                       <CalendarDays size={15} />
                     </DetailIcon>
                     <span>
-                      {sameDay ? (
-                        formatEventDate(stay.from)
-                      ) : (
+                      Check in {formatEventDate(stay.from)}
+                      {stay.to && (
                         <>
-                          Check in {formatEventDate(stay.from)}
                           <br />
-                          Check out {formatEventDate(stay.to)}
+                          {/* `to` is the last night held; they leave the morning after. */}
+                          Check out {formatEventDate(addDaysISO(stay.to, 1))}
                         </>
                       )}
                     </span>

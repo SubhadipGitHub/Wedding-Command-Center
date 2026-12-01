@@ -206,7 +206,8 @@ export function ActionsSheet({
 }: {
   open: boolean;
   onClose: () => void;
-  reply: ReplyState;
+  /** Null once replies are locked: the page is details only, so no reply section. */
+  reply: ReplyState | null;
   replyBy: string | null;
   rsvpOpen: boolean;
   onReply: () => void;
@@ -216,7 +217,7 @@ export function ActionsSheet({
   aboutCabs: boolean;
   guestName: string | null;
 }) {
-  const r = replyCopy(reply, replyBy, rsvpOpen);
+  const r = reply ? replyCopy(reply, replyBy, rsvpOpen) : null;
   const ReplyIcon = reply === "todo" ? PenLine : reply === "closed" ? Lock : CalendarCheck;
   const liveLabel = cab?.live ? RIDE_STATUS_LABELS[cab.live.status] : null;
   const replyButton =
@@ -230,18 +231,20 @@ export function ActionsSheet({
 
   return (
     <Modal open={open} onClose={onClose} title="How can we help?" icon={HeartHandshake} maxWidth={480} className="invite-sheet">
-      <div className="invite-sheet-section">
-        <ReplyIcon size={20} aria-hidden className="invite-sheet-icon" />
-        <div className="invite-sheet-text">
-          <div className="invite-sheet-title">{r.title}</div>
-          <div className="invite-sheet-sub">{r.sub}</div>
+      {r && (
+        <div className="invite-sheet-section">
+          <ReplyIcon size={20} aria-hidden className="invite-sheet-icon" />
+          <div className="invite-sheet-text">
+            <div className="invite-sheet-title">{r.title}</div>
+            <div className="invite-sheet-sub">{r.sub}</div>
+          </div>
+          {replyButton && (
+            <button type="button" className="invite-sheet-btn" onClick={() => then(onReply)}>
+              {replyButton}
+            </button>
+          )}
         </div>
-        {replyButton && (
-          <button type="button" className="invite-sheet-btn" onClick={() => then(onReply)}>
-            {replyButton}
-          </button>
-        )}
-      </div>
+      )}
 
       {cab && (
         <div className="invite-sheet-section">

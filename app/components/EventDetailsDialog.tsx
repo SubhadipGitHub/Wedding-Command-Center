@@ -6,7 +6,8 @@
 // walk: each Send opens that guest's chat with the message filled in, and a
 // person presses send. The message is built by lib/eventDetails, either for
 // this ceremony alone or for every ceremony the guest is invited to (so a
-// guest asked to three gets one message, not three).
+// guest asked to three gets one message, not three). Either way, a guest who
+// has been given a room also gets where they're staying.
 //
 // Sending is a read: nothing about the guest row changes, so anyone who can
 // see the Events tab can use it.
@@ -21,6 +22,7 @@ import {
   formatEventDate,
   formatEventTime,
   type DetailsTemplate,
+  type GuestStay,
 } from "../../lib/eventDetails";
 import type { Guest, TimelineEvent } from "../../lib/types";
 import { Modal, SearchInput } from "./ui";
@@ -33,6 +35,7 @@ export default function EventDetailsDialog({
   ceremonies,
   signOff,
   template,
+  staysFor,
   onClose,
 }: {
   /** The ceremony whose guests are listed; null keeps the dialog closed. */
@@ -43,6 +46,8 @@ export default function EventDetailsDialog({
   signOff: string | null;
   /** The family's wording from Invitation → Messages; blank boxes use the built-in one. */
   template?: DetailsTemplate | null;
+  /** Where a guest is staying (lib/eventDetails guestStays); none leaves it out. */
+  staysFor?: (g: Guest) => GuestStay[];
   onClose: () => void;
 }) {
   const [scope, setScope] = useState<Scope>("all");
@@ -64,7 +69,7 @@ export default function EventDetailsDialog({
   function messageFor(g: Guest): string | null {
     if (!ceremony) return null;
     const events = scope === "this" ? [ceremony] : guestEvents(g, ceremonies);
-    return eventDetailsMessage({ name: g.name, events, signOff, template });
+    return eventDetailsMessage({ name: g.name, events, signOff, template, stays: staysFor?.(g) });
   }
 
   function send(g: Guest) {

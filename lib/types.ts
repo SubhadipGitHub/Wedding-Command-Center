@@ -252,7 +252,16 @@ export type GuestCallOutSettings = {
   rsvp_max_party: number;
   stay_window_start: string | null;
   stay_window_end: string | null;
+  // Migration 20261024: the line a guest who declined sees on the locked
+  // invitation, above their ceremonies. Null wording = DEFAULT_DECLINED_NOTE.
+  declined_note_enabled: boolean;
+  declined_note: string | null;
 };
+
+/** What a guest who declined reads on the locked invitation, unless the family wrote their own. */
+export const DEFAULT_DECLINED_NOTE =
+  "We're sorry you can't make it, and we'll miss you. These details are here in case your plans change — if they do, just give us a call.";
+export const DECLINED_NOTE_MAX = 300;
 
 export type GalleryItem = {
   id: string;
