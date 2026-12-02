@@ -164,6 +164,14 @@ import { FilesPanel } from "./components/FilesPanel";
 import { AttachmentsPanel, FileCount } from "./components/AttachmentsPanel";
 import type { Attachment, Expense } from "../lib/attachments";
 import { selectWithMoney } from "../lib/money";
+import {
+  MONEY_FOCUS_LABELS,
+  matchesMoneyFocus,
+  unlinkedFleetCost,
+  vendorMoneyById,
+  type FleetMoneyRow,
+  type MoneyFocus,
+} from "../lib/vendorMoney";
 import TasksTab from "./components/TasksTab";
 import MyDay from "./components/MyDay";
 import NotificationPrefs from "./components/NotificationPrefs";
@@ -281,6 +289,7 @@ import {
   LayoutGrid,
   Wallet,
   UserCheck,
+  IndianRupee,
 } from "lucide-react";
 
 // One pill colour per RSVP status. Draft is the quiet one on purpose: it is
@@ -1085,6 +1094,10 @@ export default function Home() {
   // (migration 20261014). Empty for a coordinator: the database returns them
   // only to members who may see money.
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  // Each car's hire cost and its vendor, so a transport vendor whose bill is
+  // entered car by car counts in the Money totals (lib/vendorMoney). Costs
+  // read as blank for a coordinator, through selectWithMoney.
+  const [fleetMoney, setFleetMoney] = useState<FleetMoneyRow[]>([]);
   // The to-do list and the wedding's chosen traditions (migration 20261017).
   const [tasks, setTasks] = useState<Task[]>([]);
   const [traditionIds, setTraditionIds] = useState<string[]>([]);
@@ -1224,6 +1237,8 @@ export default function Home() {
   const [guestQuery, setGuestQuery] = useState("");
   // Which Guests tile is currently filtering the table, if any.
   const [guestFocus, setGuestFocus] = useState<GuestFocus | null>(null);
+  // Which Money tile on the Vendors tab is filtering its vendors and expenses.
+  const [moneyFocus, setMoneyFocus] = useState<MoneyFocus | null>(null);
   // Which ceremonies the Guests tab is counting. Empty means all of them — a
   // guest invited to the sangeet but not the reception is two different
   // headcounts, and the venue only cares about one of them at a time.
@@ -1367,6 +1382,16 @@ export default function Home() {
     v.name, VENDOR_CATEGORY_LABELS[v.category] || v.category, v.platform,
     v.contact_name, v.contact_phone, v.notes,
   ]), [vendors, vendorQuery]);
+  // Each vendor's money with its cars folded in (lib/vendorMoney), and the
+  // list narrowed to the Money tile that's selected, if any.
+  const vendorMoney = useMemo(() => vendorMoneyById(vendors, fleetMoney), [vendors, fleetMoney]);
+  const focusedVendors = useMemo(
+    () =>
+      moneyFocus
+        ? filteredVendors.filter((v) => matchesMoneyFocus(vendorMoney[v.id]?.cost || 0, vendorMoney[v.id]?.paid || 0, moneyFocus))
+        : filteredVendors,
+    [filteredVendors, vendorMoney, moneyFocus]
+  );
 
   const filteredBookings = useMemo(() => filterRows(bookings, bookingQuery, (b) => [
     hotels.find((h) => h.id === b.hotel_id)?.name,
@@ -1385,7 +1410,7 @@ export default function Home() {
   const PAGE_SIZE = 25;
   // pagedGuests is declared with the tile filter it pages over, further down.
   const pagedBookings = usePagedList(filteredBookings, PAGE_SIZE);
-  const pagedVendors = usePagedList(filteredVendors, PAGE_SIZE);
+  const pagedVendors = usePagedList(focusedVendors, PAGE_SIZE);
   const vendorCols = useColumnWidths("vendors", VENDOR_COLUMNS, { userId, forced: moneyCols });
   const hotelCols = useColumnWidths("hotels", HOTEL_COLUMNS, { userId });
 
@@ -1809,6 +1834,22 @@ export default function Home() {
     if (ex.error || at.error) console.warn("Expenses / attachments unavailable:", (ex.error || at.error)?.message);
     setExpenses(((ex.data as Expense[]) || []).map((e) => ({ ...e, amount: Number(e.amount) || 0, amount_paid: Number(e.amount_paid) || 0 })));
     setAttachments((at.data as Attachment[]) || []);
+    await loadFleetMoney(ev);
+  }
+
+  // Cars are added and priced on the Transport tab, which keeps its own copy;
+  // this one is read again whenever Vendors or the Overview opens, so the
+  // totals there follow the fleet without a full reload.
+  async function loadFleetMoney(ev: string | null = activeEventId) {
+    if (!ev) return;
+    const fl = await selectWithMoney<FleetMoneyRow & { id: string }>("fleet_vehicles", ev, "vehicle_name");
+    if (fl.error) {
+      console.warn("Fleet costs unavailable:", fl.error.message);
+      return;
+    }
+    setFleetMoney(
+      (fl.data || []).map((f) => ({ vendor_id: f.vendor_id, total_cost: f.total_cost === null ? null : Number(f.total_cost), amount_paid: Number(f.amount_paid) || 0 }))
+    );
   }
 
   /**
@@ -2383,9 +2424,30 @@ export default function Home() {
   // Money is tracked on vendors only. Every room booking is linked to an
   // accommodation vendor, so its cost is counted once there rather than on
   // both records (which used to double-count the same stay).
+  //
+  // A vendor with no total of its own takes its cars' hire costs from the
+  // Transport tab's fleet (lib/vendorMoney), so a car-hire firm priced car by
+  // car is counted under Transport instead of not at all.
+  // (`vendorMoney` itself is worked out beside the vendor search, above.)
+  const fleetUnlinked = useMemo(() => unlinkedFleetCost(fleetMoney), [fleetMoney]);
+  // Vendors as the money checks should read them: the cars' figures in place
+  // of a blank total. Only for counting; edits always start from `vendors`.
+  const pricedVendors = useMemo(
+    () =>
+      vendors.map((v) => {
+        const m = vendorMoney[v.id];
+        return m && m.fromCars > 0 ? { ...v, total_cost: m.cost, amount_paid: m.paid } : v;
+      }),
+    [vendors, vendorMoney]
+  );
+  useEffect(() => {
+    if (dataLoaded && (tab === "vendors" || tab === "overview")) void loadFleetMoney();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, dataLoaded, activeEventId]);
+
   const paymentTotals = useMemo(() => {
     const byCategory: Record<string, { cost: number; paid: number }> = {};
-    vendors.forEach((v) => {
+    pricedVendors.forEach((v) => {
       const key = v.category;
       byCategory[key] = byCategory[key] || { cost: 0, paid: 0 };
       byCategory[key].cost += v.total_cost || 0;
@@ -2402,10 +2464,24 @@ export default function Home() {
       miscPaid += Number(e.amount_paid) || 0;
     });
     if (miscCost > 0 || miscPaid > 0) byCategory.misc = { cost: miscCost, paid: miscPaid };
-    const totalCost = vendors.reduce((s, v) => s + (v.total_cost || 0), 0) + miscCost;
-    const totalPaid = vendors.reduce((s, v) => s + (v.amount_paid || 0), 0) + miscPaid;
+    const totalCost = pricedVendors.reduce((s, v) => s + (v.total_cost || 0), 0) + miscCost;
+    const totalPaid = pricedVendors.reduce((s, v) => s + (v.amount_paid || 0), 0) + miscPaid;
     return { totalCost, totalPaid, remaining: totalCost - totalPaid, byCategory };
-  }, [vendors, expenses]);
+  }, [pricedVendors, expenses]);
+
+  // Rows under each Money tile on the Vendors tab: vendors, then expenses.
+  // Vendors are counted on their effective money, cars included.
+  const moneyCounts = useMemo(() => {
+    const focuses: MoneyFocus[] = ["priced", "paid", "due", "unpriced"];
+    const out = {} as Record<MoneyFocus, { vendors: number; expenses: number }>;
+    focuses.forEach((f) => {
+      out[f] = {
+        vendors: vendors.filter((v) => matchesMoneyFocus(vendorMoney[v.id]?.cost || 0, vendorMoney[v.id]?.paid || 0, f)).length,
+        expenses: expenses.filter((e) => matchesMoneyFocus(Number(e.amount) || 0, Number(e.amount_paid) || 0, f)).length,
+      };
+    });
+    return out;
+  }, [vendors, vendorMoney, expenses]);
 
   // Each vendor's files: its own, plus those on expenses tied to it, so a
   // vendor is the one place its quotes and receipts are found.
@@ -3111,9 +3187,9 @@ export default function Home() {
         totalPaid: paymentTotals.totalPaid,
         confirmedAttending: guestTotalsAll.confirmedAttending,
         bookings,
-        vendors,
+        vendors: pricedVendors,
       }),
-    [paymentTotals, guestTotalsAll, bookings, vendors]
+    [paymentTotals, guestTotalsAll, bookings, pricedVendors]
   );
 
   // Every standing check, passed or not. The readiness score is this same set
@@ -3125,7 +3201,8 @@ export default function Home() {
         guests,
         totals: guestTotalsAll,
         bookings,
-        vendors,
+        // A car-hire firm priced car by car isn't a vendor "without a cost".
+        vendors: pricedVendors,
         leafEvents,
         nights: demandSupply,
         roomsUnassigned: totals.unassigned,
@@ -3140,7 +3217,7 @@ export default function Home() {
       guests,
       guestTotalsAll,
       bookings,
-      vendors,
+      pricedVendors,
       leafEvents,
       demandSupply,
       totals.unassigned,
@@ -3925,7 +4002,7 @@ export default function Home() {
   }
   function toggleAllVendorsSelect() {
     setSelectedVendorIds((prev) =>
-      prev.size === filteredVendors.length ? new Set() : new Set(filteredVendors.map((v) => v.id))
+      prev.size === focusedVendors.length ? new Set() : new Set(focusedVendors.map((v) => v.id))
     );
   }
   const vendorBulkColumns: BulkColumnConfig[] = [
@@ -4139,6 +4216,7 @@ export default function Home() {
         hint: VENDOR_CATEGORY_LABELS[v.category] || v.category,
         icon: Store,
         run: () => {
+          setMoneyFocus(null);
           setVendorQuery(v.name);
           setTab("vendors");
         },
@@ -4293,7 +4371,14 @@ export default function Home() {
                   key={k.key}
                   type="button"
                   className={"kpi-chip" + (tab === k.tab ? " is-here" : "")}
-                  onClick={() => setTab(k.tab)}
+                  onClick={() => {
+                    // "Balance due" lands on the list of what's still owed.
+                    if (k.key === "due") {
+                      setVendorQuery("");
+                      setMoneyFocus("due");
+                    }
+                    setTab(k.tab);
+                  }}
                   title={`${k.label}: ${k.value}${k.sub ? ` (${k.sub})` : ""} — open ${TAB_META.find((n) => n.key === k.tab)?.label}`}
                 >
                   <Icon size={14} aria-hidden="true" />
@@ -6535,6 +6620,92 @@ export default function Home() {
               }}
             />
 
+            {/* The Overview's Money tiles, again here, and each one the way
+                into what it counts: it narrows the vendors and the expenses
+                below, and clicking it again (or Clear) brings the whole list
+                back. */}
+            {showMoney && (
+              <KpiGroups>
+                <KpiGroup
+                  icon={IndianRupee}
+                  title="Money"
+                  note="Vendors, plus miscellaneous expenses not tied to a vendor. A transport vendor with no total of its own is costed from its cars on the Transport tab. Click a figure to list what it counts."
+                  footer={
+                    fleetUnlinked.cost > 0 ? (
+                      <>
+                        {formatINR(fleetUnlinked.cost)} on {fleetUnlinked.cars} {fleetUnlinked.cars === 1 ? "car" : "cars"} with no vendor isn't counted —
+                        link {fleetUnlinked.cars === 1 ? "it" : "them"} to a transport vendor on the Transport tab.
+                      </>
+                    ) : undefined
+                  }
+                >
+                  <Tile
+                    icon={IndianRupee}
+                    label="Total cost"
+                    value={formatINR(paymentTotals.totalCost)}
+                    sub={`${moneyCounts.priced.vendors} vendors · ${moneyCounts.priced.expenses} expenses`}
+                    active={moneyFocus === "priced"}
+                    onClick={() => setMoneyFocus((f) => (f === "priced" ? null : "priced"))}
+                    title="Everything with a cost entered. Click to list it."
+                  />
+                  <Tile
+                    icon={Wallet}
+                    label="Paid so far"
+                    value={formatINR(paymentTotals.totalPaid)}
+                    sub={`${moneyCounts.paid.vendors} vendors · ${moneyCounts.paid.expenses} expenses`}
+                    tone="success"
+                    active={moneyFocus === "paid"}
+                    onClick={() => setMoneyFocus((f) => (f === "paid" ? null : "paid"))}
+                    title="Vendors and expenses with something paid. Click to list them."
+                  />
+                  <Tile
+                    icon={AlertTriangle}
+                    label="Left to pay"
+                    value={formatINR(Math.max(paymentTotals.remaining, 0))}
+                    sub={`${moneyCounts.due.vendors} vendors · ${moneyCounts.due.expenses} expenses`}
+                    tone={paymentTotals.remaining > 0 ? "warning" : "success"}
+                    active={moneyFocus === "due"}
+                    onClick={() => setMoneyFocus((f) => (f === "due" ? null : "due"))}
+                    title="Vendors and expenses with a balance still owed. Click to list them."
+                  />
+                  <Tile
+                    icon={HelpCircle}
+                    label="No cost yet"
+                    value={moneyCounts.unpriced.vendors}
+                    sub={moneyCounts.unpriced.vendors === 1 ? "vendor" : "vendors"}
+                    tone={moneyCounts.unpriced.vendors > 0 ? "warning" : "muted"}
+                    active={moneyFocus === "unpriced"}
+                    onClick={() => setMoneyFocus((f) => (f === "unpriced" ? null : "unpriced"))}
+                    title="Vendors with no total entered, and no priced cars either — the totals above leave them out until they have one."
+                  />
+                </KpiGroup>
+              </KpiGroups>
+            )}
+
+            {moneyFocus && (
+              <div
+                className="fade-slide-down"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  flexWrap: "wrap",
+                  marginTop: -4,
+                  marginBottom: 12,
+                  fontSize: 13,
+                  color: "var(--color-text-muted)",
+                }}
+              >
+                <Filter size={14} color="var(--color-primary)" />
+                Showing {focusedVendors.length} of {filteredVendors.length} vendors
+ and {moneyCounts[moneyFocus].expenses} of {expenses.length} expenses —{" "}
+                {MONEY_FOCUS_LABELS[moneyFocus]}.
+                <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "3px 10px", fontSize: 12 }} onClick={() => setMoneyFocus(null)}>
+                  <X size={12} /> Clear
+                </button>
+              </div>
+            )}
+
             <div style={{ ...card, marginBottom: 20 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
                 <SectionHeader icon={Store} title="Vendors" help="Wedding hall, catering, photography and the rest — with what each costs and what's been paid. Link an accommodation vendor to a booking below to carry its “check status” link across. Tick rows to bulk-edit category, platform, total cost or amount paid, or use Actions → Bulk upload to add and update the whole list from a CSV." />
@@ -6591,15 +6762,18 @@ export default function Home() {
                       className="checkbox-input"
                       type="checkbox"
                       aria-label="Select every vendor on this page"
-                      checked={filteredVendors.length > 0 && selectedVendorIds.size === filteredVendors.length}
+                      checked={focusedVendors.length > 0 && selectedVendorIds.size === focusedVendors.length}
                       onChange={toggleAllVendorsSelect}
                     />
                   ),
                 }}
               >
                 {pagedVendors.pageItems.map((v) => {
-                  const vRemaining = (v.total_cost || 0) - (v.amount_paid || 0);
-                  const vStatus = derivePaymentStatus(v.total_cost, v.amount_paid || 0);
+                  // Effective money: the cars' hire costs where the vendor has
+                  // no total of its own (lib/vendorMoney).
+                  const vm = vendorMoney[v.id] || { cost: v.total_cost || 0, paid: v.amount_paid || 0, fromCars: 0 };
+                  const vRemaining = vm.cost - vm.paid;
+                  const vStatus = derivePaymentStatus(vm.cost || null, vm.paid);
                   return (
                     <tr key={v.id} className="table-row">
                       <td className="sticky-col cell-check" style={stickyColStyle(0)}>
@@ -6671,12 +6845,15 @@ export default function Home() {
                       {vendorCols.show("money") && (
                       <td
                         title={
-                          v.total_cost
-                            ? `${formatINR(v.total_cost)} total · ${formatINR(v.amount_paid || 0)} paid · ${formatINR(Math.max(vRemaining, 0))} left`
+                          vm.cost
+                            ? `${formatINR(vm.cost)} total · ${formatINR(vm.paid)} paid · ${formatINR(Math.max(vRemaining, 0))} left` +
+                              (vm.fromCars > 0
+                                ? ` — the hire cost of its ${vm.fromCars} ${vm.fromCars === 1 ? "car" : "cars"} on the Transport tab. Enter a total on the vendor to use that instead.`
+                                : "")
                             : undefined
                         }
                       >
-                        {v.total_cost ? (
+                        {vm.cost ? (
                           <>
                             <span
                               className="status-pill"
@@ -6688,7 +6865,8 @@ export default function Home() {
                               {vStatus}
                             </span>
                             <span className="cell-note">
-                              {formatINR(v.amount_paid || 0)} of {formatINR(v.total_cost)} · {formatINR(Math.max(vRemaining, 0))} left
+                              {formatINR(vm.paid)} of {formatINR(vm.cost)} · {formatINR(Math.max(vRemaining, 0))} left
+                              {vm.fromCars > 0 && <> · <Car size={11} style={{ verticalAlign: -1 }} /> {vm.fromCars} {vm.fromCars === 1 ? "car" : "cars"}</>}
                             </span>
                           </>
                         ) : (
@@ -6749,6 +6927,13 @@ export default function Home() {
                   </tr>
                 )}
                 {vendors.length > 0 && filteredVendors.length === 0 && <NoMatches colSpan={vendorCols.visibleCount} query={vendorQuery} />}
+                {moneyFocus && filteredVendors.length > 0 && focusedVendors.length === 0 && (
+                  <tr>
+                    <td className="cell-detail" colSpan={vendorCols.visibleCount}>
+                      No vendor under “{MONEY_FOCUS_LABELS[moneyFocus]}”.
+                    </td>
+                  </tr>
+                )}
               </DataTable>
               <Pager page={pagedVendors.page} totalPages={pagedVendors.totalPages} totalItems={pagedVendors.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedVendors.setPage} />
             </div>
@@ -6905,6 +7090,7 @@ export default function Home() {
                 <ExpensesPanel
                   eventId={activeEventId}
                   expenses={expenses}
+                  focus={moneyFocus}
                   vendors={vendors}
                   attachments={attachments}
                   canEdit={canEdit && online}
@@ -7889,6 +8075,12 @@ export default function Home() {
             onFocusGuests={(focus) => {
               setGuestFocus(focus);
               setTab("guests");
+            }}
+            onFocusMoney={(focus) => {
+              // A vendor search left in the box would hide part of the list.
+              setVendorQuery("");
+              setMoneyFocus(focus);
+              setTab("vendors");
             }}
             onScopeCeremony={(eventId) => {
               // Set rather than toggle: arriving from a row of the ceremony

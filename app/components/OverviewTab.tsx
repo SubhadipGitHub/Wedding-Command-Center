@@ -34,6 +34,7 @@ import { btnGhost, card, td, th } from "../../lib/ui";
 import { derivePaymentStatus, formatINR, paymentBg, paymentFg } from "../../lib/format";
 import { VENDOR_CATEGORY_ICONS, VENDOR_CATEGORY_LABELS } from "../../lib/vendors";
 import { invitationsWord, type GuestFocus, type GuestTotals } from "../../lib/guests";
+import type { MoneyFocus } from "../../lib/vendorMoney";
 import { niceTicks } from "../../lib/insights";
 import type {
   CeremonyRow,
@@ -78,6 +79,8 @@ type Props = {
   onRoomUnitChange: (unit: "beds" | "rooms") => void;
   onGoToTab: (tab: DeckTab) => void;
   onFocusGuests: (focus: GuestFocus) => void;
+  /** Open Vendors narrowed to one of its Money tiles. */
+  onFocusMoney: (focus: MoneyFocus) => void;
   onScopeCeremony: (eventId: string) => void;
   /** False for a coordinator: the money band and the payments table go. */
   showMoney?: boolean;
@@ -115,6 +118,7 @@ export default function OverviewTab({
   onRoomUnitChange,
   onGoToTab,
   onFocusGuests,
+  onFocusMoney,
   onScopeCeremony,
   showMoney = true,
   onMakeTask,
@@ -133,6 +137,7 @@ export default function OverviewTab({
   function go(target: InsightTarget) {
     if (target.kind === "tab") onGoToTab(target.tab);
     else if (target.kind === "guests") onFocusGuests(target.focus);
+    else if (target.kind === "money") onFocusMoney(target.focus);
     else onScopeCeremony(target.eventId);
   }
 
@@ -276,7 +281,7 @@ export default function OverviewTab({
       <KpiGroup
         icon={IndianRupee}
         title="Money"
-        note="Vendors, plus miscellaneous expenses not tied to a vendor. A room booking inherits its cost from the vendor it's linked to, and an expense tied to a vendor is part of that vendor, so nothing is counted twice."
+        note="Vendors, plus miscellaneous expenses not tied to a vendor. A room booking inherits its cost from the vendor it's linked to, and an expense tied to a vendor is part of that vendor, so nothing is counted twice. A transport vendor with no total of its own is costed from its cars on the Transport tab."
         footer={
           money.perHead !== null || money.perRoomNight !== null ? (
             <>
@@ -291,14 +296,29 @@ export default function OverviewTab({
           ) : undefined
         }
       >
-        <Tile icon={IndianRupee} label="Total cost" value={formatINR(payments.totalCost)} onClick={() => onGoToTab("vendors")} />
-        <Tile icon={Wallet} label="Paid so far" value={formatINR(payments.totalPaid)} tone="success" onClick={() => onGoToTab("vendors")} />
+        {/* Each opens Vendors already narrowed to what it counts. */}
+        <Tile
+          icon={IndianRupee}
+          label="Total cost"
+          value={formatINR(payments.totalCost)}
+          onClick={() => onFocusMoney("priced")}
+          title="Click to list every vendor and expense with a cost."
+        />
+        <Tile
+          icon={Wallet}
+          label="Paid so far"
+          value={formatINR(payments.totalPaid)}
+          tone="success"
+          onClick={() => onFocusMoney("paid")}
+          title="Click to list what has something paid."
+        />
         <Tile
           icon={AlertTriangle}
           label="Left to pay"
           value={formatINR(Math.max(payments.remaining, 0))}
           tone={payments.remaining > 0 ? "warning" : "success"}
-          onClick={() => onGoToTab("vendors")}
+          onClick={() => onFocusMoney("due")}
+          title="Click to list the vendors and expenses with a balance still owed."
         />
         <Tile
           icon={Percent}

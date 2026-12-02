@@ -167,7 +167,8 @@ export const ABOUT: Record<string, AboutSection[]> = {
     {
       title: "Vendors",
       body: [
-        "Wedding hall, catering, photography and the rest — with what each costs and what's been paid. Every cost in the deck is tracked here. A room booking inherits its cost from the accommodation vendor it is linked to, so nothing is counted twice.",
+        "Wedding hall, catering, photography and the rest — with what each costs and what's been paid. Every cost in the deck is tracked here. A room booking inherits its cost from the accommodation vendor it is linked to, so nothing is counted twice. A transport vendor with no total of its own is costed from its cars' hire costs on the Transport tab; enter a total on the vendor and that is used instead.",
+        "The Money tiles at the top list what they count: click Total cost, Paid so far, Left to pay or No cost yet to narrow the vendors and the expenses below, and click it again (or Clear) for the whole list.",
         "Tick rows to bulk-edit category, platform, total cost or amount paid, or use Actions → Bulk upload to add and update the whole list from a CSV.",
       ],
     },

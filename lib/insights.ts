@@ -17,6 +17,7 @@ import { GuestFocus, rsvpStatus, plateBucket, seatsOf, roomsFor, eventSeats } fr
 import type { GuestTotals } from "./guests";
 import { addDaysISO, daysBetweenISO, todayISO } from "./dates";
 import type { Guest, RoomBooking, TimelineEvent, Vendor } from "./types";
+import type { MoneyFocus } from "./vendorMoney";
 
 export type DeckTab =
   | "overview"
@@ -36,6 +37,8 @@ export type InsightSeverity = "critical" | "warning" | "info";
 export type InsightTarget =
   | { kind: "tab"; tab: DeckTab }
   | { kind: "guests"; focus: GuestFocus }
+  /** The Vendors tab, narrowed to one of its Money tiles. */
+  | { kind: "money"; focus: MoneyFocus }
   | { kind: "ceremony"; eventId: string };
 
 export type Insight = {
@@ -306,7 +309,7 @@ export function buildInsights(input: InsightInput): Insight[] {
     weight: 2,
     applicable: vendors.length > 0,
     open: costless.length > 0,
-    actions: [{ label: "Open Vendors", target: { kind: "tab", tab: "vendors" } }],
+    actions: [{ label: "Show them", target: { kind: "money", focus: "unpriced" } }],
   });
 
   const dated = leafEvents.filter((e) => !!e.event_date);
@@ -364,7 +367,7 @@ export function buildInsights(input: InsightInput): Insight[] {
     weight: 3,
     applicable: payments.totalCost > 0 && daysToGo !== null && daysToGo <= 30,
     open: behindOnPay,
-    actions: [{ label: "Open Vendors", target: { kind: "tab", tab: "vendors" } }],
+    actions: [{ label: "Show what's due", target: { kind: "money", focus: "due" } }],
   });
 
   const notSaid = totals.meals["not said"] || { guests: 0, seats: 0 };
