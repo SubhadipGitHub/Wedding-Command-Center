@@ -822,6 +822,9 @@ Any member may now turn notifications on (`admin_save_push_subscription` used to
 
 The Vendors tab is the one place for money and the paper behind it.
 
+- **Money tiles**: Total cost, Paid so far, Left to pay and No cost yet sit at the top of the tab. Each one narrows the vendors and the expenses to what it counts, with a *Clear* chip to go back to the whole list. The Overview's Money tiles, its money suggestions and the header's *Balance due* open the tab already narrowed.
+- **Car hire**: a transport vendor with no total of its own is costed from its cars on the Transport tab (each car's hire cost and paid), so a fleet priced car by car reaches the totals. A vendor with its own total keeps it, and its cars are then an itemised part of it, as linked expenses are. Cars with a cost but no vendor are named under the tiles, not counted (`lib/vendorMoney.ts`).
+
 - **Miscellaneous expenses**: spending that isn't a vendor (tips, puja, printing, a taxi), with amount, paid so far, date, who paid, a category and notes. One tied to a vendor is an itemised part of that vendor and is **not** counted again. Only unlinked ones go into the Overview's money, as *Miscellaneous expenses*. Export from the section's Actions menu.
 - **Files**: every vendor (its edit form, row menu → *Files…*, or the Files column) and every expense can carry files. Photos, PDF, Excel, CSV, Word and text, up to 15 MB each. Phone photos are cut down to 1600px on the device before upload, which also drops their location data. SVG and HTML are refused, since both can carry script.
 - **Preview**: a photo, a PDF in the browser's own viewer, a spreadsheet (SheetJS, imported only when one is opened, and rendered as text cells, never HTML) or a CSV, with previous/next and Download. Word and other files download.

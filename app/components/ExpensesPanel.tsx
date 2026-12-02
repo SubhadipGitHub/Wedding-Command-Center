@@ -9,6 +9,7 @@ import { downloadCSV } from "../../lib/csv";
 import { useColumnWidths, type ColumnSpec } from "../../lib/useColumnWidths";
 import { EXPENSE_CATEGORIES, type Attachment, type Expense } from "../../lib/attachments";
 import type { Vendor } from "../../lib/types";
+import { MONEY_FOCUS_LABELS, matchesMoneyFocus, type MoneyFocus } from "../../lib/vendorMoney";
 import { ColumnsMenu, DataTable, DropdownMenu, Modal, NoMatches, SearchInput, stickyColStyle } from "./ui";
 import { Field, FormLegend, FormSection } from "./forms";
 import { FormError } from "./StateViews";
@@ -47,6 +48,7 @@ const EMPTY: Draft = { title: "", category: "", amount: "", amount_paid: "", spe
 export function ExpensesPanel({
   eventId,
   expenses,
+  focus = null,
   vendors,
   attachments,
   canEdit,
@@ -58,6 +60,8 @@ export function ExpensesPanel({
 }: {
   eventId: string;
   expenses: Expense[];
+  /** The Vendors tab's selected Money tile, which narrows this list too. */
+  focus?: MoneyFocus | null;
   vendors: Vendor[];
   attachments: Attachment[];
   canEdit: boolean;
@@ -83,10 +87,10 @@ export function ExpensesPanel({
 
   const shown = useMemo(
     () =>
-      filterRows(expenses, query, (e) => [e.title, e.category, e.paid_by, e.notes, e.vendor_id ? vendorById[e.vendor_id]?.name : null]).sort(
-        (a, b) => (b.spent_on || b.created_at).localeCompare(a.spent_on || a.created_at)
-      ),
-    [expenses, query, vendorById]
+      filterRows(expenses, query, (e) => [e.title, e.category, e.paid_by, e.notes, e.vendor_id ? vendorById[e.vendor_id]?.name : null])
+        .filter((e) => !focus || matchesMoneyFocus(Number(e.amount) || 0, Number(e.amount_paid) || 0, focus))
+        .sort((a, b) => (b.spent_on || b.created_at).localeCompare(a.spent_on || a.created_at)),
+    [expenses, query, vendorById, focus]
   );
 
   const unlinked = expenses.filter((e) => !e.vendor_id);
@@ -270,7 +274,16 @@ export function ExpensesPanel({
             </td>
           </tr>
         )}
-        {expenses.length > 0 && shown.length === 0 && <NoMatches colSpan={cols.visibleCount} query={query} />}
+        {expenses.length > 0 && shown.length === 0 &&
+          (focus && !query.trim() ? (
+            <tr>
+              <td className="cell-detail" colSpan={cols.visibleCount}>
+                No expense under “{MONEY_FOCUS_LABELS[focus]}”.
+              </td>
+            </tr>
+          ) : (
+            <NoMatches colSpan={cols.visibleCount} query={query} />
+          ))}
       </DataTable>
 
       <Modal
