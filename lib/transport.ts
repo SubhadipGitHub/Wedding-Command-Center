@@ -106,6 +106,7 @@ export type Driver = {
       console, or an https link. Null until they set one, and absent entirely
       on a project where 20260917 hasn't been applied. */
   photo_url?: string | null;
+  created_at?: string;
 };
 
 export type DriverLocation = {
@@ -173,7 +174,18 @@ export type Ride = {
   ride_kind?: RideKind | null;
   /** The family member who planned it. Null = the guest booked it. */
   planned_by?: string | null;
+  /** AUTO: dispatch picks the driver. MANUAL: the family picked the car and
+      the ride goes to whoever drives it; never queued or auto-dispatched.
+      Absent until 20261025, which reads as AUTO. */
+  dispatch_mode?: DispatchMode;
 };
+
+export type DispatchMode = "AUTO" | "MANUAL";
+
+/** A ride the family booked a car for by hand. */
+export function isManual(r: Pick<Ride, "dispatch_mode">): boolean {
+  return r.dispatch_mode === "MANUAL";
+}
 
 /**
  * Who called a ride off.
@@ -734,6 +746,61 @@ export function isVehicleAvailableAt(
   if (to < from) return time >= from || time < to;
   return true;
 }
+
+/** Whether a car can be booked by hand for a ride, and if not, why. The same
+    checks, in the same order, as `admin_assign_vehicle` (20261025): seats,
+    hire dates and daily hours, then any other live ride holding the car. */
+export type CarFit = "free" | "small" | "off" | "busy";
+
+export function vehicleFit(
+  v: Pick<FleetVehicle, "id" | "seats" | "hire_start" | "hire_end" | "avail_from" | "avail_to">,
+  rides: Pick<Ride, "ride_id" | "vehicle_id" | "status" | "scheduled_time" | "est_duration_minutes">[],
+  probe: Pick<Ride, "scheduled_time" | "est_duration_minutes"> & { ride_id?: string | null },
+  party: number
+): CarFit {
+  if (v.seats < party) return "small";
+  if (!isVehicleAvailableAt(v, new Date(probe.scheduled_time))) return "off";
+  if (rides.some((r) => r.vehicle_id === v.id && r.ride_id !== probe.ride_id && holdsCar(r) && rideOverlaps(r, probe)))
+    return "busy";
+  return "free";
+}
+
+export const CAR_FIT_LABELS: Record<CarFit, string> = {
+  free: "free",
+  small: "too few seats",
+  off: "not hired then",
+  busy: "booked then",
+};
+
+/** Who takes a manual ride on this car: an active driver attached to it,
+    on duty at that time first, then the longest-serving. Twin of
+    `public.car_driver_for`. Null when nobody drives the car. */
+export function carDriverFor(
+  vehicleId: string | null | undefined,
+  drivers: Pick<Driver, "driver_id" | "vehicle_id" | "is_active" | "created_at">[],
+  shiftsByDriver: Record<string, DriverShift[]>,
+  at: Date | null
+): string | null {
+  if (!vehicleId) return null;
+  const onCar = drivers.filter((d) => d.vehicle_id === vehicleId && d.is_active);
+  if (onCar.length === 0) return null;
+  const onDuty = (d: (typeof onCar)[number]) => (at ? isOnDutyAt(shiftsByDriver[d.driver_id] || [], at) : false);
+  const sorted = [...onCar].sort(
+    (a, b) => Number(onDuty(b)) - Number(onDuty(a)) || (a.created_at || "").localeCompare(b.created_at || "")
+  );
+  return sorted[0].driver_id;
+}
+
+/** What `admin_assign_vehicle` answers, in words for the family. */
+export const ASSIGN_CAR_ERRORS: Record<string, string> = {
+  NOT_FOUND: "That ride no longer exists.",
+  UNDER_WAY: "That trip is already under way — a car can't be changed now.",
+  CLOSED: "That ride is finished or cancelled.",
+  VEHICLE_NOT_IN_EVENT: "That car is not on this wedding.",
+  TOO_SMALL: "That car has too few seats for this party.",
+  CAR_UNAVAILABLE: "That car isn't hired, or isn't available, at that time.",
+  CAR_BUSY: "That car is already booked for an overlapping ride.",
+};
 
 /** "08–20", "22–06", or "24h". */
 export function formatAvailability(v: Pick<FleetVehicle, "avail_from" | "avail_to">): string {

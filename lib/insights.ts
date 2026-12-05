@@ -107,6 +107,7 @@ export type RideLike = {
   driver_id: string | null;
   scheduled_time: string;
   accepted_at?: string | null;
+  dispatch_mode?: string | null;
 };
 
 const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
@@ -442,7 +443,9 @@ export function buildInsights(input: InsightInput): Insight[] {
   // Transport rules only exist where the rides table could be read. A project
   // without the transport migrations has nothing to be behind on.
   if (rides) {
-    const undispatched = rides.filter((r) => r.status === "PENDING_DISPATCH");
+    // A ride booked by hand is waiting on the family's choice of car, not on
+    // dispatch, and is never cancelled by the queue sweep.
+    const undispatched = rides.filter((r) => r.status === "PENDING_DISPATCH" && r.dispatch_mode !== "MANUAL");
     add({
       id: "rides-undispatched",
       severity: "warning",

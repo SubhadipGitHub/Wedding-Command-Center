@@ -709,7 +709,7 @@ function TransportBand({ rides, onGoToTab }: { rides: AlertRide[]; onGoToTab: (t
     const today = new Date().toISOString().slice(0, 10);
     return {
       today: rides.filter((r) => (r.scheduled_time || "").slice(0, 10) === today).length,
-      undispatched: rides.filter((r) => r.status === "PENDING_DISPATCH").length,
+      undispatched: rides.filter((r) => r.status === "PENDING_DISPATCH" && r.dispatch_mode !== "MANUAL").length,
       unaccepted: rides.filter((r) => r.status === "SCHEDULED" && r.driver_id && !r.accepted_at).length,
       overrides: rides.filter((r) => r.override_status === "PENDING").length,
     };

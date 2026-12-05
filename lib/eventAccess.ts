@@ -6,7 +6,17 @@
 // agrees with it: a viewer shouldn't be shown an "Add guest" button that the
 // database is only going to refuse.
 
-export type EventRole = "owner" | "admin" | "editor" | "coordinator" | "viewer";
+export type EventRole =
+  | "owner"
+  | "admin"
+  | "editor"
+  | "coordinator"
+  | "guest_coordinator"
+  | "fleet_coordinator"
+  | "viewer";
+
+/** The two halves of the deck a narrower coordinator is given. */
+export type DeckArea = "stay" | "transport";
 
 export type EventSummary = {
   id: string;
@@ -54,7 +64,8 @@ export function canAdmin(role: EventRole | null | undefined): boolean {
 }
 
 /** See costs, payments, expenses and the files attached to them. Everyone
-    but a coordinator, whose role is helping run the day, not the budget.
+    but the coordinators (all three kinds), whose role is helping run the
+    day, not the budget.
     The expenses and attachments tables enforce this in RLS
     (can_see_money, migration 20261011); the cost columns on vendors,
     bookings and cars are hidden by the deck. */
@@ -75,6 +86,32 @@ export function canDeleteRow(
   return canWrite(role) && !!createdBy && !!userId && createdBy === userId;
 }
 
+/** Can see this half of the deck at all. A guests & rooms coordinator never
+    sees transport, a fleet coordinator never sees hotels or rooms; everyone
+    else sees both. Mirrors can_read_area() in migration 20261025, which keeps
+    the other half's tables out of their reach in the database too. */
+export function canSeeArea(role: EventRole | null | undefined, area: DeckArea): boolean {
+  if (!role) return false;
+  if (area === "transport") return role !== "guest_coordinator";
+  return role !== "fleet_coordinator";
+}
+
+/** Read-only roles: they see, and change nothing anywhere. */
+export function isViewOnly(role: EventRole | null | undefined): boolean {
+  return role === "viewer" || role === "coordinator" || role === "guest_coordinator" || role === "fleet_coordinator";
+}
+
+/** The deck tabs a role is shown, or null for every tab. Only the two area
+    coordinators are narrowed; the database keeps money and the other area
+    from them, and this keeps the rest of the deck (vendors, tasks, the
+    invitation, ceremonies) off their screen. Their first tab is where they
+    land. */
+export function tabsFor(role: EventRole | null | undefined): readonly string[] | null {
+  if (role === "guest_coordinator") return ["guests", "rooms", "calendar", "profile", "help"];
+  if (role === "fleet_coordinator") return ["transport", "profile", "help"];
+  return null;
+}
+
 /** Rename or delete the event itself, and hand it to someone else. */
 export function isOwner(role: EventRole | null | undefined): boolean {
   return role === "owner";
@@ -85,6 +122,8 @@ export const ROLE_LABELS: Record<EventRole, string> = {
   admin: "Admin",
   editor: "Editor",
   coordinator: "Coordinator",
+  guest_coordinator: "Guests & rooms coordinator",
+  fleet_coordinator: "Fleet coordinator",
   viewer: "Viewer",
 };
 
@@ -93,11 +132,20 @@ export const ROLE_HELP: Record<EventRole, string> = {
   admin: "Everything in the deck, and can invite people and change what they're allowed to do.",
   editor: "Can add, edit and delete guests, vendors, rooms and ceremonies. Can't manage people.",
   coordinator: "Sees guests, rooms, ceremonies and transport to help coordinate. Can't change anything or see costs.",
+  guest_coordinator: "Sees guests, hotels and who's staying where. Nothing else in the deck, can't change anything, and sees no costs.",
+  fleet_coordinator: "Sees cars, drivers, rides and the live map. Nothing else in the deck, can't change anything, and sees no costs.",
   viewer: "Can see everything in this event, and change nothing.",
 };
 
 /** The roles someone can be invited as, or moved to. Owner is not one of them. */
-export const ASSIGNABLE_ROLES: Exclude<EventRole, "owner">[] = ["admin", "editor", "coordinator", "viewer"];
+export const ASSIGNABLE_ROLES: Exclude<EventRole, "owner">[] = [
+  "admin",
+  "editor",
+  "coordinator",
+  "guest_coordinator",
+  "fleet_coordinator",
+  "viewer",
+];
 
 /**
  * Postgres speaks in error codes and policy names; this turns the two the user
@@ -106,7 +154,7 @@ export const ASSIGNABLE_ROLES: Exclude<EventRole, "owner">[] = ["admin", "editor
 export function describeAccessError(message: string, role: EventRole | null): string {
   const m = (message || "").toLowerCase();
   if (m.includes("row-level security") || m.includes("row level security") || m.includes("violates policy")) {
-    return role === "viewer" || role === "coordinator"
+    return isViewOnly(role)
       ? "You have view-only access to this event — ask an admin to give you edit access."
       : "That change was refused by the event's permissions.";
   }

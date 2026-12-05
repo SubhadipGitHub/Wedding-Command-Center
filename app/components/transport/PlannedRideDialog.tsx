@@ -7,14 +7,19 @@
 //
 // Goes through `admin_create_ride` (20261007), which writes the ride, gives
 // every guest their PIN, and either pins the chosen driver or dispatches.
+// "By hand" (20261025) books a car instead: the ride goes to whoever drives
+// that car and auto-dispatch never touches it.
 
 import React, { useMemo, useState } from "react";
-import { ArrowUpDown, CalendarClock, Loader2, Plus, Repeat, Search, Timer, Users, X } from "lucide-react";
+import { ArrowUpDown, CalendarClock, Car, Loader2, Plus, Repeat, Search, Timer, Users, X, Zap } from "lucide-react";
 import { supabase } from "../../../lib/supabaseClient";
 import { btn, btnGhost, input } from "../../../lib/ui";
 import { LabeledField, Modal } from "../ui";
 import {
+  CAR_FIT_LABELS,
+  carDriverFor,
   estimateRideMinutes,
+  vehicleFit,
   holdsCar,
   isOnDutyAt,
   isVehicleAvailableAt,
@@ -111,6 +116,63 @@ function DriverSelect({
   );
 }
 
+/** Book a particular car. Only a free car can be picked: the database makes
+    the same checks (admin_assign_vehicle) and would refuse the rest. */
+function CarSelect({
+  value,
+  onChange,
+  vehicles,
+  drivers,
+  shiftsByDriver,
+  rides,
+  whenIso,
+  est,
+  party,
+  label,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  vehicles: FleetVehicle[];
+  drivers: Driver[];
+  shiftsByDriver: Record<string, DriverShift[]>;
+  rides: Ride[];
+  whenIso: string | null;
+  est: number;
+  party: number;
+  label: string;
+}) {
+  const rows = vehicles
+    .map((v) => ({
+      v,
+      fit: whenIso ? vehicleFit(v, rides, { scheduled_time: whenIso, est_duration_minutes: est }, party) : ("free" as const),
+    }))
+    .sort((a, b) => Number(b.fit === "free") - Number(a.fit === "free") || a.v.vehicle_name.localeCompare(b.v.vehicle_name));
+  const chosen = rows.find((r) => r.v.id === value);
+  const driverId = carDriverFor(value, drivers, shiftsByDriver, whenIso ? new Date(whenIso) : null);
+  const driver = drivers.find((d) => d.driver_id === driverId);
+  return (
+    <LabeledField label={label}>
+      <select style={input} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Choose the car later</option>
+        {rows.map(({ v, fit }) => (
+          <option key={v.id} value={v.id} disabled={fit !== "free"}>
+            {fit === "free" ? "●" : CAR_FIT_LABELS[fit]} {v.vehicle_name}
+            {v.vehicle_plate?.trim() ? ` · ${v.vehicle_plate.trim()}` : " · TBA"} {v.seats}s
+          </option>
+        ))}
+      </select>
+      {chosen && (
+        <span
+          style={{ fontSize: 11.5, color: driver ? "var(--color-text-muted)" : "var(--color-warning-fg)" }}
+          role="status"
+        >
+          {driver ? `${driver.name} drives it` : "Nobody drives this car in the app yet"}
+        </span>
+      )}
+    </LabeledField>
+  );
+}
+
 export default function PlannedRideDialog({
   open,
   prefill,
@@ -152,6 +214,9 @@ export default function PlannedRideDialog({
   const [retWhen, setRetWhen] = useState("");
   const [retEstEdit, setRetEstEdit] = useState<string | null>(null);
   const [retDriver, setRetDriver] = useState("");
+  const [manual, setManual] = useState(false);
+  const [car, setCar] = useState("");
+  const [retCar, setRetCar] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -186,7 +251,7 @@ export default function PlannedRideDialog({
     if (!valid) return;
     setBusy(true);
     setErr(null);
-    const call = (pickup: string, dropoff: string, at: string, k: RideKind, minutes: number, drv: string) =>
+    const call = (pickup: string, dropoff: string, at: string, k: RideKind, minutes: number, drv: string, vehicle: string) =>
       supabase.rpc("admin_create_ride", {
         p_event: eventId,
         p_pickup: pickup,
@@ -196,11 +261,14 @@ export default function PlannedRideDialog({
         p_guests: picked,
         p_kind: k,
         p_est_minutes: minutes,
-        p_driver: drv || null,
+        p_driver: manual ? null : drv || null,
         p_ref: ref || null,
         p_notes: null,
+        // Only sent when booking by hand, so an auto ride still plans on a
+        // database without 20261025.
+        ...(manual ? { p_manual: true, p_vehicle: vehicle || null } : {}),
       });
-    const first = await call(from, to, whenIso!, effKind, est, driver);
+    const first = await call(from, to, whenIso!, effKind, est, driver, car);
     if (first.error) {
       setBusy(false);
       setErr(first.error.message);
@@ -208,7 +276,7 @@ export default function PlannedRideDialog({
     }
     let created = 1;
     if (withReturn && retIso) {
-      const back = await call(to, from, retIso, RETURN_KIND[effKind], retEst, retDriver);
+      const back = await call(to, from, retIso, RETURN_KIND[effKind], retEst, retDriver, retCar);
       if (back.error) {
         setBusy(false);
         onDone(created, `Outbound saved; return failed: ${back.error.message}`);
@@ -377,18 +445,56 @@ export default function PlannedRideDialog({
           <input style={input} placeholder="AI 763" maxLength={40} value={ref} onChange={(e) => setRef(e.target.value)} />
         </LabeledField>
 
-        <DriverSelect
-          label="Driver"
-          value={driver}
-          onChange={setDriver}
-          drivers={drivers}
-          vehicleById={vehicleById}
-          shiftsByDriver={shiftsByDriver}
-          rides={rides}
-          whenIso={whenIso}
-          est={est}
-          party={party}
-        />
+        <div className="subtab-row" role="radiogroup" aria-label="Dispatch" style={{ gridColumn: "1 / -1", margin: 0 }}>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={!manual}
+            className={`subtab-btn${!manual ? " active" : ""}`}
+            style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
+            onClick={() => setManual(false)}
+          >
+            <Zap size={14} aria-hidden /> Auto-dispatch
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={manual}
+            className={`subtab-btn${manual ? " active" : ""}`}
+            style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
+            onClick={() => setManual(true)}
+          >
+            <Car size={14} aria-hidden /> Book a car by hand
+          </button>
+        </div>
+
+        {manual ? (
+          <CarSelect
+            label="Car"
+            value={car}
+            onChange={setCar}
+            vehicles={vehicles}
+            drivers={drivers}
+            shiftsByDriver={shiftsByDriver}
+            rides={rides}
+            whenIso={whenIso}
+            est={est}
+            party={party}
+          />
+        ) : (
+          <DriverSelect
+            label="Driver"
+            value={driver}
+            onChange={setDriver}
+            drivers={drivers}
+            vehicleById={vehicleById}
+            shiftsByDriver={shiftsByDriver}
+            rides={rides}
+            whenIso={whenIso}
+            est={est}
+            party={party}
+          />
+        )}
 
         <div style={{ display: "flex", alignItems: "flex-end", minHeight: 58 }}>
           <button
@@ -426,18 +532,33 @@ export default function PlannedRideDialog({
                 onChange={(e) => setRetEstEdit(e.target.value)}
               />
             </LabeledField>
-            <DriverSelect
-              label="Return driver"
-              value={retDriver}
-              onChange={setRetDriver}
-              drivers={drivers}
-              vehicleById={vehicleById}
-              shiftsByDriver={shiftsByDriver}
-              rides={rides}
-              whenIso={retIso}
-              est={retEst}
-              party={party}
-            />
+            {manual ? (
+              <CarSelect
+                label="Return car"
+                value={retCar}
+                onChange={setRetCar}
+                vehicles={vehicles}
+                drivers={drivers}
+                shiftsByDriver={shiftsByDriver}
+                rides={rides}
+                whenIso={retIso}
+                est={retEst}
+                party={party}
+              />
+            ) : (
+              <DriverSelect
+                label="Return driver"
+                value={retDriver}
+                onChange={setRetDriver}
+                drivers={drivers}
+                vehicleById={vehicleById}
+                shiftsByDriver={shiftsByDriver}
+                rides={rides}
+                whenIso={retIso}
+                est={retEst}
+                party={party}
+              />
+            )}
           </>
         )}
 

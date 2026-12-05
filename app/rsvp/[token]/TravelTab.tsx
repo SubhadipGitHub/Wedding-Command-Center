@@ -630,7 +630,10 @@ export default function TravelTab({
               {r.flight_train_ref ? ` · ${r.flight_train_ref}` : ""}
             </div>
 
-            {r.driver_name ? (
+            {/* A car the family booked by hand can be theirs before anyone
+                is named to drive it (20261025): the car and the PIN are
+                already real, so they are shown, and the driver follows. */}
+            {r.driver_name || r.vehicle_name ? (
               <div
                 style={{
                   background: "var(--color-surface-alt)",
@@ -643,18 +646,47 @@ export default function TravelTab({
                   {/* The face to look for. Set by the driver in their own
                       console; falls back to their initials on the brand
                       gradient when they haven't taken one. */}
-                  <DriverPhoto
-                    name={r.driver_name}
-                    photoUrl={r.driver_photo_url}
-                    size={54}
-                    ring={r.can_track}
-                  />
+                  {r.driver_name ? (
+                    <DriverPhoto
+                      name={r.driver_name}
+                      photoUrl={r.driver_photo_url}
+                      size={54}
+                      ring={r.can_track}
+                    />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        width: 54,
+                        height: 54,
+                        borderRadius: "50%",
+                        flexShrink: 0,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        background: "var(--color-chip)",
+                        color: "var(--color-primary)",
+                      }}
+                    >
+                      <Car size={24} />
+                    </span>
+                  )}
                   <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontSize: 12, color: "var(--color-text-muted)" }}>Your driver</div>
-                    <div style={{ fontWeight: 600, fontSize: 15 }}>{r.driver_name}</div>
+                    <div style={{ fontSize: 12, color: "var(--color-text-muted)" }}>
+                      {r.driver_name ? "Your driver" : "Your car"}
+                    </div>
+                    <div style={{ fontWeight: 600, fontSize: 15 }}>{r.driver_name || r.vehicle_name}</div>
                     <div style={{ fontSize: 13, color: "var(--color-text-muted)", marginTop: 2 }}>
-                      {r.vehicle_name}
-                      {r.vehicle_plate ? ` · ${r.vehicle_plate}` : ""}
+                      {r.driver_name ? (
+                        <>
+                          {r.vehicle_name}
+                          {r.vehicle_plate ? ` · ${r.vehicle_plate}` : ""}
+                        </>
+                      ) : (
+                        <>
+                          {r.vehicle_plate ? `${r.vehicle_plate} · ` : ""}Driver to be confirmed — we&apos;ll tell you who.
+                        </>
+                      )}
                     </div>
                     {r.driver_phone && (
                       <a
