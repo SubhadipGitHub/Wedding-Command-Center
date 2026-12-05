@@ -220,3 +220,53 @@ describe("isoToIstLocal", () => {
     expect(isoToIstLocal(istLocalToIso("2026-12-10T07:05")!)).toBe("2026-12-10T07:05");
   });
 });
+
+import { carDriverFor, isManual, vehicleFit, type DriverShift as Shift } from "./transport";
+
+describe("manual rides: booking a car by hand", () => {
+  const car = { id: "car1", seats: 4, hire_start: "2026-12-08", hire_end: "2026-12-16", avail_from: null, avail_to: null };
+  const at = "2026-12-10T06:00:00.000Z"; // 11:30 IST
+  const probe = { ride_id: "new", scheduled_time: at, est_duration_minutes: 60 };
+
+  it("a free car fits", () => {
+    expect(vehicleFit(car, [], probe, 3)).toBe("free");
+  });
+
+  it("refuses too few seats before anything else", () => {
+    expect(vehicleFit(car, [], probe, 5)).toBe("small");
+  });
+
+  it("refuses a car outside its hire dates", () => {
+    expect(vehicleFit({ ...car, hire_end: "2026-12-09" }, [], probe, 2)).toBe("off");
+  });
+
+  it("refuses a car another live ride holds at an overlapping time", () => {
+    const other = { ride_id: "r2", vehicle_id: "car1", status: "SCHEDULED" as const, scheduled_time: "2026-12-10T06:30:00.000Z", est_duration_minutes: 45 };
+    expect(vehicleFit(car, [other], probe, 2)).toBe("busy");
+    expect(vehicleFit(car, [{ ...other, status: "CANCELLED" as const }], probe, 2)).toBe("free");
+    expect(vehicleFit(car, [{ ...other, vehicle_id: "car2" }], probe, 2)).toBe("free");
+    // The ride being re-pointed does not block itself.
+    expect(vehicleFit(car, [{ ...other, ride_id: "new" }], probe, 2)).toBe("free");
+  });
+
+  it("the ride follows whoever drives the car, on duty first, then longest-serving", () => {
+    const drivers = [
+      { driver_id: "late", vehicle_id: "car1", is_active: true, created_at: "2026-11-02" },
+      { driver_id: "early", vehicle_id: "car1", is_active: true, created_at: "2026-11-01" },
+      { driver_id: "other", vehicle_id: "car2", is_active: true, created_at: "2026-10-01" },
+      { driver_id: "gone", vehicle_id: "car1", is_active: false, created_at: "2026-10-01" },
+    ];
+    expect(carDriverFor("car1", drivers, {}, new Date(at))).toBe("early");
+    // "early" is rostered for another day only, so "late" is the one on duty.
+    const offShift: Shift = { driver_id: "early", work_date: "2026-12-11", start_time: "08:00", end_time: "20:00" } as Shift;
+    expect(carDriverFor("car1", drivers, { early: [offShift] }, new Date(at))).toBe("late");
+    expect(carDriverFor("car3", drivers, {}, new Date(at))).toBeNull();
+    expect(carDriverFor(null, drivers, {}, new Date(at))).toBeNull();
+  });
+
+  it("only MANUAL is manual; a ride from before the column is AUTO", () => {
+    expect(isManual({ dispatch_mode: "MANUAL" })).toBe(true);
+    expect(isManual({ dispatch_mode: "AUTO" })).toBe(false);
+    expect(isManual({})).toBe(false);
+  });
+});

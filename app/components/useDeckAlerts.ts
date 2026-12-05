@@ -42,6 +42,9 @@ export type AlertRide = {
       request that ran out of time in the queue from a car somebody called
       back — the family are the ones who could have prevented the first. */
   cancelled_by?: string | null;
+  /** MANUAL: the family books the car by hand, so a ride with no driver is
+      waiting on them, not on dispatch. Absent until 20261025. */
+  dispatch_mode?: string | null;
 };
 
 type AlertGuest = {
@@ -122,16 +125,15 @@ export function useDeckAlerts({
 
   const poll = useCallback(async () => {
     if (!eventId) return;
-    const { data, error } = await supabase
-      .from("rides")
-      .select(
-        "ride_id,status,override_status,driver_id,scheduled_time,accepted_at,assigned_at,cancelled_by"
-      )
-      .eq("event_id", eventId);
+    const cols = "ride_id,status,override_status,driver_id,scheduled_time,accepted_at,assigned_at,cancelled_by";
+    const ask = (select: string) => supabase.from("rides").select(select).eq("event_id", eventId);
+    let { data, error } = await ask(`${cols},dispatch_mode`);
+    // dispatch_mode arrives with 20261025; until then, the same poll without it.
+    if (error) ({ data, error } = await ask(cols));
     // A project without the transport migrations, or a viewer without read
     // access, simply never produces an alert. Nothing to say on screen.
     if (error) return;
-    setRides((data as AlertRide[]) || []);
+    setRides((data as unknown as AlertRide[]) || []);
   }, [eventId]);
 
   const pollGuests = useCallback(async () => {
@@ -201,6 +203,14 @@ export function useDeckAlerts({
       }
 
       if (r.status !== wasStatus) {
+        if (r.status === "PENDING_DISPATCH" && r.dispatch_mode === "MANUAL") {
+          return {
+            id: `ride:${r.ride_id}:needs-car`,
+            title: "A ride booked by hand needs a car",
+            body: `${when} · its car was taken off. Choose another under Transport → Rides.`,
+            tone: "alert",
+          };
+        }
         if (r.status === "PENDING_DISPATCH") {
           return {
             id: `ride:${r.ride_id}:undispatched`,

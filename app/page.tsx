@@ -195,8 +195,10 @@ import {
   EventSummary,
   ROLE_LABELS,
   canWrite,
+  canAdmin,
   canSeeMoney,
   canDeleteRow,
+  tabsFor,
   describeAccessError,
 } from "../lib/eventAccess";
 import {
@@ -622,10 +624,6 @@ const SUBTAB_LABELS: Partial<Record<TabKey, string>> = {
   invitation: "Invitation page",
   messages: "Messages",
 };
-
-function groupOf(tab: TabKey) {
-  return NAV_GROUPS.find((g) => g.tabs.includes(tab));
-}
 
 // The groups a phone is opened for, on its tab bar; the rest are under "More".
 const PHONE_GROUPS = ["overview", "guests", "rooms", "transport"];
@@ -1171,6 +1169,19 @@ export default function Home() {
     "rooms",
     oneOf("overview", "tasks", "calendar", "rooms", "events", "invitation", "messages", "guests", "vendors", "transport", "sharing", "profile", "help")
   );
+
+  // An area coordinator is shown only their half of the deck (tabsFor,
+  // lib/eventAccess.ts); everyone else every tab. A remembered tab or a
+  // pasted link that falls outside it lands on their first tab instead.
+  const roleTabs = tabsFor(role);
+  const tabAllowed = (k: TabKey) => !roleTabs || roleTabs.includes(k);
+  const navGroups = roleTabs
+    ? NAV_GROUPS.map((g) => ({ ...g, tabs: g.tabs.filter((k) => roleTabs.includes(k)) })).filter((g) => g.tabs.length > 0)
+    : NAV_GROUPS;
+  const phoneGroups = PHONE_GROUPS.filter((k) => navGroups.some((g) => g.key === k));
+  useEffect(() => {
+    if (roleTabs && !roleTabs.includes(tab)) setTab(roleTabs[0] as TabKey);
+  }, [roleTabs, tab, setTab]);
 
   // The About panel: what this tab is for and how its numbers are counted.
   // It replaced the paragraph under every title. Closed on every tab change,
@@ -4158,13 +4169,13 @@ export default function Home() {
   }
 
   const activeNav = TAB_META.find((n) => n.key === tab)!;
-  const activeGroup = groupOf(tab);
-  const inPhoneBar = !!activeGroup && PHONE_GROUPS.includes(activeGroup.key);
+  const activeGroup = navGroups.find((g) => g.tabs.includes(tab));
+  const inPhoneBar = !!activeGroup && phoneGroups.includes(activeGroup.key);
 
   // The top bar's chips: what someone opens the deck to check, each one a way
   // into the tab that counts it. Whole-wedding numbers (`guestTotalsAll`), so a
   // ceremony picked on the Guests tab never shrinks them.
-  const kpis: {
+  const kpisAll: {
     key: string;
     icon: React.ComponentType<{ size?: number }>;
     label: string;
@@ -4189,13 +4200,20 @@ export default function Home() {
           : []),
       ]
     : [];
+  const kpis = kpisAll.filter((k) => tabAllowed(k.tab));
 
   // Everything "Jump to…" can reach. Built only while it is open: a few hundred
   // guests is nothing to filter, but nothing at all to build on every render.
   function paletteItems(): PaletteItem[] {
     return [
-      ...TAB_META.map((n) => ({ id: `tab-${n.key}`, group: "Go to", label: n.label, icon: n.icon, run: () => setTab(n.key) })),
-      ...guests.map((g) => ({
+      ...TAB_META.filter((n) => tabAllowed(n.key)).map((n) => ({
+        id: `tab-${n.key}`,
+        group: "Go to",
+        label: n.label,
+        icon: n.icon,
+        run: () => setTab(n.key),
+      })),
+      ...(tabAllowed("guests") ? guests : []).map((g) => ({
         id: `guest-${g.id}`,
         group: "Guests",
         label: g.name,
@@ -4209,7 +4227,7 @@ export default function Home() {
           setTab("guests");
         },
       })),
-      ...vendors.map((v) => ({
+      ...(tabAllowed("vendors") ? vendors : []).map((v) => ({
         id: `vendor-${v.id}`,
         group: "Vendors",
         label: v.name,
@@ -4265,7 +4283,7 @@ export default function Home() {
         </button>
 
         <nav className="rail-nav" aria-label="Deck" ref={railNavRef}>
-          {NAV_GROUPS.map((item) => {
+          {navGroups.map((item) => {
             const Icon = item.icon;
             const active = item.tabs.includes(tab);
             return (
@@ -7596,6 +7614,7 @@ export default function Home() {
             currentUserId={userId}
             showMoney={showMoney}
             canDelete={canDelete}
+            canAdmin={canAdmin(role)}
           />
         )}
 
@@ -8128,8 +8147,8 @@ export default function Home() {
           thumb reach, and "More" for the rest. Hidden above 640px, where the
           rail does this job. */}
       <nav className="app-tabbar" aria-label="Deck, phone">
-        {PHONE_GROUPS.map((key) => {
-          const item = NAV_GROUPS.find((g) => g.key === key)!;
+        {phoneGroups.map((key) => {
+          const item = navGroups.find((g) => g.key === key)!;
           const Icon = item.icon;
           const active = item.tabs.includes(tab);
           return (
@@ -8167,7 +8186,7 @@ export default function Home() {
       <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="More" icon={LayoutGrid} maxWidth={480}>
         <div className="more-grid">
           {[
-            ...NAV_GROUPS.filter((g) => !PHONE_GROUPS.includes(g.key)),
+            ...navGroups.filter((g) => !phoneGroups.includes(g.key)),
             // Profile is the avatar in the phone's top bar; Help has no other
             // way in on a phone, so it is listed here with the groups.
             { key: "help", label: "Help", icon: LifeBuoy, tabs: ["help"] as TabKey[] },

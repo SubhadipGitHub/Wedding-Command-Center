@@ -522,10 +522,21 @@ export default function RsvpForm({ token }: { token: string }) {
     signatureOf: (r) => `${r.status}|${r.driver_name || ""}|${r.vehicle_plate || ""}`,
     describe: (r, previous) => {
       const driver = [r.driver_name, r.vehicle_name, r.vehicle_plate].filter(Boolean).join(" · ");
+      // A car booked by hand before anyone is named to drive it (20261025).
+      const carOnly =
+        !r.driver_name && r.vehicle_name
+          ? {
+              id: `ride:${r.ride_id}:car:${r.vehicle_plate || r.vehicle_name}`,
+              title: "Your car is booked",
+              body: `${driver}. We'll tell you who is driving.`,
+              tone: "success" as const,
+            }
+          : null;
       if (previous === null) {
         // A car that was found for them. "Looking for a driver" is not news —
         // they have just pressed the button and the page already says so.
         if (r.status !== "SCHEDULED") return null;
+        if (carOnly) return carOnly;
         return {
           // Scoped to the driver, not just the ride: the feed de-duplicates by
           // id, so a ride that is re-dispatched to somebody else would
@@ -540,6 +551,7 @@ export default function RsvpForm({ token }: { token: string }) {
       if (r.status !== wasStatus) {
         switch (r.status) {
           case "SCHEDULED":
+            if (carOnly) return carOnly;
             return {
               id: `ride:${r.ride_id}:assigned:${r.driver_name || "?"}`,
               // Coming back from PENDING_DISPATCH means a driver dropped it

@@ -31,6 +31,7 @@ import {
   stickyColStyle,
   Tile,
   usePagedList,
+  type MenuItem,
 } from "./ui";
 import { useColumnWidths, type ColumnSpec } from "../../lib/useColumnWidths";
 import { LiveStatus } from "./StateViews";
@@ -59,6 +60,12 @@ import {
   formatRate,
   CHARGE_BASIS_LABELS,
   shiftCovering,
+  ASSIGN_CAR_ERRORS,
+  CAR_FIT_LABELS,
+  carDriverFor,
+  holdsCar,
+  isManual,
+  vehicleFit,
   type AuthorizedLocation,
   type Driver,
   type DriverLocation,
@@ -90,6 +97,8 @@ import {
   ChevronLeft,
   ChevronRight,
   CheckCircle2,
+  CircleCheckBig,
+  Zap,
   Clock,
   Copy,
   Crosshair,
@@ -161,6 +170,8 @@ type Props = {
   showMoney?: boolean;
   /** The owner or an admin deletes any car; an editor only one they added. */
   canDelete?: (row: { created_by?: string | null }) => boolean;
+  /** The owner or an admin: may delete drivers and rides (20261025). */
+  canAdmin?: boolean;
 };
 
 const PAGE_SIZE = 25;
@@ -220,6 +231,7 @@ export default function TransportTab({
   currentUserId = null,
   showMoney = true,
   canDelete = () => false,
+  canAdmin = false,
 }: Props) {
   // Remembered per event (lib/sticky.ts): someone working the roster all
   // morning should not be dropped back on the map by every reload.
@@ -307,6 +319,9 @@ export default function TransportTab({
   const [winBuffer, setWinBuffer] = useState("2");
 
   const [reassignRide, setReassignRide] = useState<Ride | null>(null);
+  // Booking a car by hand (20261025): the ride, and the car picked for it.
+  const [carRide, setCarRide] = useState<Ride | null>(null);
+  const [carChoice, setCarChoice] = useState("");
   const [reassignDriver, setReassignDriver] = useState("");
 
   // Duty is a function of the clock, not of anything we fetch, so the board
@@ -879,6 +894,98 @@ export default function TransportTab({
     loadAll();
   }
 
+  function openCarPicker(r: Ride) {
+    setCarRide(r);
+    setCarChoice(r.vehicle_id && isManual(r) ? r.vehicle_id : "");
+  }
+
+  /** Book a car for a ride by hand. The ride leaves auto-dispatch for good
+      (until handed back) and goes to whoever drives that car. */
+  async function saveCar() {
+    if (!carRide) return;
+    setBusy(true);
+    const { data, error: e } = await supabase.rpc("admin_assign_vehicle", {
+      p_ride_id: carRide.ride_id,
+      p_vehicle: carChoice || null,
+    });
+    setBusy(false);
+    if (e) {
+      setError(e.message);
+      return;
+    }
+    if (data !== "OK") {
+      setError(ASSIGN_CAR_ERRORS[data as string] || `That car could not be booked (${data}).`);
+      return;
+    }
+    const car = vehicleById[carChoice];
+    const driver = driverById[carDriverFor(carChoice, drivers, shiftsByDriver, new Date(carRide.scheduled_time)) || ""];
+    setNotice(
+      car
+        ? `${car.vehicle_name} (${plateOf(car)}) booked${driver ? ` — ${driver.name} drives it` : " — no driver on that car yet"}.`
+        : "Car taken off — the ride waits for you to choose one."
+    );
+    setCarRide(null);
+    loadAll();
+  }
+
+  async function backToAuto(r: Ride) {
+    const { error: e } = await supabase.rpc("admin_assign_ride", { p_ride_id: r.ride_id, p_driver: null });
+    if (e) setError(e.message);
+    else setNotice("Handed back to auto-dispatch.");
+    loadAll();
+  }
+
+  /** A car nobody drives in the app can't be ended from the console. */
+  async function completeRide(r: Ride) {
+    if (!window.confirm("Mark this ride as done? Use it once the car has dropped the guests off.")) return;
+    const { data, error: e } = await supabase.rpc("admin_complete_ride", { p_ride_id: r.ride_id });
+    if (e) setError(e.message);
+    else if (data === false) setError("Only a car booked by hand with no driver in the app can be marked done here.");
+    else setNotice("Ride marked done.");
+    loadAll();
+  }
+
+  async function deleteRide(r: Ride) {
+    const guestName = guestById[r.requested_by_guest_id || ""]?.name || "this guest";
+    const upcoming = (r.status === "PENDING_DISPATCH" || r.status === "SCHEDULED") && new Date(r.scheduled_time).getTime() > Date.now();
+    const tail = upcoming
+      ? ` It hasn't happened yet, so ${guestName}${r.driver_id ? " and the driver" : ""} will be told it's cancelled.`
+      : " Its record, PINs and route go with it.";
+    if (!window.confirm(`Delete the ride for ${guestName} at ${formatRideTime(r.scheduled_time)}?${tail}\n\nThis can't be undone.`)) return;
+    const { data, error: e } = await supabase.from("rides").delete().eq("ride_id", r.ride_id).select("ride_id");
+    if (e) {
+      setError(e.message);
+      return;
+    }
+    setNotice(
+      data && data.length > 0 ? "Ride deleted." : "That ride is under way or already gone — cancel a trip under way before deleting it."
+    );
+    loadAll();
+  }
+
+  async function deleteDriver(d: Driver) {
+    const theirs = rides.filter((r) => r.driver_id === d.driver_id);
+    const upcoming = theirs.filter((r) => r.status === "SCHEDULED").length;
+    const live = theirs.filter((r) => r.status === "EN_ROUTE" || r.status === "IN_PROGRESS").length;
+    const past = theirs.filter((r) => r.status === "COMPLETED").length;
+    const lines = [
+      upcoming > 0
+        ? `${upcoming} upcoming trip${upcoming === 1 ? "" : "s"} go${upcoming === 1 ? "es" : ""} back to dispatch (or to the next driver of a car booked by hand).`
+        : null,
+      live > 0 ? `${live} trip${live === 1 ? " is" : "s are"} under way right now and will be left with no driver.` : null,
+      past > 0 ? `${past} past ride${past === 1 ? "" : "s"} will no longer show who drove.` : null,
+      "Their link and PIN stop working.",
+    ].filter(Boolean);
+    if (!window.confirm(`Delete ${d.name}?\n\n${lines.join("\n")}\n\nThis can't be undone.`)) return;
+    const { data, error: e } = await supabase.from("drivers").delete().eq("driver_id", d.driver_id).select("driver_id");
+    if (e) {
+      setError(e.message);
+      return;
+    }
+    setNotice(data && data.length > 0 ? `${d.name} deleted.` : "Only the owner or an admin can delete a driver.");
+    loadAll();
+  }
+
   function openVehicle(v?: FleetVehicle) {
     setVehicleModal(v ? v.id : "__new__");
     setVeName(v?.vehicle_name || "");
@@ -961,7 +1068,10 @@ export default function TransportTab({
 
   async function deleteVehicle(v: FleetVehicle) {
     const drivingIt = drivers.filter((d) => d.vehicle_id === v.id).length;
-    const tail = drivingIt > 0 ? ` ${drivingIt} driver${drivingIt === 1 ? " is" : "s are"} assigned to it and will be left without a car.` : "";
+    const booked = rides.filter((r) => r.vehicle_id === v.id && isManual(r) && r.status === "SCHEDULED").length;
+    const tail =
+      (drivingIt > 0 ? ` ${drivingIt} driver${drivingIt === 1 ? " is" : "s are"} assigned to it and will be left without a car.` : "") +
+      (booked > 0 ? ` ${booked} ride${booked === 1 ? " was" : "s were"} booked on it by hand and will need a car again.` : "");
     if (!window.confirm(`Delete ${v.vehicle_name} (${plateOf(v)})?${tail} Past rides keep their history. This can't be undone.`)) return;
     const { data, error: err } = await supabase.from("fleet_vehicles").delete().eq("id", v.id).select("id");
     if (err) {
@@ -1583,7 +1693,12 @@ export default function TransportTab({
                           “{r.override_reason || "no reason given"}”
                         </div>
                       )}
-                      {r.status === "PENDING_DISPATCH" && (
+                      {r.status === "PENDING_DISPATCH" && isManual(r) && (
+                        <div style={{ color: "var(--color-warning-fg)", marginTop: 4 }}>
+                          Booked by hand — choose a car for it. Auto-dispatch leaves it alone.
+                        </div>
+                      )}
+                      {r.status === "PENDING_DISPATCH" && !isManual(r) && (
                         <div style={{ color: "var(--color-danger-fg)", marginTop: 4 }}>
                           No driver was free — add a vehicle, free someone up, or assign by hand.
                           {/* The deadline, because the guest has been given it
@@ -1635,6 +1750,10 @@ export default function TransportTab({
                             Deny
                           </button>
                         </>
+                      ) : isManual(r) ? (
+                        <button className="btn-anim" style={btnGhost} onClick={() => openCarPicker(r)}>
+                          <Car size={14} /> Choose a car
+                        </button>
                       ) : (
                         <button
                           className="btn-anim"
@@ -1808,8 +1927,32 @@ export default function TransportTab({
                     </td>
                     )}
                     {rideCols.show("driver") && (
-                    <td title={d ? `${d.name}${v ? ` · ${plateOf(v)}` : ""}` : undefined}>
-                      {d ? (
+                    <td
+                      title={
+                        isManual(r)
+                          ? `Car booked by hand${v ? ` · ${v.vehicle_name} · ${plateOf(v)}` : " · no car yet"}${d ? ` · ${d.name} drives it` : v ? " · no driver on it yet" : ""}`
+                          : d
+                            ? `${d.name}${v ? ` · ${plateOf(v)}` : ""}`
+                            : undefined
+                      }
+                    >
+                      {isManual(r) ? (
+                        <>
+                          <span className="cell-clip">
+                            {v ? (
+                              <>
+                                {v.vehicle_name} · {plateOf(v)}
+                              </>
+                            ) : (
+                              <span style={{ color: "var(--color-warning-fg)" }}>needs a car</span>
+                            )}
+                          </span>
+                          <span className="cell-sub">
+                            <span style={{ fontWeight: 600, letterSpacing: 0.3, color: "var(--color-primary)", marginRight: 6 }}>BY HAND</span>
+                            {d ? d.name : v ? "no driver yet" : ""}
+                          </span>
+                        </>
+                      ) : d ? (
                         <>
                           <span className="cell-clip">{d.name}</span>
                           <span className="cell-sub">{v ? plateOf(v) : "—"}</span>
@@ -1845,7 +1988,7 @@ export default function TransportTab({
                     </td>
                     )}
                     <td style={{ overflow: "visible" }}>
-                      {canEdit && (
+                      {(canEdit || canAdmin) && (
                       <DropdownMenu
                         align="right"
                         trigger={(open, toggle) => (
@@ -1859,28 +2002,51 @@ export default function TransportTab({
                             <MoreVertical size={15} />
                           </button>
                         )}
-                        items={[
-                          {
-                            label: "Assign by hand",
-                            icon: UserPlus,
-                            onClick: () => {
-                              setReassignRide(r);
-                              setReassignDriver(r.driver_id || "");
-                            },
-                          },
-                          {
-                            label: "Re-run auto-dispatch",
-                            icon: RefreshCw,
-                            onClick: async () => {
-                              await supabase.rpc("dispatch_ride_for_event", {
-                                p_event: eventId,
-                                p_ride_id: r.ride_id,
-                              });
-                              loadAll();
-                            },
-                          },
-                          { label: "Cancel ride", icon: Trash2, danger: true, onClick: () => cancelRide(r) },
-                        ]}
+                        items={(() => {
+                          const open = r.status === "PENDING_DISPATCH" || r.status === "SCHEDULED";
+                          const underWay = r.status === "EN_ROUTE" || r.status === "IN_PROGRESS";
+                          const items: MenuItem[] = [];
+                          if (canEdit && open && isManual(r)) {
+                            items.push({ label: r.vehicle_id ? "Change car" : "Choose a car", icon: Car, onClick: () => openCarPicker(r) });
+                            if (r.status === "SCHEDULED" && !r.driver_id)
+                              items.push({ label: "Mark done", icon: CircleCheckBig, onClick: () => completeRide(r) });
+                            items.push({ label: "Back to auto-dispatch", icon: Zap, onClick: () => backToAuto(r) });
+                          } else if (canEdit && open) {
+                            items.push(
+                              {
+                                label: "Assign by hand",
+                                icon: UserPlus,
+                                onClick: () => {
+                                  setReassignRide(r);
+                                  setReassignDriver(r.driver_id || "");
+                                },
+                              },
+                              { label: "Book a car by hand", icon: Car, onClick: () => openCarPicker(r) },
+                              {
+                                label: "Re-run auto-dispatch",
+                                icon: RefreshCw,
+                                onClick: async () => {
+                                  await supabase.rpc("dispatch_ride_for_event", {
+                                    p_event: eventId,
+                                    p_ride_id: r.ride_id,
+                                  });
+                                  loadAll();
+                                },
+                              }
+                            );
+                          }
+                          if (canEdit && (open || underWay))
+                            items.push({ label: "Cancel ride", icon: X, danger: true, onClick: () => cancelRide(r) });
+                          if (canAdmin && !underWay)
+                            items.push({
+                              label: "Delete ride",
+                              icon: Trash2,
+                              danger: true,
+                              separator: items.length > 0,
+                              onClick: () => deleteRide(r),
+                            });
+                          return items;
+                        })()}
                       />
                       )}
                     </td>
@@ -2080,6 +2246,9 @@ export default function TransportTab({
                                   onClick: () => rotateToken(d),
                                 },
                               ]
+                            : []),
+                          ...(canAdmin
+                            ? [{ label: "Delete driver", icon: Trash2, danger: true, separator: true, onClick: () => deleteDriver(d) }]
                             : []),
                         ]}
                       />
@@ -2939,6 +3108,65 @@ export default function TransportTab({
             Cancel
           </button>
         </div>
+      </Modal>
+
+      <Modal open={!!carRide} onClose={() => setCarRide(null)} title="Book a car by hand" icon={Car} maxWidth={500}>
+        {carRide &&
+          (() => {
+            const probe = {
+              ride_id: carRide.ride_id,
+              scheduled_time: carRide.scheduled_time,
+              est_duration_minutes: carRide.est_duration_minutes ?? null,
+            };
+            const at = new Date(carRide.scheduled_time);
+            const options = vehicles
+              .map((v) => ({ v, fit: vehicleFit(v, rides, probe, carRide.party_size) }))
+              .sort((a, b) => Number(b.fit === "free") - Number(a.fit === "free") || a.v.vehicle_name.localeCompare(b.v.vehicle_name));
+            const chosen = vehicleById[carChoice];
+            const follows = driverById[carDriverFor(carChoice, drivers, shiftsByDriver, at) || ""];
+            const otherLive = rides.filter(
+              (x) => x.ride_id !== carRide.ride_id && x.vehicle_id === carChoice && holdsCar(x)
+            ).length;
+            return (
+              <>
+                <p style={{ fontSize: 13.5, color: "var(--color-text-muted)", marginTop: 0 }}>
+                  {formatRideTime(carRide.scheduled_time)} · {carRide.party_size}{" "}
+                  {carRide.party_size === 1 ? "person" : "people"}. The ride goes to whoever drives the car you pick, and
+                  auto-dispatch leaves it alone. If nobody drives that car in the app yet, it waits on the car and you mark
+                  it done afterwards.
+                </p>
+                <LabeledField label="Car">
+                  <select style={{ ...input, width: "100%" }} value={carChoice} onChange={(e) => setCarChoice(e.target.value)}>
+                    <option value="">— no car yet —</option>
+                    {options.map(({ v, fit }) => (
+                      <option key={v.id} value={v.id} disabled={fit !== "free" && v.id !== carRide.vehicle_id}>
+                        {v.vehicle_name} · {plateOf(v)} · {v.seats} seats{fit === "free" ? "" : ` — ${CAR_FIT_LABELS[fit]}`}
+                      </option>
+                    ))}
+                  </select>
+                </LabeledField>
+                {chosen && (
+                  <p style={{ fontSize: 13, margin: "8px 0 0", color: follows ? "var(--color-text-muted)" : "var(--color-warning-fg)" }}>
+                    {follows
+                      ? `${follows.name} drives this car — they get the trip and accept it in their console.`
+                      : "Nobody drives this car in the app yet. Add a driver to it later and the trip moves to them."}
+                    {otherLive > 0 ? ` It has ${otherLive} other trip${otherLive === 1 ? "" : "s"} booked at other times.` : ""}
+                  </p>
+                )}
+                {vehicles.length === 0 && (
+                  <p style={{ fontSize: 13, color: "var(--color-warning-fg)" }}>No cars in the fleet yet — add one under Fleet.</p>
+                )}
+                <div className="modal-actions-row">
+                  <button className="btn-anim" style={btn} onClick={saveCar} disabled={busy}>
+                    <CheckCircle2 size={14} /> {carChoice ? "Book this car" : "Save without a car"}
+                  </button>
+                  <button type="button" className="btn-anim" style={btnGhost} onClick={() => setCarRide(null)}>
+                    Cancel
+                  </button>
+                </div>
+              </>
+            );
+          })()}
       </Modal>
     </div>
   );

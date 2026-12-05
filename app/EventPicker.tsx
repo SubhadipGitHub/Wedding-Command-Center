@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { AlertCircle, CalendarDays, HeartHandshake, Loader2, LogOut, MapPin, Plus, Users2 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import { btn, btnGhost, card, input } from "../lib/ui";
-import { EventSummary, ROLE_LABELS } from "../lib/eventAccess";
+import { EventSummary, ROLE_LABELS, isViewOnly } from "../lib/eventAccess";
 import type { RitualTradition } from "../lib/types";
 import { TraditionPicker } from "./components/RitualWizard";
 
@@ -148,8 +148,8 @@ export default function EventPicker({
                         letterSpacing: 0.4,
                         borderRadius: 999,
                         padding: "3px 10px",
-                        background: ev.role === "viewer" || ev.role === "coordinator" ? "var(--color-border)" : "var(--color-accent-light)",
-                        color: ev.role === "viewer" || ev.role === "coordinator" ? "var(--color-text-muted)" : "var(--color-primary-dark)",
+                        background: isViewOnly(ev.role) ? "var(--color-border)" : "var(--color-accent-light)",
+                        color: isViewOnly(ev.role) ? "var(--color-text-muted)" : "var(--color-primary-dark)",
                         flexShrink: 0,
                       }}
                     >

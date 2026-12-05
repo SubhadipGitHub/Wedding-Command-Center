@@ -750,11 +750,15 @@ Roles, from most to least:
 | **Admin** | All the wedding data, plus inviting people, changing their role and removing them. |
 | **Editor** | Create, update and delete guests, vendors, hotels, bookings, rooms and ceremonies. No control over people. |
 | **Coordinator** | Read guests, rooms, ceremonies and transport, to help run the day. Changes nothing and sees no money: no costs, payments, expenses or files. |
+| **Guests & rooms coordinator** | Like a coordinator, but only guests, hotels and who's staying where (the Guests, Rooms and Calendar tabs). No transport at all. |
+| **Fleet coordinator** | Like a coordinator, but only cars, drivers, rides and the live map (the Transport tab). No hotels or rooms. |
 | **Viewer** | Read everything in the event. Nothing else. |
 
 Every data table carries the id of the event it belongs to — `event_id`, except `timeline_events`, whose own `event_id` is already its ceremony slug, so it uses `owner_event_id`. Each table has four policies (select / insert / update / delete) that call `can_read_event()` or `can_write_event()` on that column. Those two, plus `can_admin_event()` and `is_event_owner()`, are `SECURITY DEFINER` and read `event_members` for `auth.uid()`, which is also why a policy *on* `event_members` can consult `event_members` without recursion.
 
 The database is the gate; `lib/eventAccess.ts` is only there so the UI agrees with it. A viewer never sees an "Add guest" button, but the reason they can't add a guest is that Postgres refuses the insert.
+
+**Area coordinators** (migration 20261025). `guest_coordinator` and `fleet_coordinator` are view-only and see no money, the same as `coordinator`: `can_write_event()` and `can_see_money()` both list the roles they allow, and neither lists these two. The split between the two areas is enforced by the database. The `_read` policies on the transport tables (`authorized_locations`, `fleet_vehicles`, `drivers`, `driver_locations`, `driver_shifts`, `rides`, `ride_guests`, `ride_route_points`, `ride_declines`, plus the live-position channel) call `can_read_area(event, 'transport')`, which refuses a guest coordinator. The policies on `hotels`, `room_bookings`, `room_assignments`, `room_booking_nights` and `room_slot_capacity` call `can_read_area(event, 'stay')`, which refuses a fleet coordinator. `guests` stays readable to both, because a ride names its guests. The rest of the deck (vendors, ceremonies, the invitation, tasks, messages) is hidden by the deck rather than refused by the database: `tabsFor()` in `lib/eventAccess.ts` narrows the tabs, and a remembered tab outside them lands on the coordinator's first tab. Ride push notifications skip guest coordinators, and every other family push skips fleet coordinators (`push_jobs_family`).
 
 Three things RLS can't express on its own are functions instead:
 
@@ -763,6 +767,8 @@ Three things RLS can't express on its own are functions instead:
 - `transfer_event_ownership(event, new_owner)` — demote-then-promote, in that order, so the one-owner index is never tripped.
 
 **Deleting.** Guests, vendors, cars and room bookings each have a Delete action, and Guests, Vendors and Bookings can delete a selection. The owner and admins can delete anything. An editor can delete only what they added: `created_by` is stamped by the database from `auth.uid()` (never by the client) and frozen on update, and the delete policies call `can_delete_row()` (migration 20261010). A row added before that migration has no creator, so only the owner or an admin can delete it. Deleting a guest also removes any room they held on their own. A party's rooms stay with the party.
+
+**Deleting drivers and rides** is for the owner and admins only (migration 20261025; until then any editor could, through RLS, though the deck never offered it). A ride can't be deleted while it is under way: cancel it first. Deleting a ride that hasn't happened yet tells its guests and driver it's cancelled. Deleting a driver isn't guarded. Their upcoming auto-dispatched trips go back to dispatch, and trips booked by hand on their car go to the car's next driver or wait on the car. A trip under way is left with no driver, and past rides no longer show who drove. The confirm dialog gives these counts before anything is sent.
 
 **Money and the coordinator.** `can_see_money()` is every role but coordinator, and the database enforces it everywhere:
 
@@ -1290,6 +1296,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261022_place_delete_cascades_rides.sql` | 2026-11-30 |
 | `20261023_event_details_message.sql` | 2026-12-01 |
 | `20261024_declined_guest_note.sql` | 2026-12-01 |
+| `20261025_area_coordinators_manual_rides.sql` | 2026-12-05 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -1611,6 +1618,27 @@ meanwhile and when the request is given up on.
 
 Dispatch is serialised by a Postgres advisory lock, so two guests booking at the same moment can't both
 be handed the same driver.
+
+### Booking a car by hand
+
+A ride the family plans can skip auto-dispatch (migration 20261025, `rides.dispatch_mode`). In **Plan a
+ride**, choose **Book a car by hand** and pick a car instead of a driver. On an existing ride, use **Book
+a car by hand** or **Change car** from its menu. Only a free car can be picked: enough seats, hired and
+available at that hour, and not held by another live ride overlapping this one. `admin_assign_vehicle`
+makes the same checks again, so a stale tab can't double-book.
+
+- **The driver follows the car.** The ride goes to whichever active driver is attached to that car, on
+  shift first and then the longest-serving (`car_driver_for`). That driver gets it in their console and
+  accepts it as usual. Attach a driver to the car later, or move one off it, and the car's upcoming
+  manual rides follow (`drivers_follow_car_trg`).
+- **A car with nobody driving it in the app** still holds the booking. The guest sees the car, its plate
+  and their PIN, with *Driver to be confirmed*. Nobody can start or end it from the console, so the
+  family uses **Mark done** (`admin_complete_ride`).
+- **Auto-dispatch never touches a manual ride.** `dispatch_ride` returns early for it, it is never
+  queued, and the 24-hour queue expiry skips it. A manual ride whose car was taken off, or whose car was
+  deleted, waits under *Needs a car* in the dispatch queue. **Back to auto-dispatch** hands it back.
+- **One car is one car.** `transport_supply` now also refuses a driver whose car is held by an
+  overlapping ride, so auto-dispatch can't hand a car booked by hand to someone else at the same time.
 
 ### Duplicating cars, rate contracts and hours
 
