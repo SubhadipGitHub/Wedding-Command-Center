@@ -1297,6 +1297,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261023_event_details_message.sql` | 2026-12-01 |
 | `20261024_declined_guest_note.sql` | 2026-12-01 |
 | `20261025_area_coordinators_manual_rides.sql` | 2026-12-05 |
+| `20261026_no_double_booking.sql` | 2026-12-05 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -1665,6 +1666,7 @@ drop or transfer for named guests at a set time, with an optional return leg. It
 `admin_create_ride()`, which writes the ride, gives every guest their own PIN (the driver still needs
 one to start the trip, so at least one guest is required), and either pins the chosen driver or hands
 the ride to dispatch. The driver picker ranks drivers free → small car → busy → off for that slot.
+A driver who is busy then, or whose car is, can't be picked. The same goes for *Assign by hand*.
 
 Every ride now has `est_duration_minutes`: given by the planner, or filled on insert by the
 `rides_estimate_duration` trigger from the straight-line distance × 1.4 at 30 km/h plus 15 minutes for
@@ -1672,7 +1674,36 @@ loading (`estimate_ride_minutes()`; `estimateRideMinutes` in `lib/transport.ts` 
 
 The **Timeline** sub-tab shows one day per car: rides as bars as long as their estimate, coloured by
 status, with the kind's icon; hatching where the car or its driver is off; a red outline where two rides
-on one car overlap; and unassigned requests in a Queue lane on top.
+on one car overlap; and unassigned requests in a Queue lane on top. It lists only the cars hired that
+day (`isHiredOn`), the freest first. A car's free time is the hours it and its driver are available,
+less the hours already booked, and the lane label shows it (*3.5h free*, *fully booked*). A car outside
+its hire dates that still has a ride on the day stays, marked *not hired*, at the bottom, so the ride
+isn't hidden. The legend says how many cars are hidden.
+
+### No double bookings
+
+Two rules hold for every way a ride is written: the planner, a pinned or hand-assigned driver, a car
+booked by hand, auto-dispatch, and the guest's own booking (migration 20261026).
+
+- **One car, one trip at a time.** A ride holding a car (booked, on the way, or under way) can't
+  overlap another ride holding the same car (`rides_guard_car_overlap_trg`). It's checked when a ride
+  gets a car, changes time or length, or is brought back from cancelled.
+- **One guest, one ride at a time.** A guest can't be on two live rides with overlapping times, queued
+  requests included, in the same car or different ones (`ride_guests_guard_overlap_trg` when a guest is
+  put on a ride, `rides_guard_guest_overlap_trg` when a live ride moves). A large party can still be
+  split across cars travelling together, as long as each person is in only one. An ASAP request that
+  dispatch rolls forward to "now" isn't re-checked.
+
+Each ride lasts its `est_duration_minutes`, or 90 when unset, the same window dispatch uses. Touching
+ends don't clash. Refusals are plain sentences the deck shows as they are, for example *Innova (WB 1234)
+is already booked 10:30–11:15 on 10 Dec for Asha Rao. A car can only do one trip at a time — pick
+another car or another time.* Each carries a hint (`RIDE_CAR_OVERLAP` or `RIDE_GUEST_OVERLAP`), and
+`friendlyRideError()` uses it to reword the guest one for the guest page: *You already have a cab booked
+for 10:30–11:15 on 10 Dec. Cancel that one first, or choose a time after it ends.* The planner catches
+the same clashes before saving: a guest already travelling then, or a return leg that starts before the
+outbound ends.
+
+The dispatch sweeps now try each ride on its own, so one refused ride never stops the rest.
 
 ### Drivers
 

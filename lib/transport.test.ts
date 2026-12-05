@@ -270,3 +270,77 @@ describe("manual rides: booking a car by hand", () => {
     expect(isManual({})).toBe(false);
   });
 });
+
+import { friendlyRideError, guestClash, isHiredOn, formatRideWindow } from "./transport";
+
+describe("no guest in two rides at once", () => {
+  const at = "2026-12-10T05:00:00.000Z"; // 10:30 IST
+  const rides = [
+    { ride_id: "a", status: "SCHEDULED" as const, scheduled_time: at, est_duration_minutes: 45 },
+    { ride_id: "b", status: "CANCELLED" as const, scheduled_time: at, est_duration_minutes: 45 },
+    { ride_id: "c", status: "PENDING_DISPATCH" as const, scheduled_time: "2026-12-10T08:00:00.000Z", est_duration_minutes: 30 },
+  ];
+  const links = [
+    { ride_id: "a", guest_id: "asha" },
+    { ride_id: "b", guest_id: "ravi" },
+    { ride_id: "c", guest_id: "ravi" },
+  ];
+
+  it("finds the guest already on an overlapping live ride", () => {
+    const hit = guestClash(["ravi", "asha"], rides, links, { scheduled_time: "2026-12-10T05:30:00.000Z", est_duration_minutes: 30 });
+    expect(hit?.guestId).toBe("asha");
+    expect(hit?.ride.ride_id).toBe("a");
+  });
+
+  it("ignores cancelled rides, the ride itself, and rides that only touch", () => {
+    expect(guestClash(["ravi"], rides, links, { scheduled_time: at, est_duration_minutes: 30 })).toBeNull();
+    expect(guestClash(["asha"], rides, links, { ride_id: "a", scheduled_time: at, est_duration_minutes: 45 })).toBeNull();
+    // a ends 11:15 IST; a ride starting then is fine.
+    expect(guestClash(["asha"], rides, links, { scheduled_time: "2026-12-10T05:45:00.000Z", est_duration_minutes: 30 })).toBeNull();
+  });
+
+  it("counts a queued request: the guest is still waiting for it", () => {
+    expect(guestClash(["ravi"], rides, links, { scheduled_time: "2026-12-10T08:15:00.000Z", est_duration_minutes: 30 })?.ride.ride_id).toBe("c");
+  });
+
+  it("formats a ride's window in Kolkata time", () => {
+    expect(formatRideWindow(rides[0])).toBe("10:30–11:15");
+  });
+});
+
+describe("refusals in plain words", () => {
+  const guestErr = {
+    message: "Asha Rao already has a ride 10:30–11:15 on 10 Dec (Airport → Hotel). Nobody can be in two cars at once — change the time, or cancel the other ride first.",
+    hint: "RIDE_GUEST_OVERLAP",
+  };
+
+  it("the family reads the database's sentence as it is", () => {
+    expect(friendlyRideError(guestErr, "family")).toBe(guestErr.message);
+  });
+
+  it("a guest is spoken to directly, with the time they already have", () => {
+    expect(friendlyRideError(guestErr, "guest")).toBe(
+      "You already have a cab booked for 10:30–11:15 on 10 Dec. Cancel that one first, or choose a time after it ends."
+    );
+  });
+
+  it("a guest never reads about another guest's car", () => {
+    const carErr = { message: "Innova (WB 1234) is already booked 10:30–11:15 on 10 Dec for Asha Rao.", hint: "RIDE_CAR_OVERLAP" };
+    expect(friendlyRideError(carErr, "guest")).not.toMatch(/Asha/);
+  });
+
+  it("anything else passes through", () => {
+    expect(friendlyRideError({ message: "Pick a time between 8 and 16 December 2026" }, "guest")).toBe("Pick a time between 8 and 16 December 2026");
+  });
+});
+
+describe("timeline: cars hired on a day", () => {
+  it("is inside the hire dates, inclusive, or open when none are set", () => {
+    const v = { hire_start: "2026-12-08", hire_end: "2026-12-12" };
+    expect(isHiredOn(v, "2026-12-08")).toBe(true);
+    expect(isHiredOn(v, "2026-12-12")).toBe(true);
+    expect(isHiredOn(v, "2026-12-13")).toBe(false);
+    expect(isHiredOn(v, "2026-12-07")).toBe(false);
+    expect(isHiredOn({ hire_start: null, hire_end: null }, "2026-01-01")).toBe(true);
+  });
+});

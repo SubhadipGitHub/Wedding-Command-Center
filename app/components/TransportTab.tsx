@@ -65,6 +65,7 @@ import {
   carDriverFor,
   holdsCar,
   isManual,
+  rideOverlaps,
   vehicleFit,
   type AuthorizedLocation,
   type Driver,
@@ -75,6 +76,7 @@ import {
   type LocationType,
   type Ride,
   type RideDecline,
+  type RideGuestLink,
   type TransportCoverage,
 } from "../../lib/transport";
 import { parseMapsLink, validLatLng, type LatLng } from "../../lib/geo";
@@ -259,6 +261,9 @@ export default function TransportTab({
   // Every time a driver turned a trip down or handed it back. Powers both the
   // "Driver dropped out" filter and the badge on the row.
   const [declines, setDeclines] = useState<RideDecline[]>([]);
+  // Who is on which ride — never the PIN — so the planner can stop a guest
+  // being booked into two cars at once before the database has to.
+  const [rideGuests, setRideGuests] = useState<RideGuestLink[]>([]);
   const [error, setError] = useState<string | null>(null);
   // Whether marker positions are still arriving over the websocket. Starts
   // "reconnecting" rather than "live": until the channel says SUBSCRIBED we
@@ -340,7 +345,7 @@ export default function TransportTab({
 
   // ---- loading ------------------------------------------------------------
   const loadAll = useCallback(async () => {
-    const [l, v, d, p, r, sh, cov, dec] = await Promise.all([
+    const [l, v, d, p, r, sh, cov, dec, rg] = await Promise.all([
       supabase.from("authorized_locations").select("*").eq("event_id", eventId).order("name"),
       // Rates and costs come from their own view (migration 20261015).
       selectWithMoney<FleetVehicle>("fleet_vehicles", eventId, "vehicle_name"),
@@ -352,7 +357,9 @@ export default function TransportTab({
       // Absent until 20260918. Tolerated the same way shifts and coverage are,
       // so the tab keeps working on a project that hasn't been migrated.
       supabase.from("ride_declines").select("*").eq("event_id", eventId).order("declined_at", { ascending: false }),
+      supabase.from("ride_guests").select("ride_id,guest_id").eq("event_id", eventId),
     ]);
+    setRideGuests(rg.error ? [] : ((rg.data as RideGuestLink[]) || []));
     // Rosters and coverage arrive with 20260914. Until it is applied the rest
     // of the tab has to keep working, so their errors are recorded rather than
     // raised — the Shifts tab says what to run.
@@ -2868,6 +2875,7 @@ export default function TransportTab({
           vehicles={vehicles}
           shifts={shifts}
           rides={rides}
+          rideGuests={rideGuests}
           onClose={() => setPlanner(false)}
           onDone={(n, err) => {
             setPlanner(false);
@@ -3093,12 +3101,26 @@ export default function TransportTab({
           <option value="">— leave for auto-dispatch —</option>
           {drivers
             .filter((d) => d.is_active && d.vehicle_id)
-            .map((d) => (
-              <option key={d.driver_id} value={d.driver_id}>
-                {d.name}
-                {vehicleById[d.vehicle_id || ""] ? ` · ${plateOf(vehicleById[d.vehicle_id || ""])}` : ""}
-              </option>
-            ))}
+            .map((d) => {
+              // One car, one trip at a time (20261026): a driver whose car or
+              // self is out on an overlapping ride can't take this one.
+              const busy =
+                !!reassignRide &&
+                rides.some(
+                  (x) =>
+                    x.ride_id !== reassignRide.ride_id &&
+                    (x.driver_id === d.driver_id || x.vehicle_id === d.vehicle_id) &&
+                    holdsCar(x) &&
+                    rideOverlaps(x, reassignRide)
+                );
+              return (
+                <option key={d.driver_id} value={d.driver_id} disabled={busy && d.driver_id !== reassignRide?.driver_id}>
+                  {d.name}
+                  {vehicleById[d.vehicle_id || ""] ? ` · ${plateOf(vehicleById[d.vehicle_id || ""])}` : ""}
+                  {busy ? " — booked then" : ""}
+                </option>
+              );
+            })}
         </select>
         <div className="modal-actions-row">
           <button className="btn-anim" style={btn} onClick={saveReassign}>

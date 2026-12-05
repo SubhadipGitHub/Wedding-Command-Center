@@ -5,6 +5,11 @@
 // driver is off. Unassigned requests sit in a Queue lane on top. Two rides on
 // one car that overlap are outlined in red. Tapping empty space on a lane
 // plans a ride for that car at that time.
+//
+// Only cars hired on the day are shown, the freest first: hours the car and
+// its driver are available, less the hours already booked. A car outside its
+// hire dates that still has a ride that day stays, flagged, at the bottom —
+// hiding it would hide the ride.
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CalendarClock, ChevronLeft, ChevronRight, Plus, Users } from "lucide-react";
@@ -15,6 +20,7 @@ import {
   holdsCar,
   isOnDutyAt,
   isVehicleAvailableAt,
+  isHiredOn,
   istToday,
   istWallClock,
   rideOverlaps,
@@ -32,7 +38,7 @@ import { RIDE_KIND_ICON } from "./rideKind";
 import type { PlannerPrefill } from "./PlannedRideDialog";
 
 const MIN_PX_PER_HOUR = 44;
-const LANE_H = 44;
+const LANE_H = 54;
 const SLOT_MIN = 15;
 
 type Seg = { from: number; to: number }; // minutes from 00:00 IST
@@ -150,7 +156,7 @@ export default function FleetTimeline({
     return m;
   }, [shifts]);
 
-  const lanes = useMemo(
+  const allLanes = useMemo(
     () =>
       vehicles.map((v) => {
         const ds = drivers.filter((d) => d.vehicle_id === v.id && d.is_active);
@@ -170,13 +176,32 @@ export default function FleetTimeline({
               clash.add(laneRides[j].ride_id);
             }
         const bookedMin = laneRides.reduce((n, r) => {
+          if (!holdsCar(r) && r.status !== "COMPLETED") return n;
           const w = rideWindow(r);
           return n + (Math.min(w.end, dayEnd) - Math.max(w.start, dayStart)) / 60000;
         }, 0);
-        return { v, driver: ds[0] || null, rides: laneRides, off, clash, bookedMin, ...stack(laneRides) };
+        const hired = isHiredOn(v, date);
+        const availMin = hired ? 1440 - off.reduce((n, sg) => n + (sg.to - sg.from), 0) : 0;
+        const freeMin = Math.max(0, availMin - bookedMin);
+        return { v, driver: ds[0] || null, rides: laneRides, off, clash, bookedMin, hired, freeMin, ...stack(laneRides) };
       }),
     [vehicles, drivers, dayRides, date, shiftsByDriver, dayStart, dayEnd]
   );
+  // Hired that day, freest first; a car outside its hire dates only when a
+  // ride still sits on it, last.
+  const lanes = useMemo(
+    () =>
+      allLanes
+        .filter((l) => l.hired || l.rides.length > 0)
+        .sort(
+          (a, b) =>
+            Number(b.hired) - Number(a.hired) ||
+            b.freeMin - a.freeMin ||
+            a.v.vehicle_name.localeCompare(b.v.vehicle_name)
+        ),
+    [allLanes]
+  );
+  const notHired = allLanes.length - lanes.length;
 
   const queue = dayRides.filter((r) => !r.driver_id);
   const clashes = lanes.reduce((n, l) => n + l.clash.size, 0);
@@ -306,7 +331,7 @@ export default function FleetTimeline({
         <SectionHeader
           icon={CalendarClock}
           title="Timeline"
-          help="Each car's day. Bars are booked rides, as long as their estimated time. Hatched is outside the car's hours or its driver's shift. A red outline is two rides on one car at once. Tap an empty spot to plan a ride there."
+          help="Each car hired that day, the freest first. Bars are booked rides, as long as their estimated time. Hatched is outside the car's hours or its driver's shift. A red outline is two rides on one car at once. Tap an empty spot to plan a ride there."
         />
         {canEdit && (
           <button type="button" className="btn-anim" style={btn} onClick={() => onPlan({ when: `${date}T10:00` })}>
@@ -349,6 +374,11 @@ export default function FleetTimeline({
           <span className="timeline-off" style={{ position: "static", width: 14, height: 10, borderRadius: 3, display: "inline-block" }} />
           Off
         </span>
+        {notHired > 0 && (
+          <span>
+            {notHired} {notHired === 1 ? "car isn't" : "cars aren't"} hired this day — hidden
+          </span>
+        )}
         {clashes > 0 && (
           <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "var(--color-danger-fg)", fontWeight: 600 }}>
             <AlertTriangle size={12} /> {clashes} overlapping
@@ -358,6 +388,10 @@ export default function FleetTimeline({
 
       {vehicles.length === 0 ? (
         <p style={{ fontSize: 13, color: "var(--color-text-muted)" }}>No cars yet — add one on Fleet.</p>
+      ) : lanes.length === 0 ? (
+        <p style={{ fontSize: 13, color: "var(--color-text-muted)" }}>
+          No car is hired on {formatShiftDate(date)}. Pick another day, or change a car&apos;s hire dates on Fleet.
+        </p>
       ) : (
         <div ref={boxRef} className="scroll-x" style={{ border: "1px solid var(--color-border)", borderRadius: "var(--radius-sm)" }}>
           <div style={{ minWidth: LABEL_W + width, position: "relative" }}>
@@ -398,7 +432,9 @@ export default function FleetTimeline({
                 <div
                   title={`${l.v.vehicle_name} · ${l.v.vehicle_plate?.trim() || "plate TBA"} · ${l.v.seats} seats${
                     l.driver ? ` · ${l.driver.name}` : " · no driver"
-                  } · ${Math.round(l.bookedMin / 6) / 10}h booked`}
+                  } · ${Math.round(l.bookedMin / 6) / 10}h booked${
+                    l.hired ? ` · ${Math.round(l.freeMin / 6) / 10}h free` : " · not hired this day"
+                  }`}
                   style={{ display: "flex", flexDirection: "column", minWidth: 0 }}
                 >
                   <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -407,6 +443,15 @@ export default function FleetTimeline({
                   <span style={{ color: "var(--color-text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {l.v.vehicle_plate?.trim() || <span style={{ color: "var(--color-warning-fg)", fontWeight: 600 }}>TBA</span>} · {l.v.seats}
                     <Users size={10} aria-hidden style={{ marginLeft: 2, verticalAlign: -1 }} />
+                  </span>
+                  <span
+                    style={{
+                      color: l.hired ? (l.freeMin > 0 ? "var(--color-success-fg)" : "var(--color-text-muted)") : "var(--color-danger-fg)",
+                      fontWeight: 600,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {l.hired ? (l.freeMin > 0 ? `${Math.round(l.freeMin / 6) / 10}h free` : "fully booked") : "not hired"}
                   </span>
                 </div>,
                 l.rides.map((r) => bar(r, l.clash.has(r.ride_id), l.row[r.ride_id], l.rows)),
