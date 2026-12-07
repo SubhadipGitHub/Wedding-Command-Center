@@ -1301,6 +1301,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261025_area_coordinators_manual_rides.sql` | 2026-12-05 |
 | `20261026_no_double_booking.sql` | 2026-12-05 |
 | `20261027_fleet_coordinator_writes.sql` | 2026-12-07 |
+| `20261028_edit_rides.sql` | 2026-12-07 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -1623,13 +1624,30 @@ meanwhile and when the request is given up on.
 Dispatch is serialised by a Postgres advisory lock, so two guests booking at the same moment can't both
 be handed the same driver.
 
+### Editing and duplicating a ride
+
+Every ride's menu has **Edit ride** (while it hasn't started) and **Duplicate ride** (any ride, done or
+cancelled included), for owners, admins, editors and fleet coordinators. Both open the planner filled in
+from the ride.
+
+- **Edit** (migration 20261028, `admin_update_ride`) changes the places, time, length, type, people,
+  flight/train and guests. Who drives it is still changed from the menu. A ride booked by hand keeps its
+  car, which has to suit the new time and party; the ride follows whoever drives that car then. An
+  auto-dispatched ride keeps its driver if they still can, and otherwise goes back to dispatch at the new
+  time. Guests who stay keep their PIN. Changing the time or a place tells the guests, and the driver
+  confirms the trip again. A driver taken off and guests taken off are told too.
+- **Duplicate** plans a new ride with the same route, guests, people, length, type and flight/train,
+  dispatched the same way. The time and the car are chosen again: the original holds both at its own
+  time.
+
 ### Booking a car by hand
 
 A ride the family plans can skip auto-dispatch (migration 20261025, `rides.dispatch_mode`). In **Plan a
 ride**, choose **Book a car by hand** and pick a car instead of a driver. On an existing ride, use **Book
-a car by hand** or **Change car** from its menu. Only a free car can be picked: enough seats, hired and
-available at that hour, and not held by another live ride overlapping this one. `admin_assign_vehicle`
-makes the same checks again, so a stale tab can't double-book.
+a car by hand** or **Change car** from its menu. Only free cars are listed: enough seats, hired and
+available at that hour, and not held by another live ride overlapping this one. A line under the box says
+how many were left out and why (*2 booked then, 1 not hired then*). `admin_assign_vehicle` makes the same
+checks again, so a stale tab can't double-book.
 
 - **The driver follows the car.** The ride goes to whichever active driver is attached to that car, on
   shift first and then the longest-serving (`car_driver_for`). That driver gets it in their console and

@@ -772,6 +772,46 @@ export const CAR_FIT_LABELS: Record<CarFit, string> = {
   busy: "booked then",
 };
 
+/** The cars that could take a ride, A–Z, and how many could not, by reason.
+    `rideId` is the ride itself when changing its car, so its own booking
+    doesn't count against it. Without a time only the seats can be judged. */
+export function availableCars<
+  V extends Pick<FleetVehicle, "id" | "vehicle_name" | "seats" | "hire_start" | "hire_end" | "avail_from" | "avail_to">
+>(
+  vehicles: V[],
+  rides: Pick<Ride, "ride_id" | "vehicle_id" | "status" | "scheduled_time" | "est_duration_minutes">[],
+  whenIso: string | null,
+  est: number | null,
+  party: number,
+  rideId?: string | null
+): { free: V[]; hidden: Partial<Record<CarFit, number>> } {
+  const free: V[] = [];
+  const hidden: Partial<Record<CarFit, number>> = {};
+  for (const v of vehicles) {
+    const fit: CarFit = whenIso
+      ? vehicleFit(v, rides, { ride_id: rideId ?? null, scheduled_time: whenIso, est_duration_minutes: est }, party)
+      : v.seats < party
+      ? "small"
+      : "free";
+    if (fit === "free") free.push(v);
+    else hidden[fit] = (hidden[fit] || 0) + 1;
+  }
+  free.sort((a, b) => a.vehicle_name.localeCompare(b.vehicle_name) || a.seats - b.seats);
+  return { free, hidden };
+}
+
+/** "4 free · 2 booked then, 1 not hired then": what a car list leaves out. */
+export function availabilityNote(freeCount: number, hidden: Partial<Record<CarFit, number>>, timed: boolean): string {
+  const parts = (["busy", "off", "small"] as CarFit[])
+    .filter((k) => hidden[k])
+    .map((k) => `${hidden[k]} ${CAR_FIT_LABELS[k]}`);
+  const head =
+    freeCount === 0
+      ? `No car is free${timed ? " then" : ""}`
+      : `${freeCount} free${timed ? "" : " — pick a time to check bookings"}`;
+  return parts.length ? `${head} · ${parts.join(", ")}` : head;
+}
+
 /** Who takes a manual ride on this car: an active driver attached to it,
     on duty at that time first, then the longest-serving. Twin of
     `public.car_driver_for`. Null when nobody drives the car. */
