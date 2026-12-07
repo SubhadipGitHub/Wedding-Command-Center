@@ -791,6 +791,73 @@ export function carDriverFor(
   return sorted[0].driver_id;
 }
 
+/** Who is on which ride (`ride_guests`, without the PIN). */
+export type RideGuestLink = { ride_id: string; guest_id: string };
+
+/** A ride a guest is committed to: from a queued request to a trip under way.
+    Wider than `holdsCar`, because a guest waiting for a car is still busy. */
+export function isLiveRide(r: Pick<Ride, "status">): boolean {
+  return r.status === "PENDING_DISPATCH" || holdsCar(r);
+}
+
+/** "10:30–11:15", Kolkata time. */
+export function formatRideWindow(r: Pick<Ride, "scheduled_time" | "est_duration_minutes">): string {
+  const w = rideWindow(r);
+  return `${istWallClock(new Date(w.start)).time}–${istWallClock(new Date(w.end)).time}`;
+}
+
+/** The first of these guests who is already on another live ride overlapping
+    the probe, and that ride. Twin of `public.assert_guest_free` (20261026),
+    which refuses the same thing in the database. */
+export function guestClash(
+  guestIds: string[],
+  rides: Pick<Ride, "ride_id" | "status" | "scheduled_time" | "est_duration_minutes">[],
+  links: RideGuestLink[],
+  probe: Pick<Ride, "scheduled_time" | "est_duration_minutes"> & { ride_id?: string | null }
+): { guestId: string; ride: (typeof rides)[number] } | null {
+  if (guestIds.length === 0) return null;
+  const wanted = new Set(guestIds);
+  const byId = new Map(rides.map((r) => [r.ride_id, r]));
+  const hits = links
+    .filter((l) => wanted.has(l.guest_id) && l.ride_id !== probe.ride_id)
+    .map((l) => ({ guestId: l.guest_id, ride: byId.get(l.ride_id) }))
+    .filter((h): h is { guestId: string; ride: (typeof rides)[number] } => !!h.ride && isLiveRide(h.ride) && rideOverlaps(h.ride, probe))
+    .sort((a, b) => a.ride.scheduled_time.localeCompare(b.ride.scheduled_time));
+  return hits[0] || null;
+}
+
+/** The two refusals 20261026 raises, by the HINT it sends with them. */
+export const RIDE_OVERLAP_HINTS = { car: "RIDE_CAR_OVERLAP", guest: "RIDE_GUEST_OVERLAP" } as const;
+
+/**
+ * Words for a refused ride write. The database's own sentences are written
+ * for the family and are shown as they are; a guest gets their own wording
+ * for the one refusal they can cause (booking a second cab for the same
+ * time), with the window the database named.
+ */
+export function friendlyRideError(
+  err: { message: string; hint?: string | null } | null | undefined,
+  audience: "family" | "guest"
+): string {
+  if (!err) return "";
+  if (audience === "guest") {
+    if (err.hint === RIDE_OVERLAP_HINTS.guest) {
+      const when = /ride (\d{2}:\d{2}–\d{2}:\d{2} on [^.(]+?)(?: \(|\.)/.exec(err.message)?.[1];
+      return `You already have a cab booked${when ? ` for ${when}` : " around that time"}. Cancel that one first, or choose a time after it ends.`;
+    }
+    if (err.hint === RIDE_OVERLAP_HINTS.car) {
+      return "That car has just been booked for someone else. Please try again — we'll find you another.";
+    }
+  }
+  return err.message;
+}
+
+/** Hired on that day: inside the hire dates, or with none set. Daily hours
+    are a matter of when, not whether — the timeline hatches them. */
+export function isHiredOn(v: Pick<FleetVehicle, "hire_start" | "hire_end">, date: string): boolean {
+  return (!v.hire_start || v.hire_start <= date) && (!v.hire_end || v.hire_end >= date);
+}
+
 /** What `admin_assign_vehicle` answers, in words for the family. */
 export const ASSIGN_CAR_ERRORS: Record<string, string> = {
   NOT_FOUND: "That ride no longer exists.",

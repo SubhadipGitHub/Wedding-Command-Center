@@ -8,6 +8,7 @@ import DriverPhoto from "../../components/DriverPhoto";
 import {
   formatRideTime,
   formatShiftDate,
+  friendlyRideError,
   isQueued,
   istLocalDate,
   istLocalToIso,
@@ -370,7 +371,9 @@ export default function TravelTab({
     setSaving(false);
 
     if (rpcError) {
-      setError(rpcError.message);
+      // A second cab for a time they already have one comes back from the
+      // database in the family's words (20261026); say it to the guest.
+      setError(friendlyRideError(rpcError, "guest"));
       return;
     }
     // One row since 20260925, a bare uuid before it. Both mean the booking

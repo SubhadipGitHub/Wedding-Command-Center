@@ -55,6 +55,25 @@ export function termsFromVehicle(v?: FleetVehicle): VehicleTerms {
   };
 }
 
+/** The columns that hold money. Someone who may not see costs can't read
+    them (20261015) and must not write them either: the form leaves them out,
+    and fleet_vehicles_keep_money (20261027) keeps them in the database. */
+export const VEHICLE_MONEY_COLUMNS = [
+  "total_cost",
+  "amount_paid",
+  "rate_amount",
+  "extra_hour_rate",
+  "extra_km_rate",
+  "extra_charges",
+] as const;
+
+/** A vehicle payload without the money columns. */
+export function withoutMoney<T extends Record<string, unknown>>(row: T): Partial<T> {
+  const out: Partial<T> = { ...row };
+  for (const k of VEHICLE_MONEY_COLUMNS) delete (out as Record<string, unknown>)[k];
+  return out;
+}
+
 /** The columns these fields write. Package-only numbers are cleared on FIXED
     so a switched contract doesn't carry stale overage rates. */
 export function termsToRow(t: VehicleTerms) {
@@ -155,11 +174,15 @@ export default function VehicleTermsFields({
   onChange,
   hireStart,
   hireEnd,
+  showMoney = true,
 }: {
   value: VehicleTerms;
   onChange: (t: VehicleTerms) => void;
   hireStart: string;
   hireEnd: string;
+  /** False for a role that sees no costs: the rate is left off, the daily
+      hours stay. */
+  showMoney?: boolean;
 }) {
   const set = (patch: Partial<VehicleTerms>) => onChange({ ...t, ...patch });
   const row = termsToRow(t);
@@ -177,6 +200,7 @@ export default function VehicleTermsFields({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12, gridColumn: "1 / -1" }}>
       {/* rate */}
+      {showMoney && (
       <fieldset style={{ border: "1px solid var(--color-border)", borderRadius: "var(--radius-sm)", padding: 12, margin: 0, minWidth: 0 }}>
         <legend style={{ fontSize: 12, color: "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 4, padding: "0 4px" }}>
           <IndianRupee size={13} aria-hidden /> Rate
@@ -297,6 +321,7 @@ export default function VehicleTermsFields({
           </div>
         )}
       </fieldset>
+      )}
 
       {/* hours */}
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>

@@ -195,6 +195,7 @@ import {
   EventSummary,
   ROLE_LABELS,
   canWrite,
+  canWriteTransport,
   canAdmin,
   canSeeMoney,
   canDeleteRow,
@@ -4579,7 +4580,7 @@ export default function Home() {
           </div>
         )}
 
-        {!canEdit && (
+        {!canEdit && !canWriteTransport(role) && (
           <div
             className="fade-slide-down"
             style={{ ...card, marginBottom: 16, display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5, color: "var(--color-text-muted)" }}
@@ -7607,7 +7608,8 @@ export default function Home() {
           <TransportTab
             eventId={activeEventId}
             eventName={activeEvent?.name || "wedding"}
-            canEdit={canEdit}
+            canEdit={canWriteTransport(role)}
+            canEditEvent={canEdit}
             bookingEnabled={cabBookingOn}
             vendors={vendors}
             guests={guests}

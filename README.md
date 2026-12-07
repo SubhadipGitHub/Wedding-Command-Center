@@ -751,14 +751,16 @@ Roles, from most to least:
 | **Editor** | Create, update and delete guests, vendors, hotels, bookings, rooms and ceremonies. No control over people. |
 | **Coordinator** | Read guests, rooms, ceremonies and transport, to help run the day. Changes nothing and sees no money: no costs, payments, expenses or files. |
 | **Guests & rooms coordinator** | Like a coordinator, but only guests, hotels and who's staying where (the Guests, Rooms and Calendar tabs). No transport at all. |
-| **Fleet coordinator** | Like a coordinator, but only cars, drivers, rides and the live map (the Transport tab). No hotels or rooms. |
+| **Fleet coordinator** | Runs the Transport tab: adds and edits cars, drivers, shifts and places, and plans, dispatches, reassigns, cancels and closes rides. Deletes nothing, can't change the guest booking switch or window, and sees no money. No hotels, rooms or other tabs. |
 | **Viewer** | Read everything in the event. Nothing else. |
 
 Every data table carries the id of the event it belongs to — `event_id`, except `timeline_events`, whose own `event_id` is already its ceremony slug, so it uses `owner_event_id`. Each table has four policies (select / insert / update / delete) that call `can_read_event()` or `can_write_event()` on that column. Those two, plus `can_admin_event()` and `is_event_owner()`, are `SECURITY DEFINER` and read `event_members` for `auth.uid()`, which is also why a policy *on* `event_members` can consult `event_members` without recursion.
 
 The database is the gate; `lib/eventAccess.ts` is only there so the UI agrees with it. A viewer never sees an "Add guest" button, but the reason they can't add a guest is that Postgres refuses the insert.
 
-**Area coordinators** (migration 20261025). `guest_coordinator` and `fleet_coordinator` are view-only and see no money, the same as `coordinator`: `can_write_event()` and `can_see_money()` both list the roles they allow, and neither lists these two. The split between the two areas is enforced by the database. The `_read` policies on the transport tables (`authorized_locations`, `fleet_vehicles`, `drivers`, `driver_locations`, `driver_shifts`, `rides`, `ride_guests`, `ride_route_points`, `ride_declines`, plus the live-position channel) call `can_read_area(event, 'transport')`, which refuses a guest coordinator. The policies on `hotels`, `room_bookings`, `room_assignments`, `room_booking_nights` and `room_slot_capacity` call `can_read_area(event, 'stay')`, which refuses a fleet coordinator. `guests` stays readable to both, because a ride names its guests. The rest of the deck (vendors, ceremonies, the invitation, tasks, messages) is hidden by the deck rather than refused by the database: `tabsFor()` in `lib/eventAccess.ts` narrows the tabs, and a remembered tab outside them lands on the coordinator's first tab. Ride push notifications skip guest coordinators, and every other family push skips fleet coordinators (`push_jobs_family`).
+**Area coordinators** (migration 20261025). `guest_coordinator` and `fleet_coordinator` see no money, the same as `coordinator`: `can_write_event()` and `can_see_money()` both list the roles they allow, and neither lists these two. The guest coordinator is view-only; the fleet coordinator writes transport (below). The split between the two areas is enforced by the database. The `_read` policies on the transport tables (`authorized_locations`, `fleet_vehicles`, `drivers`, `driver_locations`, `driver_shifts`, `rides`, `ride_guests`, `ride_route_points`, `ride_declines`, plus the live-position channel) call `can_read_area(event, 'transport')`, which refuses a guest coordinator. The policies on `hotels`, `room_bookings`, `room_assignments`, `room_booking_nights` and `room_slot_capacity` call `can_read_area(event, 'stay')`, which refuses a fleet coordinator. `guests` stays readable to both, because a ride names its guests. The rest of the deck (vendors, ceremonies, the invitation, tasks, messages) is hidden by the deck rather than refused by the database: `tabsFor()` in `lib/eventAccess.ts` narrows the tabs, and a remembered tab outside them lands on the coordinator's first tab. Ride push notifications skip guest coordinators, and every other family push skips fleet coordinators (`push_jobs_family`).
+
+**Fleet coordinators write transport** (migration 20261027). `can_write_transport(event)` is `can_write_event()` plus `fleet_coordinator`. The insert and update policies on `fleet_vehicles`, `drivers`, `authorized_locations` and `rides`, and all three write policies on `driver_shifts`, `ride_guests` and `ride_route_points`, call it. So do the twelve deck functions behind the Transport tab: `admin_create_ride`, `admin_assign_ride`, `admin_assign_vehicle`, `admin_cancel_ride`, `admin_complete_ride`, `admin_create_driver`, `admin_set_driver_pin`, `admin_set_driver_shifts`, `admin_clear_driver_shifts`, `dispatch_ride_for_event`, `redispatch_due_rides` and `seed_transport_locations`. The migration rewrites each from its live definition, swapping only the access check. These stay as they were: the delete policies on cars, drivers, places and rides; `admin_set_transport_booking` and `admin_set_transport_window`, which are event settings; and `driver_locations`. The cost columns of `fleet_vehicles` can't be read by a fleet coordinator (20261015), so they mustn't be written blind either. The trigger `fleet_vehicles_keep_money` keeps them as they were (empty on a new car) for any signed-in caller that `can_see_money()` refuses. The deck hides the rate and cost fields and leaves them out of the save. In `lib/eventAccess.ts`, `canWriteTransport()` mirrors the function, and a fleet coordinator is no longer `isViewOnly()`.
 
 Three things RLS can't express on its own are functions instead:
 
@@ -1297,6 +1299,8 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261023_event_details_message.sql` | 2026-12-01 |
 | `20261024_declined_guest_note.sql` | 2026-12-01 |
 | `20261025_area_coordinators_manual_rides.sql` | 2026-12-05 |
+| `20261026_no_double_booking.sql` | 2026-12-05 |
+| `20261027_fleet_coordinator_writes.sql` | 2026-12-07 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -1665,6 +1669,7 @@ drop or transfer for named guests at a set time, with an optional return leg. It
 `admin_create_ride()`, which writes the ride, gives every guest their own PIN (the driver still needs
 one to start the trip, so at least one guest is required), and either pins the chosen driver or hands
 the ride to dispatch. The driver picker ranks drivers free → small car → busy → off for that slot.
+A driver who is busy then, or whose car is, can't be picked. The same goes for *Assign by hand*.
 
 Every ride now has `est_duration_minutes`: given by the planner, or filled on insert by the
 `rides_estimate_duration` trigger from the straight-line distance × 1.4 at 30 km/h plus 15 minutes for
@@ -1672,7 +1677,36 @@ loading (`estimate_ride_minutes()`; `estimateRideMinutes` in `lib/transport.ts` 
 
 The **Timeline** sub-tab shows one day per car: rides as bars as long as their estimate, coloured by
 status, with the kind's icon; hatching where the car or its driver is off; a red outline where two rides
-on one car overlap; and unassigned requests in a Queue lane on top.
+on one car overlap; and unassigned requests in a Queue lane on top. It lists only the cars hired that
+day (`isHiredOn`), the freest first. A car's free time is the hours it and its driver are available,
+less the hours already booked, and the lane label shows it (*3.5h free*, *fully booked*). A car outside
+its hire dates that still has a ride on the day stays, marked *not hired*, at the bottom, so the ride
+isn't hidden. The legend says how many cars are hidden.
+
+### No double bookings
+
+Two rules hold for every way a ride is written: the planner, a pinned or hand-assigned driver, a car
+booked by hand, auto-dispatch, and the guest's own booking (migration 20261026).
+
+- **One car, one trip at a time.** A ride holding a car (booked, on the way, or under way) can't
+  overlap another ride holding the same car (`rides_guard_car_overlap_trg`). It's checked when a ride
+  gets a car, changes time or length, or is brought back from cancelled.
+- **One guest, one ride at a time.** A guest can't be on two live rides with overlapping times, queued
+  requests included, in the same car or different ones (`ride_guests_guard_overlap_trg` when a guest is
+  put on a ride, `rides_guard_guest_overlap_trg` when a live ride moves). A large party can still be
+  split across cars travelling together, as long as each person is in only one. An ASAP request that
+  dispatch rolls forward to "now" isn't re-checked.
+
+Each ride lasts its `est_duration_minutes`, or 90 when unset, the same window dispatch uses. Touching
+ends don't clash. Refusals are plain sentences the deck shows as they are, for example *Innova (WB 1234)
+is already booked 10:30–11:15 on 10 Dec for Asha Rao. A car can only do one trip at a time — pick
+another car or another time.* Each carries a hint (`RIDE_CAR_OVERLAP` or `RIDE_GUEST_OVERLAP`), and
+`friendlyRideError()` uses it to reword the guest one for the guest page: *You already have a cab booked
+for 10:30–11:15 on 10 Dec. Cancel that one first, or choose a time after it ends.* The planner catches
+the same clashes before saving: a guest already travelling then, or a return leg that starts before the
+outbound ends.
+
+The dispatch sweeps now try each ride on its own, so one refused ride never stops the rest.
 
 ### Drivers
 

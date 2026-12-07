@@ -6,6 +6,7 @@ import {
   canSeeArea,
   canSeeMoney,
   canWrite,
+  canWriteTransport,
   describeAccessError,
   isViewOnly,
   tabsFor,
@@ -30,12 +31,20 @@ describe("area coordinators", () => {
     expect(canSeeArea(null, "stay")).toBe(false);
   });
 
-  it("change nothing and see no money", () => {
+  it("get no general write access and see no money", () => {
     for (const r of ["guest_coordinator", "fleet_coordinator"] as EventRole[]) {
       expect(canWrite(r)).toBe(false);
       expect(canSeeMoney(r)).toBe(false);
-      expect(isViewOnly(r)).toBe(true);
     }
+    expect(isViewOnly("guest_coordinator")).toBe(true);
+  });
+
+  it("a fleet coordinator runs transport, and nobody else new does", () => {
+    expect(canWriteTransport("fleet_coordinator")).toBe(true);
+    expect(isViewOnly("fleet_coordinator")).toBe(false);
+    for (const r of ["owner", "admin", "editor"] as EventRole[]) expect(canWriteTransport(r)).toBe(true);
+    for (const r of ["coordinator", "guest_coordinator", "viewer"] as EventRole[]) expect(canWriteTransport(r)).toBe(false);
+    expect(canWriteTransport(null)).toBe(false);
   });
 
   it("are narrowed to their own tabs, and land on the first", () => {
@@ -59,7 +68,8 @@ describe("area coordinators", () => {
   });
 
   it("are told they have view-only access when the database refuses them", () => {
-    expect(describeAccessError("new row violates row-level security policy", "fleet_coordinator")).toMatch(/view-only/);
+    expect(describeAccessError("new row violates row-level security policy", "guest_coordinator")).toMatch(/view-only/);
+    expect(describeAccessError("new row violates row-level security policy", "fleet_coordinator")).not.toMatch(/view-only/);
     expect(describeAccessError("new row violates row-level security policy", "editor")).not.toMatch(/view-only/);
   });
 });

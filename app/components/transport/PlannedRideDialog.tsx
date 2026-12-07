@@ -19,6 +19,8 @@ import {
   CAR_FIT_LABELS,
   carDriverFor,
   estimateRideMinutes,
+  formatRideWindow,
+  guestClash,
   vehicleFit,
   holdsCar,
   isOnDutyAt,
@@ -32,6 +34,7 @@ import {
   type DriverShift,
   type FleetVehicle,
   type Ride,
+  type RideGuestLink,
   type RideKind,
 } from "../../../lib/transport";
 import { guessRideKind, RETURN_KIND, RIDE_KIND_ICON, RIDE_KIND_TONE } from "./rideKind";
@@ -57,7 +60,10 @@ function driverFit(
   const at = new Date(whenIso);
   if (!isOnDutyAt(shifts, at) || !isVehicleAvailableAt(vehicle, at)) return "off";
   const probe = { scheduled_time: whenIso, est_duration_minutes: est };
-  if (rides.some((r) => r.driver_id === d.driver_id && holdsCar(r) && rideOverlaps(r, probe))) return "busy";
+  // Busy if the driver is out on another ride then, or the car is: one car
+  // does one trip at a time, whoever drives it (20261026).
+  if (rides.some((r) => (r.driver_id === d.driver_id || r.vehicle_id === vehicle.id) && holdsCar(r) && rideOverlaps(r, probe)))
+    return "busy";
   if (vehicle.seats < party) return "small";
   return "free";
 }
@@ -99,7 +105,7 @@ function DriverSelect({
       <select style={input} value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">Auto-dispatch</option>
         {rows.map(({ d, v, fit }) => (
-          <option key={d.driver_id} value={d.driver_id} disabled={fit === "nocar"}>
+          <option key={d.driver_id} value={d.driver_id} disabled={fit === "nocar" || fit === "busy"}>
             {FIT_MARK[fit]} {d.name}
             {v ? ` · ${v.vehicle_name} ${v.seats}s` : ""}
           </option>
@@ -183,6 +189,7 @@ export default function PlannedRideDialog({
   vehicles,
   shifts,
   rides,
+  rideGuests = [],
   onClose,
   onDone,
 }: {
@@ -195,6 +202,9 @@ export default function PlannedRideDialog({
   vehicles: FleetVehicle[];
   shifts: DriverShift[];
   rides: Ride[];
+  /** Who is on which ride, so a guest already travelling then is caught here
+      rather than by the database. */
+  rideGuests?: RideGuestLink[];
   onClose: () => void;
   onDone: (created: number, error: string | null) => void;
 }) {
@@ -244,7 +254,26 @@ export default function PlannedRideDialog({
     return guests.filter((g) => !picked.includes(g.id) && g.name.toLowerCase().includes(q)).slice(0, 8);
   }, [query, guests, picked]);
 
-  const valid = !!from && !!to && from !== to && !!whenIso && picked.length > 0 && (!withReturn || !!retIso);
+  // Nobody can be in two cars at once (20261026): not on another ride then,
+  // and not on their own return before the outbound has arrived.
+  const nameOf = (id: string) => guestById[id]?.name || "A guest";
+  const clashText = (probeIso: string | null, minutes: number, leg: string) => {
+    if (!probeIso) return null;
+    const hit = guestClash(picked, rides, rideGuests, { scheduled_time: probeIso, est_duration_minutes: minutes });
+    return hit
+      ? `${nameOf(hit.guestId)} already has a ride ${formatRideWindow(hit.ride)}${leg} — change the time, or cancel that ride first.`
+      : null;
+  };
+  const outClash = clashText(whenIso, est, "");
+  const retClash =
+    withReturn && whenIso && retIso
+      ? rideOverlaps({ scheduled_time: whenIso, est_duration_minutes: est }, { scheduled_time: retIso, est_duration_minutes: retEst })
+        ? `The return starts before the outbound ride ends (${formatRideWindow({ scheduled_time: whenIso, est_duration_minutes: est })}) — make it later.`
+        : clashText(retIso, retEst, " at the return time")
+      : null;
+
+  const valid =
+    !!from && !!to && from !== to && !!whenIso && picked.length > 0 && (!withReturn || !!retIso) && !outClash && !retClash;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -562,6 +591,12 @@ export default function PlannedRideDialog({
           </>
         )}
 
+        {(outClash || retClash) && (
+          <div role="alert" style={{ gridColumn: "1 / -1", fontSize: 13, color: "var(--color-warning-fg)" }}>
+            {outClash && <div>{outClash}</div>}
+            {retClash && <div>{retClash}</div>}
+          </div>
+        )}
         {err && (
           <div role="alert" style={{ gridColumn: "1 / -1", fontSize: 13, color: "var(--color-danger-fg)" }}>
             {err}
