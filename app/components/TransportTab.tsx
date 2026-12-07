@@ -2306,9 +2306,11 @@ export default function TransportTab({
           rides={rides}
           locations={locations}
           guestNameById={guestNameById}
+          rideGuests={rideGuests}
           canEdit={canEdit}
           nowMs={nowMs}
           onPlan={openPlanner}
+          onChooseCar={openCarPicker}
         />
       )}
 

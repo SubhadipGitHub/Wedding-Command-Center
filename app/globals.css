@@ -7712,6 +7712,23 @@ body.is-col-resizing {
   );
   pointer-events: none;
 }
+/* A booked ride on the fleet timeline: a button that opens its details. Lifted
+   above its neighbours on hover/focus so a stacked bar's ring isn't hidden. */
+.timeline-bar {
+  appearance: none;
+  transition: filter 0.12s ease, box-shadow 0.12s ease;
+}
+.timeline-bar:hover,
+.timeline-bar:focus-visible {
+  z-index: 1;
+  filter: brightness(0.96);
+  box-shadow: var(--shadow-sm);
+}
+@media (prefers-reduced-motion: reduce) {
+  .timeline-bar {
+    transition: none;
+  }
+}
 
 /* ---- free rooms, night by night (RoomTimeline) ------------------------------
    One grid: a sticky hotel column, then one column per night. Each booking is

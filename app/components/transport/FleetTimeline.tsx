@@ -3,8 +3,8 @@
 // One day of the fleet at a glance: a lane per car, its booked rides as bars
 // as long as their estimated duration, and hatching wherever the car or its
 // driver is off. Unassigned requests sit in a Queue lane on top. Two rides on
-// one car that overlap are outlined in red. Tapping empty space on a lane
-// plans a ride for that car at that time.
+// one car that overlap are outlined in red. Tapping a bar opens that ride's
+// details; tapping empty space on a lane plans a ride for that car then.
 //
 // Only cars hired on the day are shown, the freest first: hours the car and
 // its driver are available, less the hours already booked. A car outside its
@@ -33,9 +33,11 @@ import {
   type DriverShift,
   type FleetVehicle,
   type Ride,
+  type RideGuestLink,
 } from "../../../lib/transport";
 import { RIDE_KIND_ICON } from "./rideKind";
 import type { PlannerPrefill } from "./PlannedRideDialog";
+import RideDetailDialog from "./RideDetailDialog";
 
 const MIN_PX_PER_HOUR = 44;
 const LANE_H = 54;
@@ -82,9 +84,11 @@ export default function FleetTimeline({
   rides,
   locations,
   guestNameById,
+  rideGuests,
   canEdit,
   nowMs,
   onPlan,
+  onChooseCar,
 }: {
   date: string;
   onDateChange: (d: string) => void;
@@ -94,10 +98,15 @@ export default function FleetTimeline({
   rides: Ride[];
   locations: AuthorizedLocation[];
   guestNameById: Record<string, string>;
+  rideGuests: RideGuestLink[];
   canEdit: boolean;
   nowMs: number;
   onPlan: (p: PlannerPrefill) => void;
+  onChooseCar?: (r: Ride) => void;
 }) {
+  // Held by id, and the ride read fresh from `rides` each render, so the
+  // details follow a reload and close themselves if the ride goes away.
+  const [openId, setOpenId] = useState<string | null>(null);
   const locName = useMemo(() => Object.fromEntries(locations.map((l) => [l.id, l.name])), [locations]);
   const dayStart = istMidnight(date);
   const dayEnd = dayStart + 86400000;
@@ -221,12 +230,18 @@ export default function FleetTimeline({
       locName[r.dropoff_location_id || ""] || "—"
     } · ${who}${r.party_size > 1 ? ` +${r.party_size - 1}` : ""} · ${RIDE_STATUS_LABELS[r.status]}${clash ? " · overlaps" : ""}`;
     return (
-      <div
+      <button
+        type="button"
         key={r.ride_id}
-        title={title}
-        aria-label={title}
-        role="img"
-        onClick={(ev) => ev.stopPropagation()}
+        title={`${title} — open details`}
+        aria-label={`${title}. Open details`}
+        aria-haspopup="dialog"
+        className="timeline-bar"
+        // The lane under it plans a new ride on click; this one opens itself.
+        onClick={(ev) => {
+          ev.stopPropagation();
+          setOpenId(r.ride_id);
+        }}
         style={{
           position: "absolute",
           top: 4 + row * ((LANE_H - 8) / rows),
@@ -241,12 +256,15 @@ export default function FleetTimeline({
           alignItems: "center",
           gap: 4,
           padding: "0 5px",
+          fontFamily: "inherit",
           fontSize: rows > 1 ? 10.5 : 11.5,
           fontWeight: 600,
+          textAlign: "left",
           overflow: "hidden",
           whiteSpace: "nowrap",
-          cursor: "default",
+          cursor: "pointer",
           boxSizing: "border-box",
+          margin: 0,
         }}
       >
         <Icon size={rows > 1 ? 10 : 12} aria-hidden style={{ flexShrink: 0 }} />
@@ -257,7 +275,7 @@ export default function FleetTimeline({
             {r.party_size > 1 ? ` +${r.party_size - 1}` : ""}
           </span>
         )}
-      </div>
+      </button>
     );
   }
 
@@ -325,13 +343,16 @@ export default function FleetTimeline({
 
   const step = (n: number) => onDateChange(shiftDate(date, n));
 
+  const openRide = openId ? rides.find((r) => r.ride_id === openId && r.status !== "CANCELLED") || null : null;
+  const openLane = openRide ? allLanes.find((l) => l.rides.some((r) => r.ride_id === openRide.ride_id)) : undefined;
+
   return (
     <div style={card}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
         <SectionHeader
           icon={CalendarClock}
           title="Timeline"
-          help="Each car hired that day, the freest first. Bars are booked rides, as long as their estimated time. Hatched is outside the car's hours or its driver's shift. A red outline is two rides on one car at once. Tap an empty spot to plan a ride there."
+          help="Each car hired that day, the freest first. Bars are booked rides, as long as their estimated time. Hatched is outside the car's hours or its driver's shift. A red outline is two rides on one car at once. Tap a bar to see the ride and the car's trips either side of it; tap an empty spot to plan a ride there."
         />
         {canEdit && (
           <button type="button" className="btn-anim" style={btn} onClick={() => onPlan({ when: `${date}T10:00` })}>
@@ -476,6 +497,29 @@ export default function FleetTimeline({
             )}
           </div>
         </div>
+      )}
+
+      {openRide && (
+        <RideDetailDialog
+          ride={openRide}
+          laneRides={openLane?.rides || []}
+          clashWith={
+            openLane && openLane.clash.has(openRide.ride_id)
+              ? openLane.rides.filter(
+                  (x) => x.ride_id !== openRide.ride_id && holdsCar(x) && rideOverlaps(x, openRide)
+                )
+              : []
+          }
+          vehicles={vehicles}
+          drivers={drivers}
+          locations={locations}
+          guestNameById={guestNameById}
+          rideGuests={rideGuests}
+          canEdit={canEdit}
+          onClose={() => setOpenId(null)}
+          onPlan={onPlan}
+          onChooseCar={onChooseCar}
+        />
       )}
     </div>
   );
