@@ -1,35 +1,39 @@
 import type { Metadata, Viewport } from "next";
-import { Fraunces, Inter } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { THEME_INIT_SCRIPT } from "../lib/theme";
 
-// These two are self-hosted, despite the import path saying "google".
+// Self-hosted from files in app/fonts/, built by scripts/build-fonts.py from
+// the same open-licence sources Google Fonts serves.
 //
-// Worth being explicit about, because "fonts.googleapis.com in the <head>" is
-// the first thing a privacy review looks for and this line reads like it. What
-// `next/font/google` actually does is fetch the font files once at *build*
-// time, emit them into the app's own static output, and write a local
-// @font-face block. No visitor's browser ever contacts Google, no visitor's IP
-// or Referer reaches Google, and there is no stylesheet request to block or
-// consent to — which is the substance of the German Google-Fonts rulings.
+// These used to come through `next/font/google`, which was already
+// self-hosting: it fetched the files at *build* time and served them from the
+// app, so no visitor's browser ever contacted Google. What it also did was
+// make every build depend on fonts.gstatic.com answering, and when it didn't,
+// the build failed with a misleading "Module not found" (main after #71, #76,
+// #86). Keeping the files here makes the build work offline. It changes
+// nothing for privacy, because there was nothing left to fix there.
 //
-// The build machine contacts Google, once, for files under an open licence.
-// Nobody's personal data is in that request.
+// Do not switch to a <link> to fonts.googleapis.com: that would send every
+// visitor's IP to Google.
 //
-// So: do not "fix" this by switching to a <link> to fonts.googleapis.com, and
-// if you ever move to next/font/local, the only thing it buys is a build that
-// works offline — not a privacy improvement, because there is none left to make.
-const fraunces = Fraunces({
-  subsets: ["latin"],
+// Variable fonts, so one file covers every weight. The fallbacks are the ones
+// next/font/google picked (Times New Roman for a serif, Arial otherwise),
+// metric-adjusted so the swap doesn't shift the page.
+const fraunces = localFont({
+  src: "./fonts/fraunces.woff2",
+  weight: "100 900",
+  style: "normal",
   variable: "--font-fraunces",
-  weight: ["500", "600", "700"],
   display: "swap",
+  adjustFontFallback: "Times New Roman",
 });
 
-const inter = Inter({
-  subsets: ["latin"],
+const inter = localFont({
+  src: "./fonts/inter.woff2",
+  weight: "100 900",
+  style: "normal",
   variable: "--font-inter",
-  weight: ["400", "500", "600", "700"],
   display: "swap",
 });
 
