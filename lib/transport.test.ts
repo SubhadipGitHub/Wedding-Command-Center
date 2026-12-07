@@ -271,6 +271,43 @@ describe("manual rides: booking a car by hand", () => {
   });
 });
 
+import { availabilityNote, availableCars } from "./transport";
+
+describe("the car list offers only cars free for the ride", () => {
+  const base = { hire_start: "2026-12-08", hire_end: "2026-12-16", avail_from: null, avail_to: null };
+  const cars = [
+    { id: "innova", vehicle_name: "Innova", seats: 6, ...base },
+    { id: "dzire", vehicle_name: "Dzire", seats: 4, ...base },
+    { id: "late", vehicle_name: "Ertiga", seats: 6, ...base, hire_start: "2026-12-12" },
+    { id: "booked", vehicle_name: "Crysta", seats: 7, ...base },
+  ];
+  const at = "2026-12-10T06:00:00.000Z";
+  const rides = [
+    { ride_id: "r1", vehicle_id: "booked", status: "SCHEDULED" as const, scheduled_time: "2026-12-10T06:30:00.000Z", est_duration_minutes: 60 },
+  ];
+
+  it("lists the free ones A–Z and counts the rest by reason", () => {
+    const { free, hidden } = availableCars(cars, rides, at, 60, 5);
+    expect(free.map((v) => v.id)).toEqual(["innova"]);
+    expect(hidden).toEqual({ small: 1, off: 1, busy: 1 });
+    expect(availabilityNote(free.length, hidden, true)).toBe("1 free · 1 booked then, 1 not hired then, 1 too few seats");
+  });
+
+  it("a ride's own booking doesn't hide its car", () => {
+    expect(availableCars(cars, rides, at, 60, 2, "r1").free.map((v) => v.id)).toEqual(["booked", "dzire", "innova"]);
+  });
+
+  it("without a time only seats count, and says so", () => {
+    const { free, hidden } = availableCars(cars, rides, null, 60, 5);
+    expect(free.map((v) => v.id)).toEqual(["booked", "late", "innova"]);
+    expect(availabilityNote(free.length, hidden, false)).toBe("3 free — pick a time to check bookings · 1 too few seats");
+  });
+
+  it("says plainly when nothing is free", () => {
+    expect(availabilityNote(0, { busy: 2 }, true)).toBe("No car is free then · 2 booked then");
+  });
+});
+
 import { friendlyRideError, guestClash, isHiredOn, formatRideWindow } from "./transport";
 
 describe("no guest in two rides at once", () => {

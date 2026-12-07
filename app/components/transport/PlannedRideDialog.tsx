@@ -11,18 +11,22 @@
 // that car and auto-dispatch never touches it.
 
 import React, { useMemo, useState } from "react";
-import { ArrowUpDown, CalendarClock, Car, Loader2, Plus, Repeat, Search, Timer, Users, X, Zap } from "lucide-react";
+import { ArrowUpDown, CalendarClock, Car, CheckCircle2, Copy, Loader2, Pencil, Plus, Repeat, Search, Timer, Users, X, Zap } from "lucide-react";
 import { supabase } from "../../../lib/supabaseClient";
 import { btn, btnGhost, input } from "../../../lib/ui";
 import { LabeledField, Modal } from "../ui";
 import {
+  availabilityNote,
+  availableCars,
   CAR_FIT_LABELS,
   carDriverFor,
+  isoToIstLocal,
   estimateRideMinutes,
   formatRideWindow,
   guestClash,
   vehicleFit,
   holdsCar,
+  isManual,
   isOnDutyAt,
   isVehicleAvailableAt,
   istLocalToIso,
@@ -30,6 +34,7 @@ import {
   RIDE_KIND_LABELS,
   RIDE_KINDS,
   type AuthorizedLocation,
+  type CarFit,
   type Driver,
   type DriverShift,
   type FleetVehicle,
@@ -41,7 +46,15 @@ import { guessRideKind, RETURN_KIND, RIDE_KIND_ICON, RIDE_KIND_TONE } from "./ri
 
 export type PlannerGuest = { id: string; name: string; invited_count?: number | null };
 
-export type PlannerPrefill = { when?: string; driverId?: string } | null;
+/** How the planner opens. `ride` with `mode: "edit"` changes that ride
+    (admin_update_ride, 20261028); with `mode: "copy"` it plans a new ride
+    from it — same route, people and guests, a time still to choose. */
+export type PlannerPrefill = {
+  when?: string;
+  driverId?: string;
+  ride?: Ride;
+  mode?: "edit" | "copy";
+} | null;
 
 type Fit = "free" | "busy" | "off" | "small" | "nocar";
 const FIT_MARK: Record<Fit, string> = { free: "●", busy: "busy", off: "off", small: "small", nocar: "no car" };
@@ -122,8 +135,10 @@ function DriverSelect({
   );
 }
 
-/** Book a particular car. Only a free car can be picked: the database makes
-    the same checks (admin_assign_vehicle) and would refuse the rest. */
+/** Book a particular car. Only free cars are listed — enough seats, hired
+    then, and not on another trip in that window: the database makes the same
+    checks (admin_assign_vehicle) and would refuse the rest. How many were
+    left out, and why, is said under the box. */
 function CarSelect({
   value,
   onChange,
@@ -147,37 +162,51 @@ function CarSelect({
   party: number;
   label: string;
 }) {
-  const rows = vehicles
-    .map((v) => ({
-      v,
-      fit: whenIso ? vehicleFit(v, rides, { scheduled_time: whenIso, est_duration_minutes: est }, party) : ("free" as const),
-    }))
-    .sort((a, b) => Number(b.fit === "free") - Number(a.fit === "free") || a.v.vehicle_name.localeCompare(b.v.vehicle_name));
-  const chosen = rows.find((r) => r.v.id === value);
+  const { free, hidden } = availableCars(vehicles, rides, whenIso, est, party);
+  const chosen = vehicles.find((v) => v.id === value);
+  // Picked while free, then the time moved: still shown, so the box never
+  // goes blank under the user, but said plainly.
+  const chosenFit = chosen && whenIso ? vehicleFit(chosen, rides, { scheduled_time: whenIso, est_duration_minutes: est }, party) : "free";
   const driverId = carDriverFor(value, drivers, shiftsByDriver, whenIso ? new Date(whenIso) : null);
   const driver = drivers.find((d) => d.driver_id === driverId);
   return (
     <LabeledField label={label}>
       <select style={input} value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">Choose the car later</option>
-        {rows.map(({ v, fit }) => (
-          <option key={v.id} value={v.id} disabled={fit !== "free"}>
-            {fit === "free" ? "●" : CAR_FIT_LABELS[fit]} {v.vehicle_name}
-            {v.vehicle_plate?.trim() ? ` · ${v.vehicle_plate.trim()}` : " · TBA"} {v.seats}s
+        {chosen && chosenFit !== "free" && (
+          <option value={chosen.id}>
+            {CAR_FIT_LABELS[chosenFit]} {carLabel(chosen)}
+          </option>
+        )}
+        {free.map((v) => (
+          <option key={v.id} value={v.id}>
+            {carLabel(v)}
           </option>
         ))}
       </select>
-      {chosen && (
+      {chosen && chosenFit !== "free" ? (
+        <span style={{ fontSize: 11.5, color: "var(--color-warning-fg)" }} role="status">
+          {chosen.vehicle_name} is {CAR_FIT_LABELS[chosenFit]} — choose another car
+        </span>
+      ) : chosen ? (
         <span
           style={{ fontSize: 11.5, color: driver ? "var(--color-text-muted)" : "var(--color-warning-fg)" }}
           role="status"
         >
           {driver ? `${driver.name} drives it` : "Nobody drives this car in the app yet"}
         </span>
+      ) : (
+        <span style={{ fontSize: 11.5, color: free.length ? "var(--color-text-muted)" : "var(--color-warning-fg)" }} role="status">
+          {availabilityNote(free.length, hidden, !!whenIso)}
+        </span>
       )}
     </LabeledField>
   );
 }
+
+const carLabel = (v: FleetVehicle) =>
+  `${v.vehicle_name}${v.vehicle_plate?.trim() ? ` · ${v.vehicle_plate.trim()}` : " · TBA"} · ${v.seats}s`;
+
 
 export default function PlannedRideDialog({
   open,
@@ -210,21 +239,33 @@ export default function PlannedRideDialog({
 }) {
   // Remounted by the parent's `key` each time it opens, so initial state is
   // the prefill and nothing leaks from the last ride planned.
-  const [kind, setKind] = useState<RideKind | null>(null); // null = follow the guess
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [when, setWhen] = useState(prefill?.when || "");
-  const [picked, setPicked] = useState<string[]>([]);
+  const src = prefill?.ride;
+  const editing = !!src && prefill?.mode === "edit";
+  const copying = !!src && !editing;
+  const srcGuests = (() => {
+    if (!src) return [];
+    const ids = rideGuests.filter((l) => l.ride_id === src.ride_id).map((l) => l.guest_id);
+    return ids.length ? ids : src.requested_by_guest_id ? [src.requested_by_guest_id] : [];
+  })();
+  const [kind, setKind] = useState<RideKind | null>(src?.ride_kind ?? null); // null = follow the guess
+  const [from, setFrom] = useState(src?.pickup_location_id || "");
+  const [to, setTo] = useState(src?.dropoff_location_id || "");
+  // A copy keeps everything but the time: the same people at the same
+  // moment would only clash with the ride it was copied from.
+  const [when, setWhen] = useState(editing ? isoToIstLocal(src!.scheduled_time) : prefill?.when || "");
+  const [picked, setPicked] = useState<string[]>(srcGuests);
   const [query, setQuery] = useState("");
-  const [partyEdit, setPartyEdit] = useState<string | null>(null);
-  const [estEdit, setEstEdit] = useState<string | null>(null);
+  const [partyEdit, setPartyEdit] = useState<string | null>(src ? String(src.party_size) : null);
+  const [estEdit, setEstEdit] = useState<string | null>(src?.est_duration_minutes ? String(src.est_duration_minutes) : null);
   const [driver, setDriver] = useState(prefill?.driverId || "");
-  const [ref, setRef] = useState("");
+  const [ref, setRef] = useState(src?.flight_train_ref || "");
   const [withReturn, setWithReturn] = useState(false);
   const [retWhen, setRetWhen] = useState("");
   const [retEstEdit, setRetEstEdit] = useState<string | null>(null);
   const [retDriver, setRetDriver] = useState("");
-  const [manual, setManual] = useState(false);
+  // A copy is dispatched the way the original was; its car is chosen again,
+  // since the original's is booked at the original's time.
+  const [manual, setManual] = useState(copying ? isManual(src!) : false);
   const [car, setCar] = useState("");
   const [retCar, setRetCar] = useState("");
   const [busy, setBusy] = useState(false);
@@ -259,7 +300,12 @@ export default function PlannedRideDialog({
   const nameOf = (id: string) => guestById[id]?.name || "A guest";
   const clashText = (probeIso: string | null, minutes: number, leg: string) => {
     if (!probeIso) return null;
-    const hit = guestClash(picked, rides, rideGuests, { scheduled_time: probeIso, est_duration_minutes: minutes });
+    // An edited ride doesn't clash with itself.
+    const hit = guestClash(picked, rides, rideGuests, {
+      ride_id: editing ? src!.ride_id : null,
+      scheduled_time: probeIso,
+      est_duration_minutes: minutes,
+    });
     return hit
       ? `${nameOf(hit.guestId)} already has a ride ${formatRideWindow(hit.ride)}${leg} — change the time, or cancel that ride first.`
       : null;
@@ -272,14 +318,55 @@ export default function PlannedRideDialog({
         : clashText(retIso, retEst, " at the return time")
       : null;
 
+  // Editing a ride booked by hand keeps its car, so the car has to suit the
+  // new time and party — the same refusal admin_update_ride makes, said here
+  // first. An auto ride needs no such check: dispatch looks again.
+  const keptCar = editing && isManual(src!) && src!.vehicle_id ? vehicleById[src!.vehicle_id] : undefined;
+  const keptCarFit: CarFit =
+    keptCar && whenIso
+      ? vehicleFit(keptCar, rides, { ride_id: src!.ride_id, scheduled_time: whenIso, est_duration_minutes: est }, party)
+      : "free";
+  const carProblem =
+    keptCar && keptCarFit !== "free"
+      ? `${keptCar.vehicle_name}, the car booked for this ride, is ${CAR_FIT_LABELS[keptCarFit]}. Change the car first (Change car in the ride's menu), or keep a time it suits.`
+      : null;
+
   const valid =
-    !!from && !!to && from !== to && !!whenIso && picked.length > 0 && (!withReturn || !!retIso) && !outClash && !retClash;
+    !!from &&
+    !!to &&
+    from !== to &&
+    !!whenIso &&
+    picked.length > 0 &&
+    (!withReturn || !!retIso) &&
+    !outClash &&
+    !retClash &&
+    !carProblem;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!valid) return;
     setBusy(true);
     setErr(null);
+    if (editing) {
+      const { error } = await supabase.rpc("admin_update_ride", {
+        p_ride_id: src!.ride_id,
+        p_pickup: from,
+        p_dropoff: to,
+        p_when: whenIso!,
+        p_party: party,
+        p_guests: picked,
+        p_kind: effKind,
+        p_est_minutes: est,
+        p_ref: ref || null,
+      });
+      setBusy(false);
+      if (error) {
+        setErr(error.message);
+        return;
+      }
+      onDone(1, null);
+      return;
+    }
     const call = (pickup: string, dropoff: string, at: string, k: RideKind, minutes: number, drv: string, vehicle: string) =>
       supabase.rpc("admin_create_ride", {
         p_event: eventId,
@@ -339,7 +426,13 @@ export default function PlannedRideDialog({
   const mini: React.CSSProperties = { ...input, width: "100%" };
 
   return (
-    <Modal open={open} onClose={onClose} title="Plan a ride" icon={CalendarClock} maxWidth={620}>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={editing ? "Edit ride" : copying ? "Duplicate ride" : "Plan a ride"}
+      icon={editing ? Pencil : copying ? Copy : CalendarClock}
+      maxWidth={620}
+    >
       <form id="planned-ride-form" onSubmit={submit} className="form-grid" style={{ alignItems: "start" }}>
         <div className="subtab-row" role="radiogroup" aria-label="Ride type" style={{ gridColumn: "1 / -1", margin: 0 }}>
           {RIDE_KINDS.map(kindBtn)}
@@ -474,6 +567,19 @@ export default function PlannedRideDialog({
           <input style={input} placeholder="AI 763" maxLength={40} value={ref} onChange={(e) => setRef(e.target.value)} />
         </LabeledField>
 
+        {editing ? (
+          <p style={{ gridColumn: "1 / -1", margin: 0, fontSize: 12.5, color: "var(--color-text-muted)" }}>
+            {isManual(src!)
+              ? keptCar
+                ? `Booked by hand on ${keptCar.vehicle_name}. The car stays; whoever drives it at the new time takes the trip.`
+                : "Booked by hand, no car yet. Choose one from the ride's menu."
+              : src!.driver_id
+              ? "Auto-dispatched. The driver keeps it if they still can at the new time; otherwise dispatch finds another car."
+              : "Auto-dispatched, waiting for a car. Dispatch looks again at the new time."}{" "}
+            {"Changing the time or a place tells the guests, and the driver confirms it again."}
+          </p>
+        ) : (
+        <>
         <div className="subtab-row" role="radiogroup" aria-label="Dispatch" style={{ gridColumn: "1 / -1", margin: 0 }}>
           <button
             type="button"
@@ -590,11 +696,14 @@ export default function PlannedRideDialog({
             )}
           </>
         )}
+        </>
+        )}
 
-        {(outClash || retClash) && (
+        {(outClash || retClash || carProblem) && (
           <div role="alert" style={{ gridColumn: "1 / -1", fontSize: 13, color: "var(--color-warning-fg)" }}>
             {outClash && <div>{outClash}</div>}
             {retClash && <div>{retClash}</div>}
+            {carProblem && <div>{carProblem}</div>}
           </div>
         )}
         {err && (
@@ -605,8 +714,8 @@ export default function PlannedRideDialog({
       </form>
       <div className="modal-actions-row">
         <button className="btn-anim" style={btn} type="submit" form="planned-ride-form" disabled={busy || !valid}>
-          {busy ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
-          {withReturn ? "Plan 2 rides" : "Plan ride"}
+          {busy ? <Loader2 size={14} className="spin" /> : editing ? <CheckCircle2 size={14} /> : <Plus size={14} />}
+          {editing ? "Save changes" : withReturn ? "Plan 2 rides" : "Plan ride"}
         </button>
         <button type="button" className="btn-anim" style={btnGhost} onClick={onClose}>
           Cancel

@@ -61,6 +61,8 @@ import {
   CHARGE_BASIS_LABELS,
   shiftCovering,
   ASSIGN_CAR_ERRORS,
+  availabilityNote,
+  availableCars,
   CAR_FIT_LABELS,
   carDriverFor,
   holdsCar,
@@ -2022,6 +2024,13 @@ export default function TransportTab({
                           const open = r.status === "PENDING_DISPATCH" || r.status === "SCHEDULED";
                           const underWay = r.status === "EN_ROUTE" || r.status === "IN_PROGRESS";
                           const items: MenuItem[] = [];
+                          // The trip itself: change it while it hasn't
+                          // started; copy any ride, done or cancelled too.
+                          if (canEdit && open)
+                            items.push({ label: "Edit ride", icon: Pencil, onClick: () => openPlanner({ ride: r, mode: "edit" }) });
+                          if (canEdit)
+                            items.push({ label: "Duplicate ride", icon: Copy, onClick: () => openPlanner({ ride: r, mode: "copy" }) });
+                          const tripItems = items.length;
                           if (canEdit && open && isManual(r)) {
                             items.push({ label: r.vehicle_id ? "Change car" : "Choose a car", icon: Car, onClick: () => openCarPicker(r) });
                             if (r.status === "SCHEDULED" && !r.driver_id)
@@ -2051,6 +2060,8 @@ export default function TransportTab({
                               }
                             );
                           }
+                          // A line between "the trip" and "who drives it".
+                          if (tripItems > 0 && items.length > tripItems) items[tripItems] = { ...items[tripItems], separator: true };
                           if (canEdit && (open || underWay))
                             items.push({ label: "Cancel ride", icon: X, danger: true, onClick: () => cancelRide(r) });
                           if (canAdmin && !underWay)
@@ -2889,9 +2900,19 @@ export default function TransportTab({
           rideGuests={rideGuests}
           onClose={() => setPlanner(false)}
           onDone={(n, err) => {
+            const mode = planner ? planner.mode : undefined;
             setPlanner(false);
             if (err) setError(err);
-            else setNotice(n === 2 ? "Ride and return planned." : "Ride planned.");
+            else
+              setNotice(
+                mode === "edit"
+                  ? "Ride updated."
+                  : n === 2
+                  ? "Ride and return planned."
+                  : mode === "copy"
+                  ? "Ride duplicated."
+                  : "Ride planned."
+              );
             loadAll();
           }}
         />
@@ -3156,9 +3177,20 @@ export default function TransportTab({
               est_duration_minutes: carRide.est_duration_minutes ?? null,
             };
             const at = new Date(carRide.scheduled_time);
-            const options = vehicles
-              .map((v) => ({ v, fit: vehicleFit(v, rides, probe, carRide.party_size) }))
-              .sort((a, b) => Number(b.fit === "free") - Number(a.fit === "free") || a.v.vehicle_name.localeCompare(b.v.vehicle_name));
+            // Only cars free for this ride are offered; the one already on
+            // it stays in the list so the box shows what is booked now.
+            const { free, hidden } = availableCars(
+              vehicles,
+              rides,
+              carRide.scheduled_time,
+              carRide.est_duration_minutes ?? null,
+              carRide.party_size,
+              carRide.ride_id
+            );
+            const current = carRide.vehicle_id ? vehicleById[carRide.vehicle_id] : undefined;
+            const options = current && !free.some((v) => v.id === current.id)
+              ? [{ v: current, fit: vehicleFit(current, rides, probe, carRide.party_size) }, ...free.map((v) => ({ v, fit: "free" as const }))]
+              : free.map((v) => ({ v, fit: "free" as const }));
             const chosen = vehicleById[carChoice];
             const follows = driverById[carDriverFor(carChoice, drivers, shiftsByDriver, at) || ""];
             const otherLive = rides.filter(
@@ -3176,11 +3208,19 @@ export default function TransportTab({
                   <select style={{ ...input, width: "100%" }} value={carChoice} onChange={(e) => setCarChoice(e.target.value)}>
                     <option value="">— no car yet —</option>
                     {options.map(({ v, fit }) => (
-                      <option key={v.id} value={v.id} disabled={fit !== "free" && v.id !== carRide.vehicle_id}>
+                      <option key={v.id} value={v.id}>
                         {v.vehicle_name} · {plateOf(v)} · {v.seats} seats{fit === "free" ? "" : ` — ${CAR_FIT_LABELS[fit]}`}
                       </option>
                     ))}
                   </select>
+                  {!chosen && vehicles.length > 0 && (
+                    <span
+                      style={{ fontSize: 12, color: free.length ? "var(--color-text-muted)" : "var(--color-warning-fg)" }}
+                      role="status"
+                    >
+                      {availabilityNote(free.length, hidden, true)}
+                    </span>
+                  )}
                 </LabeledField>
                 {chosen && (
                   <p style={{ fontSize: 13, margin: "8px 0 0", color: follows ? "var(--color-text-muted)" : "var(--color-warning-fg)" }}>
