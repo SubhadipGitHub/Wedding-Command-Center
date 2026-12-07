@@ -89,6 +89,14 @@ Google-Fonts rulings, and it is already satisfied.
 flagged on sight by the next reviewer, and the plausible "fix" (a `<link>` to
 `fonts.googleapis.com`) would *introduce* the exposure it looks like it removes.
 
+**Since then (December 2026):** the fonts moved to `next/font/local`, with the
+files in `app/fonts/` (built by `scripts/build-fonts.py` from the same
+open-licence sources, licences alongside). The reason was reliability, not
+privacy: `next/font/google` made every build depend on reaching
+`fonts.gstatic.com`, and builds on `main` failed when it didn't answer. For
+visitors nothing changes. The files are still served from the app's own
+origin. The build no longer contacts Google either.
+
 **The real version of this issue, which is still open.** Two third parties do
 receive visitor IP addresses at runtime:
 
