@@ -58,6 +58,14 @@ export function canWrite(role: EventRole | null | undefined): boolean {
   return role === "owner" || role === "admin" || role === "editor";
 }
 
+/** Add and edit cars, drivers, shifts and places, and plan and dispatch
+    rides: everyone who may write, plus a fleet coordinator. Not deletes, and
+    not the guest booking switch or window — those stay with canWrite.
+    Mirrors can_write_transport() in migration 20261027. */
+export function canWriteTransport(role: EventRole | null | undefined): boolean {
+  return canWrite(role) || role === "fleet_coordinator";
+}
+
 /** Invite people, change their role, remove them. */
 export function canAdmin(role: EventRole | null | undefined): boolean {
   return role === "owner" || role === "admin";
@@ -96,9 +104,10 @@ export function canSeeArea(role: EventRole | null | undefined, area: DeckArea): 
   return role !== "fleet_coordinator";
 }
 
-/** Read-only roles: they see, and change nothing anywhere. */
+/** Read-only roles: they see, and change nothing anywhere. A fleet
+    coordinator is not one — they run the Transport tab (20261027). */
 export function isViewOnly(role: EventRole | null | undefined): boolean {
-  return role === "viewer" || role === "coordinator" || role === "guest_coordinator" || role === "fleet_coordinator";
+  return role === "viewer" || role === "coordinator" || role === "guest_coordinator";
 }
 
 /** The deck tabs a role is shown, or null for every tab. Only the two area
@@ -133,7 +142,7 @@ export const ROLE_HELP: Record<EventRole, string> = {
   editor: "Can add, edit and delete guests, vendors, rooms and ceremonies. Can't manage people.",
   coordinator: "Sees guests, rooms, ceremonies and transport to help coordinate. Can't change anything or see costs.",
   guest_coordinator: "Sees guests, hotels and who's staying where. Nothing else in the deck, can't change anything, and sees no costs.",
-  fleet_coordinator: "Sees cars, drivers, rides and the live map. Nothing else in the deck, can't change anything, and sees no costs.",
+  fleet_coordinator: "Adds and edits cars, drivers, shifts and places, and plans rides. Nothing else in the deck, can't delete anything, and sees no costs.",
   viewer: "Can see everything in this event, and change nothing.",
 };
 
