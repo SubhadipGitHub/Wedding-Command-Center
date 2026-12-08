@@ -1695,7 +1695,9 @@ loading (`estimate_ride_minutes()`; `estimateRideMinutes` in `lib/transport.ts` 
 
 The **Timeline** sub-tab shows one day per car: rides as bars as long as their estimate, coloured by
 status, with the kind's icon; hatching where the car or its driver is off; a red outline where two rides
-on one car overlap; and unassigned requests in a Queue lane on top. It lists only the cars hired that
+on one car overlap; and unassigned requests in a Queue lane on top. A ride appears in one lane only: one
+booked by hand onto a car with no driver yet sits on that car's lane, not in the Queue, because the car
+is already taken for it. It lists only the cars hired that
 day (`isHiredOn`), the freest first. A car's free time is the hours it and its driver are available,
 less the hours already booked, and the lane label shows it (*3.5h free*, *fully booked*). A car outside
 its hire dates that still has a ride on the day stays, marked *not hired*, at the bottom, so the ride
