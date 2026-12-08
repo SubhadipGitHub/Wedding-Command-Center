@@ -140,6 +140,18 @@ const FAQS: Faq[] = [
     ),
   },
   {
+    q: "How do I copy a ride, or get the rides and places into a spreadsheet?",
+    a: (
+      <p>
+        To copy a ride, open its <strong>⋮</strong> menu on the Rides tab, or tap it on the Timeline, and
+        choose <strong>Duplicate</strong>. The planner opens filled in; change the time or guests and save.
+        To export, use <strong>Actions → Export rides (CSV)</strong> on the Rides tab, or{" "}
+        <strong>Actions → Export places (CSV)</strong> on the Places tab. The rides file holds what the list
+        is showing, with the filter and search applied, and has a separate date column so it sorts by day.
+      </p>
+    ),
+  },
+  {
     q: "A driver says their link stopped working.",
     a: (
       <p>

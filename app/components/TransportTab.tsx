@@ -49,6 +49,7 @@ import {
   CANCELLED_BY_LABELS,
   isFixFresh,
   istToday,
+  istWallClock,
   RIDE_QUEUE_HOURS,
   LOCATION_TYPE_LABELS,
   navigationUrl,
@@ -1084,6 +1085,62 @@ export default function TransportTab({
     downloadCSV("fleet.csv", [header, ...rows]);
   }
 
+  // Exports what the Rides list shows — the status filter and the search
+  // applied, every page, not just the one on screen. Date and time are split
+  // and in IST so the sheet sorts and filters by day.
+  function exportRidesCSV() {
+    const header: CsvCell[] = [
+      "date", "time", "est_minutes", "kind", "booked_by", "guests", "party_size", "flight_train",
+      "pickup", "dropoff", "dispatch", "car", "plate", "driver", "driver_phone",
+      "status", "cancelled_by", "cancelled_reason", "distance_km", "duration_min", "notes",
+    ];
+    const rows: CsvCell[][] = filteredRides.map((r) => {
+      const at = istWallClock(new Date(r.scheduled_time));
+      const d = driverById[r.driver_id || ""];
+      const v = vehicleById[r.vehicle_id || ""] || vehicleById[d?.vehicle_id || ""];
+      const linked = rideGuests.filter((l) => l.ride_id === r.ride_id).map((l) => l.guest_id);
+      const riders = linked.length ? linked : r.requested_by_guest_id ? [r.requested_by_guest_id] : [];
+      return [
+        at.date,
+        at.time,
+        r.est_duration_minutes ?? "",
+        r.ride_kind ? RIDE_KIND_LABELS[r.ride_kind] : "",
+        r.planned_by ? "Us" : "Guest",
+        riders.map((id) => guestById[id]?.name || "Guest").join("; "),
+        r.party_size,
+        r.flight_train_ref || "",
+        locationById[r.pickup_location_id || ""]?.name || "",
+        locationById[r.dropoff_location_id || ""]?.name || "",
+        isManual(r) ? "By hand" : "Auto",
+        v?.vehicle_name || "",
+        v ? plateOf(v) : "",
+        d?.name || "",
+        d?.phone || "",
+        RIDE_STATUS_LABELS[r.status],
+        r.status === "CANCELLED" && r.cancelled_by ? CANCELLED_BY_LABELS[r.cancelled_by] : "",
+        r.status === "CANCELLED" ? r.cancelled_reason || "" : "",
+        r.status === "COMPLETED" ? r.total_distance_km ?? "" : "",
+        r.status === "COMPLETED" ? r.total_duration_minutes ?? "" : "",
+        r.notes || "",
+      ];
+    });
+    downloadCSV(`rides${rideFilter === "all" ? "" : `-${rideFilter}`}.csv`, [header, ...rows]);
+  }
+
+  function exportPlacesCSV() {
+    const header: CsvCell[] = ["name", "type", "latitude", "longitude", "radius_m", "map_link", "notes"];
+    const rows: CsvCell[][] = locations.map((l) => [
+      l.name,
+      LOCATION_TYPE_LABELS[l.type],
+      l.lat,
+      l.lng,
+      l.radius_meters,
+      navigationUrl(l.lat, l.lng),
+      l.notes || "",
+    ]);
+    downloadCSV("places.csv", [header, ...rows]);
+  }
+
   async function deleteVehicle(v: FleetVehicle) {
     const drivingIt = drivers.filter((d) => d.vehicle_id === v.id).length;
     const booked = rides.filter((r) => r.vehicle_id === v.id && isManual(r) && r.status === "SCHEDULED").length;
@@ -1810,6 +1867,15 @@ export default function TransportTab({
                 </button>
               )}
               <ColumnsMenu cols={rideCols} />
+              <DropdownMenu
+                align="right"
+                trigger={(open, toggle) => (
+                  <button type="button" className="btn-anim" style={btnGhost} onClick={toggle}>
+                    Actions <ChevronDown size={13} style={{ transform: open ? "rotate(180deg)" : undefined, transition: "transform 140ms" }} />
+                  </button>
+                )}
+                items={[{ label: "Export rides (CSV)", icon: Download, onClick: exportRidesCSV }]}
+              />
             </div>
           </div>
 
@@ -2802,6 +2868,15 @@ export default function TransportTab({
                 </>
               )}
               <ColumnsMenu cols={placeCols} />
+              <DropdownMenu
+                align="right"
+                trigger={(open, toggle) => (
+                  <button type="button" className="btn-anim" style={btnGhost} onClick={toggle}>
+                    Actions <ChevronDown size={13} style={{ transform: open ? "rotate(180deg)" : undefined, transition: "transform 140ms" }} />
+                  </button>
+                )}
+                items={[{ label: "Export places (CSV)", icon: Download, onClick: exportPlacesCSV }]}
+              />
             </div>
           </div>
 
