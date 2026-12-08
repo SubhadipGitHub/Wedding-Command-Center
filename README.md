@@ -1628,7 +1628,15 @@ be handed the same driver.
 
 Every ride's menu has **Edit ride** (while it hasn't started) and **Duplicate ride** (any ride, done or
 cancelled included), for owners, admins, editors and fleet coordinators. Both open the planner filled in
-from the ride.
+from the ride. The ride's details window (tap it on the Timeline) has the same two buttons.
+
+**Exports.** *Actions → Export rides (CSV)* on Rides writes what the list shows: the status filter and
+search applied, every page. Each row has the IST date and time in separate columns, the guests (all of
+them, `;`-separated), the places, whether it was dispatched automatically or by hand, the car, the driver
+and their phone, the status with who cancelled and why, and the distance and time of a finished trip.
+*Actions → Export places (CSV)* on Places writes every pickup and drop-off point with its type,
+coordinates, radius and a map link. Both are open to everyone who can see the tab, as the fleet
+export is. Neither includes guests' phone numbers.
 
 - **Edit** (migration 20261028, `admin_update_ride`) changes the places, time, length, type, people,
   flight/train and guests. Who drives it is still changed from the menu. A ride booked by hand keeps its
