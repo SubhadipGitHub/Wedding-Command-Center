@@ -212,7 +212,11 @@ export default function FleetTimeline({
   );
   const notHired = allLanes.length - lanes.length;
 
-  const queue = dayRides.filter((r) => !r.driver_id);
+  // The queue is what no car lane shows. A ride booked by hand onto a car with
+  // no driver yet has no driver_id either, but it already sits on that car's
+  // lane and holds it — listing it here too would count it as unassigned.
+  const placed = new Set(lanes.flatMap((l) => l.rides.map((r) => r.ride_id)));
+  const queue = dayRides.filter((r) => !r.driver_id && !placed.has(r.ride_id));
   const clashes = lanes.reduce((n, l) => n + l.clash.size, 0);
   const nowMin = date === istToday() ? (nowMs - dayStart) / 60000 : null;
 
