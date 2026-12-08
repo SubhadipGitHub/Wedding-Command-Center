@@ -1090,7 +1090,7 @@ export default function TransportTab({
   // and in IST so the sheet sorts and filters by day.
   function exportRidesCSV() {
     const header: CsvCell[] = [
-      "date", "time", "est_minutes", "kind", "booked_by", "guests", "party_size", "flight_train",
+      "date", "time", "est_minutes", "kind", "booked_by", "guests", "guest_phones", "party_size", "flight_train",
       "pickup", "dropoff", "dispatch", "car", "plate", "driver", "driver_phone",
       "status", "cancelled_by", "cancelled_reason", "distance_km", "duration_min", "notes",
     ];
@@ -1107,6 +1107,9 @@ export default function TransportTab({
         r.ride_kind ? RIDE_KIND_LABELS[r.ride_kind] : "",
         r.planned_by ? "Us" : "Guest",
         riders.map((id) => guestById[id]?.name || "Guest").join("; "),
+        // Same order as `guests`, a dash for a missing number, so the nth
+        // phone is always the nth guest's.
+        riders.map((id) => guestById[id]?.contact?.trim() || "—").join("; "),
         r.party_size,
         r.flight_train_ref || "",
         locationById[r.pickup_location_id || ""]?.name || "",
