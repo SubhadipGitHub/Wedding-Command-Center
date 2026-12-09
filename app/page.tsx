@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { card, input, btn, btnGhost, th, td } from "../lib/ui";
 import {
@@ -1083,6 +1083,18 @@ export default function Home() {
   const [loadState, setLoadState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   // Set once a load has been running long enough to be worth mentioning.
   const [loadSlow, setLoadSlow] = useState(false);
+  // Keeping the deck current while it sits open (see refreshQuietly below).
+  // `loadSeq` numbers every load so that only the newest one lands: a quiet
+  // refresh that started before a save, or before switching events, must not
+  // overwrite what came after it. `pendingDeleteIds` are rows deleted but still
+  // inside their Undo window — a refresh in those six seconds would otherwise
+  // bring them back.
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastLoadedAt, setLastLoadedAt] = useState<number | null>(null);
+  const loadSeq = useRef(0);
+  const pendingDeleteIds = useRef<Set<string>>(new Set());
+  const loadStateRef = useRef(loadState);
+  loadStateRef.current = loadState;
   const dataLoaded = loadState === "ready";
   // A dialog's own failure, shown inside that dialog. The page-level
   // `loadError` banner cannot do this job: it renders in `.app-main`, which
@@ -1616,7 +1628,7 @@ export default function Home() {
     if (online && offlineAt && activeEventId) void loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [online]);
-  const { rides } = useDeckAlerts({
+  const { rides, guestsSig } = useDeckAlerts({
     eventId: activeEventId,
     enabled: !!session && !!activeEventId,
     push: feed.push,
@@ -1627,6 +1639,64 @@ export default function Home() {
   useEffect(() => {
     if (session && activeEventId) loadAll();
   }, [session, activeEventId]);
+
+  // ---- keeping an open deck current ------------------------------------------
+  // The deck used to load an event once and then never again: a guest's reply
+  // rang the bell but left the list, the tiles and the Overview as they were,
+  // and two organisers on two devices worked from two different room maps. Now
+  // it reloads quietly (no skeleton, nothing on screen moves):
+  //   - when it comes back into view, if what it shows is over 30s old;
+  //   - every 3 minutes while it is on screen;
+  //   - as soon as the bell's RSVP poll sees a reply change;
+  //   - and on the Refresh button by the bell.
+  // Not while offline (the saved copy is what there is), not while edits wait
+  // in the outbox (a reload would hide them until they sync), and not while
+  // the first load or an event switch is still under way.
+  const lastLoadedAtRef = useRef<number | null>(null);
+  lastLoadedAtRef.current = lastLoadedAt;
+  const syncPendingRef = useRef(0);
+  syncPendingRef.current = sync.pending;
+  const loadAllRef = useRef(loadAll);
+  loadAllRef.current = loadAll;
+  const refreshQuietly = useCallback((minAgeMs: number) => {
+    if (typeof document !== "undefined" && document.hidden) return;
+    if (!navigator.onLine || loadStateRef.current !== "ready" || syncPendingRef.current > 0) return;
+    const last = lastLoadedAtRef.current;
+    if (last !== null && Date.now() - last < minAgeMs) return;
+    void loadAllRef.current({ quiet: true });
+  }, []);
+
+  useEffect(() => {
+    if (!session || !activeEventId) return;
+    const onBack = () => {
+      if (!document.hidden) refreshQuietly(30_000);
+    };
+    document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("focus", onBack);
+    // A little under the interval, so a timer that fires early still refreshes.
+    const timer = setInterval(() => refreshQuietly(170_000), 180_000);
+    return () => {
+      document.removeEventListener("visibilitychange", onBack);
+      window.removeEventListener("focus", onBack);
+      clearInterval(timer);
+    };
+  }, [session, activeEventId, refreshQuietly]);
+
+  // A reply came in (or changed) since the bell last looked: reload now rather
+  // than at the next tick. The first fingerprint after an event opens is the
+  // baseline, not a change.
+  const lastGuestsSig = useRef<string | null>(null);
+  useEffect(() => {
+    lastGuestsSig.current = null;
+  }, [activeEventId]);
+  useEffect(() => {
+    if (guestsSig === null) return;
+    const before = lastGuestsSig.current;
+    lastGuestsSig.current = guestsSig;
+    // 15s, not 0: the deck's own save also changes the fingerprint, and has
+    // just reloaded anyway.
+    if (before !== null && before !== guestsSig) refreshQuietly(15_000);
+  }, [guestsSig, refreshQuietly]);
 
   async function refreshEvents() {
     const { data, error } = await supabase.rpc("my_events");
@@ -1685,15 +1755,28 @@ export default function Home() {
    * way to try again. An error is a place you can leave from; this now always
    * lands in one of `ready` or `error`.
    */
-  async function loadAll() {
+  async function loadAll(opts: { quiet?: boolean } = {}) {
     const ev = activeEventId;
     if (!ev) return;
-    setLoadError(null);
-    setLoadState("loading");
-    // Reassure rather than alarm: past SLOW_MS we say the network is slow and
-    // keep waiting, because most slow requests do arrive.
-    setLoadSlow(false);
-    const stopSlowTimer = slowAfter(() => setLoadSlow(true));
+    // Quiet: a background refresh of a deck already on screen. The tab stays
+    // as it is — no skeleton, no lost scroll — and a failure is not shown,
+    // because the data on screen is still the last good copy.
+    const quiet = opts.quiet === true && loadStateRef.current === "ready";
+    const seq = ++loadSeq.current;
+    const isLatest = () => seq === loadSeq.current;
+    const notPendingDelete = <T extends { id: string }>(rows: T[]) =>
+      pendingDeleteIds.current.size ? rows.filter((r) => !pendingDeleteIds.current.has(r.id)) : rows;
+    let stopSlowTimer = () => {};
+    if (quiet) {
+      setRefreshing(true);
+    } else {
+      setLoadError(null);
+      setLoadState("loading");
+      // Reassure rather than alarm: past SLOW_MS we say the network is slow and
+      // keep waiting, because most slow requests do arrive.
+      setLoadSlow(false);
+      stopSlowTimer = slowAfter(() => setLoadSlow(true));
+    }
     try {
       // Row Level Security already hides other events' rows; these filters say
       // which event we're asking about when an account belongs to several.
@@ -1715,6 +1798,8 @@ export default function Home() {
       // the built-in wording is much better than a deck that won't load at all.
       const tpl = await supabase.from("message_templates").select("*").eq("event_id", ev).order("name");
       if (tpl.error) console.warn("message_templates unavailable, using the built-in invite:", tpl.error.message);
+      // A newer load, or another event, has taken over: drop this one.
+      if (!isLatest()) return;
       setMessageTemplates((tpl.data as MessageTemplate[]) || []);
       const failure = h.error || b.error || g.error || a.error || v.error || t.error || p.error;
       if (failure) throw failure;
@@ -1726,16 +1811,19 @@ export default function Home() {
         supabase.from("room_slot_capacity").select("id, booking_id, slot_number, night, max_adults, max_kids").eq("event_id", ev),
       ]);
       if (rn.error || rc.error) console.warn("Per-night room overrides unavailable:", (rn.error || rc.error)?.message);
-      setBookings(withRoomOverrides((b.data as RoomBooking[]) || [], (rn.data as RoomNightRow[]) || [], (rc.data as RoomCapRow[]) || []));
+      if (!isLatest()) return;
+      setBookings(notPendingDelete(withRoomOverrides((b.data as RoomBooking[]) || [], (rn.data as RoomNightRow[]) || [], (rc.data as RoomCapRow[]) || [])));
       await loadMoneyFiles(ev);
       const tk = await loadTasks(ev);
+      if (!isLatest()) return;
       setHotels(h.data || []);
-      setGuests(g.data || []);
+      setGuests(notPendingDelete((g.data as Guest[]) || []));
       setAssignments(a.data || []);
-      setVendors(v.data || []);
+      setVendors(notPendingDelete((v.data as Vendor[]) || []));
       setTimelineEvents(t.data || []);
       setParties(p.data || []);
       setLoadState("ready");
+      setLastLoadedAt(Date.now());
       setOfflineAt(null);
       // What the deck shows with no signal next time (lib/offlineStore).
       // Money-only tables stay out of it: a phone left with a coordinator
@@ -1756,6 +1844,13 @@ export default function Home() {
         });
       }
     } catch (err: any) {
+      if (!isLatest()) return;
+      // A background refresh that failed changes nothing: the deck keeps
+      // showing the last good load, and the next refresh tries again.
+      if (quiet) {
+        console.warn("Background refresh failed:", err?.message || err);
+        return;
+      }
       // No network: open the last good copy instead, clearly marked.
       if ((!navigator.onLine || isNetworkError(err)) && userId && (await openSnapshot(ev))) return;
       // Two translations, in order: `describeNetworkError` turns a timeout or an
@@ -1766,7 +1861,8 @@ export default function Home() {
       setLoadState("error");
     } finally {
       stopSlowTimer();
-      setLoadSlow(false);
+      if (quiet) setRefreshing(false);
+      else setLoadSlow(false);
     }
   }
 
@@ -3753,6 +3849,9 @@ export default function Home() {
     const gone = new Set(ids);
     const one = noun.replace(/s$/, "");
     let undone = false;
+    // Kept out of any background refresh until the delete lands or is undone.
+    ids.forEach((id) => pendingDeleteIds.current.add(id));
+    const settle = () => ids.forEach((id) => pendingDeleteIds.current.delete(id));
     if (table === "guests") setGuests((l) => l.filter((r) => !gone.has(r.id)));
     else if (table === "vendors") setVendors((l) => l.filter((r) => !gone.has(r.id)));
     else setBookings((l) => l.filter((r) => !gone.has(r.id)));
@@ -3760,6 +3859,7 @@ export default function Home() {
     const commit = async () => {
       if (undone) return;
       const { data, error } = await supabase.from(table).delete().in("id", ids).select("id");
+      settle();
       if (error) {
         toast(describeAccessError(error.message, role), "error");
       } else {
@@ -3776,6 +3876,7 @@ export default function Home() {
         onClick: () => {
           undone = true;
           clearTimeout(timer);
+          settle();
           toast(ids.length === 1 ? `Kept the ${one}.` : `Kept all ${ids.length} ${noun}.`, "info");
           void loadAll();
         },
@@ -4464,6 +4565,25 @@ export default function Home() {
                 )}
               </button>
             )}
+            {/* Reloads the event in place. The deck also does this on its own
+                (refreshQuietly); this is for "did that just change?", and the
+                only reload an installed iPhone app has. */}
+            {(() => {
+              const mins = lastLoadedAt === null ? null : Math.floor((Date.now() - lastLoadedAt) / 60000);
+              const when = mins === null ? "" : mins < 1 ? "updated just now" : `updated ${mins} min ago`;
+              return (
+                <button
+                  type="button"
+                  className="topbar-refresh btn-anim"
+                  onClick={() => void loadAll({ quiet: true })}
+                  disabled={!online || refreshing || !dataLoaded}
+                  aria-label={refreshing ? "Refreshing" : `Refresh${when ? ` — ${when}` : ""}`}
+                  title={refreshing ? "Refreshing…" : `Refresh${when ? ` (${when})` : ""}`}
+                >
+                  <RefreshCw size={15} className={refreshing ? "spin" : undefined} aria-hidden="true" />
+                </button>
+              );
+            })()}
             <NotificationBell feed={feed} label="Alerts" />
             <button
               type="button"
