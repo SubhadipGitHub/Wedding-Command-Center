@@ -182,6 +182,10 @@ type Props = {
   canDelete?: (row: { created_by?: string | null }) => boolean;
   /** The owner or an admin: may delete drivers and rides (20261025). */
   canAdmin?: boolean;
+  /** Turns a database or network error into something the reader can act on
+      (the deck's describeSaveError). Without it the raw message is shown —
+      "new row violates row-level security policy for table rides". */
+  describeError?: (err: any) => string;
 };
 
 const PAGE_SIZE = 25;
@@ -243,6 +247,7 @@ export default function TransportTab({
   showMoney = true,
   canDelete = () => false,
   canAdmin = false,
+  describeError = (err: any) => err?.message || String(err),
 }: Props) {
   // Remembered per event (lib/sticky.ts): someone working the roster all
   // morning should not be dropped back on the map by every reload.
@@ -380,7 +385,7 @@ export default function TransportTab({
     );
     const firstError = l.error || v.error || d.error || p.error || r.error;
     if (firstError) {
-      setError(firstError.message);
+      setError(describeError(firstError));
       return;
     }
     setError(null);
@@ -842,7 +847,7 @@ export default function TransportTab({
     setBusy(true);
     const { error: e } = await supabase.rpc("redispatch_due_rides", { p_event: eventId });
     setBusy(false);
-    if (e) setError(e.message);
+    if (e) setError(describeError(e));
     else setNotice("Dispatch re-run.");
     loadAll();
   }
@@ -852,7 +857,7 @@ export default function TransportTab({
       .from("rides")
       .update({ override_status: approve ? "APPROVED" : "DENIED" })
       .eq("ride_id", rideId);
-    if (e) setError(e.message);
+    if (e) setError(describeError(e));
     else setNotice(approve ? "Override approved — the driver can proceed." : "Override denied.");
     loadAll();
   }
@@ -882,7 +887,7 @@ export default function TransportTab({
       p_reason: reason,
     });
     if (e) {
-      setError(e.message);
+      setError(describeError(e));
     } else if (data === false) {
       setError("That ride had already finished or been cancelled.");
     }
@@ -899,7 +904,7 @@ export default function TransportTab({
       p_driver: reassignDriver || null,
     });
     if (e) {
-      setError(e.message);
+      setError(describeError(e));
     } else if (data === "DRIVER_NOT_IN_EVENT") {
       setError("That driver isn't on this wedding's fleet any more — reload and try again.");
     } else if (data === "NOT_FOUND") {
@@ -926,7 +931,7 @@ export default function TransportTab({
     });
     setBusy(false);
     if (e) {
-      setError(e.message);
+      setError(describeError(e));
       return;
     }
     if (data !== "OK") {
@@ -946,7 +951,7 @@ export default function TransportTab({
 
   async function backToAuto(r: Ride) {
     const { error: e } = await supabase.rpc("admin_assign_ride", { p_ride_id: r.ride_id, p_driver: null });
-    if (e) setError(e.message);
+    if (e) setError(describeError(e));
     else setNotice("Handed back to auto-dispatch.");
     loadAll();
   }
@@ -955,7 +960,7 @@ export default function TransportTab({
   async function completeRide(r: Ride) {
     if (!window.confirm("Mark this ride as done? Use it once the car has dropped the guests off.")) return;
     const { data, error: e } = await supabase.rpc("admin_complete_ride", { p_ride_id: r.ride_id });
-    if (e) setError(e.message);
+    if (e) setError(describeError(e));
     else if (data === false) setError("Only a car booked by hand with no driver in the app can be marked done here.");
     else setNotice("Ride marked done.");
     loadAll();
@@ -970,7 +975,7 @@ export default function TransportTab({
     if (!window.confirm(`Delete the ride for ${guestName} at ${formatRideTime(r.scheduled_time)}?${tail}\n\nThis can't be undone.`)) return;
     const { data, error: e } = await supabase.from("rides").delete().eq("ride_id", r.ride_id).select("ride_id");
     if (e) {
-      setError(e.message);
+      setError(describeError(e));
       return;
     }
     setNotice(
@@ -995,7 +1000,7 @@ export default function TransportTab({
     if (!window.confirm(`Delete ${d.name}?\n\n${lines.join("\n")}\n\nThis can't be undone.`)) return;
     const { data, error: e } = await supabase.from("drivers").delete().eq("driver_id", d.driver_id).select("driver_id");
     if (e) {
-      setError(e.message);
+      setError(describeError(e));
       return;
     }
     setNotice(data && data.length > 0 ? `${d.name} deleted.` : "Only the owner or an admin can delete a driver.");
@@ -1046,7 +1051,7 @@ export default function TransportTab({
         : await supabase.from("fleet_vehicles").update(payload).eq("id", vehicleModal);
     setBusy(false);
     if (res.error) {
-      setError(res.error.message);
+      setError(describeError(res.error));
       return;
     }
     setVehicleModal(null);
@@ -1153,7 +1158,7 @@ export default function TransportTab({
     if (!window.confirm(`Delete ${v.vehicle_name} (${plateOf(v)})?${tail} Past rides keep their history. This can't be undone.`)) return;
     const { data, error: err } = await supabase.from("fleet_vehicles").delete().eq("id", v.id).select("id");
     if (err) {
-      setError(err.message);
+      setError(describeError(err));
       return;
     }
     setNotice(data && data.length > 0 ? `${v.vehicle_name} deleted.` : "That car was added by someone else, so only the owner or an admin can delete it.");
@@ -1173,7 +1178,7 @@ export default function TransportTab({
       });
       if (e1) {
         setBusy(false);
-        setError(e1.message);
+        setError(describeError(e1));
         return;
       }
     } else {
@@ -1183,7 +1188,7 @@ export default function TransportTab({
         .eq("driver_id", driverModal);
       if (e1) {
         setBusy(false);
-        setError(e1.message);
+        setError(describeError(e1));
         return;
       }
       if (drPin) {
@@ -1193,7 +1198,7 @@ export default function TransportTab({
         });
         if (e2) {
           setBusy(false);
-          setError(e2.message);
+          setError(describeError(e2));
           return;
         }
       }
@@ -1247,7 +1252,7 @@ export default function TransportTab({
       });
       if (e2) {
         setBusy(false);
-        setError(e2.message);
+        setError(describeError(e2));
         return;
       }
     }
@@ -1265,7 +1270,7 @@ export default function TransportTab({
       p_from: from,
       p_to: to,
     });
-    if (e) setError(e.message);
+    if (e) setError(describeError(e));
     loadAll();
   }
 
@@ -1286,7 +1291,7 @@ export default function TransportTab({
     });
     setBusy(false);
     if (e2) {
-      setError(e2.message);
+      setError(describeError(e2));
       return;
     }
     setNotice(winStart ? "Booking window pinned." : "Booking window back to the ceremony dates.");
@@ -1309,7 +1314,7 @@ export default function TransportTab({
         : await supabase.from("authorized_locations").update(payload).eq("id", placeModal);
     setBusy(false);
     if (res.error) {
-      setError(res.error.message);
+      setError(describeError(res.error));
       return;
     }
     setPlaceModal(null);
@@ -1365,7 +1370,7 @@ export default function TransportTab({
     const { data, error: err } = await supabase.from("authorized_locations").delete().eq("id", l.id).select("id");
     if (err) {
       // 23503: 20261022 hasn't been applied, so rides still hold the place.
-      setError(err.code === "23503" ? `${l.name} is still used by a ride. Migration 20261022 lets a place be deleted with its rides — apply it, then try again.` : err.message);
+      setError(err.code === "23503" ? `${l.name} is still used by a ride. Migration 20261022 lets a place be deleted with its rides — apply it, then try again.` : describeError(err));
       return;
     }
     setNotice(
@@ -1382,7 +1387,7 @@ export default function TransportTab({
     setBusy(true);
     const { error: e } = await supabase.rpc("seed_transport_locations", { p_event: eventId });
     setBusy(false);
-    if (e) setError(e.message);
+    if (e) setError(describeError(e));
     else setNotice("Airport and station pickup points added.");
     loadAll();
   }

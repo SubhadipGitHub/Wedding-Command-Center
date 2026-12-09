@@ -1687,6 +1687,139 @@ table {
   }
 }
 
+/* ---- Guests: a guest's name opens their sheet ---- */
+.guest-name-btn {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.guest-name-btn:hover .cell-clip:first-child {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.guest-sheet {
+  margin: 0;
+  display: grid;
+  gap: 0;
+}
+.guest-sheet-row {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--color-surface-alt);
+  font-size: 14px;
+}
+.guest-sheet-row dt {
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  padding-top: 1px;
+}
+.guest-sheet-row dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.guest-sheet-row .cell-sub {
+  white-space: normal;
+  margin-top: 3px;
+}
+.guest-sheet-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+  margin-top: 16px;
+}
+.guest-sheet-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-alt);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.guest-sheet-action.is-danger {
+  color: var(--color-danger-fg);
+}
+@media (max-width: 420px) {
+  .guest-sheet-row {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+}
+
+/* ---- Guests: the tiles folded into one line (phones, short screens) ---- */
+.guest-tiles-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.guest-tiles-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 34px;
+  cursor: pointer;
+}
+.guest-tiles-chip strong {
+  color: var(--color-text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.guest-tiles-chip.is-static {
+  cursor: default;
+}
+.guest-tiles-chip.active {
+  border-color: var(--color-primary);
+  background: var(--color-accent-light);
+}
+.guest-tiles-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--color-primary);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.guest-tiles-hide {
+  display: flex;
+  justify-content: flex-end;
+  margin: -6px 0 6px;
+}
+
 /* Toasts (ToastStack, portalled onto <body>). Clear of the home indicator
    when installed; on a phone, above the floating tab bar, which they used to
    cover whole — the bar is 10px up and about 68px tall. */
@@ -2213,6 +2346,24 @@ video {
 }
 .data-table td.sticky-col {
   box-shadow: inset -1px 0 0 var(--color-surface-alt);
+}
+/* The ⋮ column, pinned to the right edge (DataTable adds the class only for a
+   narrow actions column). A full-width row's single cell carries a colspan,
+   and is left alone. */
+.data-table.has-pinned-actions thead th:last-child {
+  position: sticky;
+  right: 0;
+  z-index: 3;
+}
+.data-table.has-pinned-actions tbody td:last-child:not([colspan]) {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--color-surface);
+  box-shadow: inset 1px 0 0 var(--color-surface-alt);
+}
+.data-table.has-pinned-actions .table-row:hover td:last-child:not([colspan]) {
+  background: linear-gradient(var(--color-nav-hover), var(--color-nav-hover)), var(--color-surface);
 }
 /* The second line of a two-line cell: a row is at most two lines tall, and
    anything past that goes in the cell's tooltip. */

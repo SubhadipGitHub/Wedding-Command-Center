@@ -16,6 +16,7 @@ import {
   Users2,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
+import { describeNetworkError } from "../lib/request";
 import { btn, btnGhost, card, input } from "../lib/ui";
 import { DataTable, stickyColStyle } from "./components/ui";
 import { useColumnWidths, type ColumnSpec } from "../lib/useColumnWidths";
@@ -28,6 +29,7 @@ import {
   ROLE_HELP,
   ROLE_LABELS,
   canAdmin,
+  describeAccessError,
   isOwner,
 } from "../lib/eventAccess";
 
@@ -84,6 +86,9 @@ export default function MembersPanel({
 
   const admin = canAdmin(role);
   const owner = isOwner(role);
+  // A refusal or a dropped connection, in the reader's terms rather than
+  // Postgres's (the same pair of translations the rest of the deck uses).
+  const describe = (err: any) => describeAccessError(describeNetworkError(err, navigator.onLine), role);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -94,7 +99,7 @@ export default function MembersPanel({
     ]);
     setLoading(false);
     if (m.error) {
-      setError(m.error.message);
+      setError(describe(m.error));
       return;
     }
     setMembers((m.data as EventMember[]) || []);
@@ -124,7 +129,7 @@ export default function MembersPanel({
     });
     setInviting(false);
     if (error) {
-      setError(error.message);
+      setError(describe(error));
       return;
     }
     const status = (data as any)?.status;
@@ -152,7 +157,7 @@ export default function MembersPanel({
       .eq("user_id", member.user_id);
     setBusyUserId(null);
     if (error) {
-      setError(error.message);
+      setError(describe(error));
       return;
     }
     await load();
@@ -174,7 +179,7 @@ export default function MembersPanel({
       .eq("user_id", member.user_id);
     setBusyUserId(null);
     if (error) {
-      setError(error.message);
+      setError(describe(error));
       return;
     }
     if (self) onLeft();
@@ -191,7 +196,7 @@ export default function MembersPanel({
     const { error } = await supabase.rpc("transfer_event_ownership", { p_event: event.id, p_new_owner: member.user_id });
     setBusyUserId(null);
     if (error) {
-      setError(error.message);
+      setError(describe(error));
       return;
     }
     await load();
@@ -206,7 +211,7 @@ export default function MembersPanel({
     setError(null);
     const { error } = await supabase.from("event_invitations").delete().eq("id", inv.id);
     if (error) {
-      setError(error.message);
+      setError(describe(error));
       return;
     }
     await load();
@@ -227,7 +232,7 @@ export default function MembersPanel({
       .eq("id", event.id);
     setSavingDetails(false);
     if (error) {
-      setError(error.message);
+      setError(describe(error));
       return;
     }
     setEditingDetails(false);
@@ -240,7 +245,7 @@ export default function MembersPanel({
     const { error } = await supabase.from("events").delete().eq("id", event.id);
     setDeleting(false);
     if (error) {
-      setError(error.message);
+      setError(describe(error));
       return;
     }
     onDeleted();
