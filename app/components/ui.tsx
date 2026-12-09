@@ -349,6 +349,64 @@ export function Modal({
 }
 
 /**
+ * Everything about one row of a table, and what can be done to it, as a sheet.
+ * Opened by tapping the row's name. On a phone the table is a sideways swipe
+ * and a cell's tooltip never shows, so this is how the rest of the row is
+ * reached; on a laptop it is a readable summary. `actions` are the same items
+ * as the row's ⋮ menu, as large buttons; picking one closes the sheet first.
+ * Styled with the guest sheet's classes (.guest-sheet*).
+ */
+export function RecordSheet({
+  open,
+  onClose,
+  title,
+  icon,
+  rows,
+  actions,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  icon: React.ComponentType<{ size?: number }>;
+  rows: { label: string; value: React.ReactNode }[];
+  actions: MenuItem[];
+}) {
+  return (
+    <Modal open={open} onClose={onClose} title={title} icon={icon} maxWidth={520}>
+      <dl className="guest-sheet">
+        {rows.map((r) => (
+          <div key={r.label} className="guest-sheet-row">
+            <dt>{r.label}</dt>
+            <dd>{r.value}</dd>
+          </div>
+        ))}
+      </dl>
+      {actions.length > 0 && (
+        <div className="guest-sheet-actions">
+          {actions.map((it) => {
+            const Icon = it.icon;
+            return (
+              <button
+                key={it.label}
+                type="button"
+                className={"guest-sheet-action btn-anim" + (it.danger ? " is-danger" : "")}
+                onClick={() => {
+                  onClose();
+                  it.onClick();
+                }}
+              >
+                <Icon size={16} aria-hidden="true" />
+                {it.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/**
  * A labelled cell in a `.form-grid`.
  *
  * The transport admin forms used to lean on placeholders alone: "driver name",

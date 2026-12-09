@@ -22,6 +22,7 @@ import {
   KpiGroup,
   LabeledField,
   Modal,
+  RecordSheet,
   NoMatches,
   Pager,
   ResetColumnsButton,
@@ -275,6 +276,10 @@ export default function TransportTab({
   // Every time a driver turned a trip down or handed it back. Powers both the
   // "Driver dropped out" filter and the badge on the row.
   const [declines, setDeclines] = useState<RideDecline[]>([]);
+  // The ride sheet: everything about one ride, including what only fit in the
+  // row's tooltips (the whole status story, who turned it down), and its
+  // actions. Opened by tapping the ride's time.
+  const [rideDetailId, setRideDetailId] = useState<string | null>(null);
   // Who is on which ride — never the PIN — so the planner can stop a guest
   // being booked into two cars at once before the database has to.
   const [rideGuests, setRideGuests] = useState<RideGuestLink[]>([]);
@@ -498,6 +503,64 @@ export default function TransportTab({
     const t = setInterval(run, 60000);
     return () => clearInterval(t);
   }, [loadAll, canEdit, eventId]);
+
+  // A ride's ⋮ menu and its sheet (tap the time) offer the same list.
+  function rideMenuItems(r: Ride): MenuItem[] {
+    const open = r.status === "PENDING_DISPATCH" || r.status === "SCHEDULED";
+    const underWay = r.status === "EN_ROUTE" || r.status === "IN_PROGRESS";
+    const items: MenuItem[] = [];
+    // The trip itself: change it while it hasn't
+    // started; copy any ride, done or cancelled too.
+    if (canEdit && open)
+      items.push({ label: "Edit ride", icon: Pencil, onClick: () => openPlanner({ ride: r, mode: "edit" }) });
+    if (canEdit)
+      items.push({ label: "Duplicate ride", icon: Copy, onClick: () => openPlanner({ ride: r, mode: "copy" }) });
+    const tripItems = items.length;
+    if (canEdit && open && isManual(r)) {
+      items.push({ label: r.vehicle_id ? "Change car" : "Choose a car", icon: Car, onClick: () => openCarPicker(r) });
+      if (r.status === "SCHEDULED" && !r.driver_id)
+        items.push({ label: "Mark done", icon: CircleCheckBig, onClick: () => completeRide(r) });
+      items.push({ label: "Back to auto-dispatch", icon: Zap, onClick: () => backToAuto(r) });
+    } else if (canEdit && open) {
+      items.push(
+        {
+          label: "Assign by hand",
+          icon: UserPlus,
+          onClick: () => {
+            setReassignRide(r);
+            setReassignDriver(r.driver_id || "");
+          },
+        },
+        { label: "Book a car by hand", icon: Car, onClick: () => openCarPicker(r) },
+        {
+          label: "Re-run auto-dispatch",
+          icon: RefreshCw,
+          onClick: async () => {
+            const { error: e } = await supabase.rpc("dispatch_ride_for_event", {
+              p_event: eventId,
+              p_ride_id: r.ride_id,
+            });
+            // Used to fail without a word.
+            if (e) setError(describeError(e));
+            loadAll();
+          },
+        }
+      );
+    }
+    // A line between "the trip" and "who drives it".
+    if (tripItems > 0 && items.length > tripItems) items[tripItems] = { ...items[tripItems], separator: true };
+    if (canEdit && (open || underWay))
+      items.push({ label: "Cancel ride", icon: X, danger: true, onClick: () => cancelRide(r) });
+    if (canAdmin && !underWay)
+      items.push({
+        label: "Delete ride",
+        icon: Trash2,
+        danger: true,
+        separator: items.length > 0,
+        onClick: () => deleteRide(r),
+      });
+    return items;
+  }
 
   // ---- lookups ------------------------------------------------------------
   const driverById = useMemo(() => {
@@ -2008,7 +2071,14 @@ export default function TransportTab({
                               </span>
                             );
                           })()}
-                        <span className="cell-clip">{formatRideTime(r.scheduled_time)}</span>
+                        <button
+                          type="button"
+                          className="guest-name-btn"
+                          onClick={() => setRideDetailId(r.ride_id)}
+                          aria-label={`Ride at ${formatRideTime(r.scheduled_time)}: details and actions`}
+                        >
+                          <span className="cell-clip">{formatRideTime(r.scheduled_time)}</span>
+                        </button>
                       </span>
                       {(r.is_asap || r.est_duration_minutes) && (
                         <span className="cell-sub">
@@ -2110,62 +2180,7 @@ export default function TransportTab({
                             <MoreVertical size={15} />
                           </button>
                         )}
-                        items={(() => {
-                          const open = r.status === "PENDING_DISPATCH" || r.status === "SCHEDULED";
-                          const underWay = r.status === "EN_ROUTE" || r.status === "IN_PROGRESS";
-                          const items: MenuItem[] = [];
-                          // The trip itself: change it while it hasn't
-                          // started; copy any ride, done or cancelled too.
-                          if (canEdit && open)
-                            items.push({ label: "Edit ride", icon: Pencil, onClick: () => openPlanner({ ride: r, mode: "edit" }) });
-                          if (canEdit)
-                            items.push({ label: "Duplicate ride", icon: Copy, onClick: () => openPlanner({ ride: r, mode: "copy" }) });
-                          const tripItems = items.length;
-                          if (canEdit && open && isManual(r)) {
-                            items.push({ label: r.vehicle_id ? "Change car" : "Choose a car", icon: Car, onClick: () => openCarPicker(r) });
-                            if (r.status === "SCHEDULED" && !r.driver_id)
-                              items.push({ label: "Mark done", icon: CircleCheckBig, onClick: () => completeRide(r) });
-                            items.push({ label: "Back to auto-dispatch", icon: Zap, onClick: () => backToAuto(r) });
-                          } else if (canEdit && open) {
-                            items.push(
-                              {
-                                label: "Assign by hand",
-                                icon: UserPlus,
-                                onClick: () => {
-                                  setReassignRide(r);
-                                  setReassignDriver(r.driver_id || "");
-                                },
-                              },
-                              { label: "Book a car by hand", icon: Car, onClick: () => openCarPicker(r) },
-                              {
-                                label: "Re-run auto-dispatch",
-                                icon: RefreshCw,
-                                onClick: async () => {
-                                  const { error: e } = await supabase.rpc("dispatch_ride_for_event", {
-                                    p_event: eventId,
-                                    p_ride_id: r.ride_id,
-                                  });
-                                  // Used to fail without a word.
-                                  if (e) setError(describeError(e));
-                                  loadAll();
-                                },
-                              }
-                            );
-                          }
-                          // A line between "the trip" and "who drives it".
-                          if (tripItems > 0 && items.length > tripItems) items[tripItems] = { ...items[tripItems], separator: true };
-                          if (canEdit && (open || underWay))
-                            items.push({ label: "Cancel ride", icon: X, danger: true, onClick: () => cancelRide(r) });
-                          if (canAdmin && !underWay)
-                            items.push({
-                              label: "Delete ride",
-                              icon: Trash2,
-                              danger: true,
-                              separator: items.length > 0,
-                              onClick: () => deleteRide(r),
-                            });
-                          return items;
-                        })()}
+                        items={rideMenuItems(r)}
                       />
                       )}
                     </td>
@@ -3270,6 +3285,90 @@ export default function TransportTab({
           </button>
         </div>
       </Modal>
+
+      {(() => {
+        const r = rideDetailId ? rides.find((x) => x.ride_id === rideDetailId) : undefined;
+        if (!r) return null;
+        const d = driverById[r.driver_id || ""];
+        const v = vehicleById[r.vehicle_id || ""];
+        const guestName = guestById[r.requested_by_guest_id || ""]?.name || "—";
+        const pickup = locationById[r.pickup_location_id || ""]?.name || "—";
+        const dropoff = locationById[r.dropoff_location_id || ""]?.name || "—";
+        const colors = rideStatusColors(r.status);
+        const turnedDown = declinesByRide[r.ride_id] || [];
+        return (
+          <RecordSheet
+            open
+            onClose={() => setRideDetailId(null)}
+            title={`${guestName !== "—" ? guestName : "Ride"} · ${formatRideTime(r.scheduled_time)}`}
+            icon={Car}
+            rows={[
+              {
+                label: "When",
+                value: (
+                  <>
+                    {formatRideTime(r.scheduled_time)}
+                    {r.is_asap ? " · ASAP" : ""}
+                    {r.est_duration_minutes ? ` · about ${r.est_duration_minutes} min` : ""}
+                    {r.ride_kind && (
+                      <div className="cell-sub">
+                        {RIDE_KIND_LABELS[r.ride_kind]}
+                        {r.planned_by ? " · planned by us" : ""}
+                      </div>
+                    )}
+                  </>
+                ),
+              },
+              {
+                label: "Guest",
+                value: `${guestName} · ${r.party_size} ${r.party_size === 1 ? "person" : "people"}${r.flight_train_ref ? ` · ${r.flight_train_ref}` : ""}`,
+              },
+              { label: "Route", value: `${pickup} → ${dropoff}` },
+              {
+                label: isManual(r) ? "Car (by hand)" : "Driver",
+                value: isManual(r)
+                  ? `${v ? `${v.vehicle_name} · ${plateOf(v)}` : "No car yet"}${d ? ` · ${d.name} drives it` : v ? " · no driver yet" : ""}`
+                  : d
+                    ? `${d.name}${v ? ` · ${v.vehicle_name} · ${plateOf(v)}` : ""}`
+                    : "Unassigned",
+              },
+              {
+                label: "Status",
+                value: (
+                  <>
+                    <span className="ride-pill" style={{ background: colors.bg, color: colors.fg }}>
+                      {RIDE_STATUS_LABELS[r.status]}
+                    </span>
+                    {r.status === "CANCELLED" && r.cancelled_by && (
+                      <div className="cell-sub">
+                        {CANCELLED_BY_LABELS[r.cancelled_by]}
+                        {r.cancelled_reason ? ` · ${r.cancelled_reason}` : ""}
+                      </div>
+                    )}
+                    {r.override_status === "PENDING" && <div className="cell-sub">Override requested</div>}
+                  </>
+                ),
+              },
+              ...(turnedDown.length
+                ? [
+                    {
+                      label: "Turned down",
+                      value: turnedDown.map((x, i) => (
+                        <div key={i}>
+                          {driverById[x.driver_id]?.name || "A driver"} {x.kind === "DROP" ? "handed it back" : "turned it down"}
+                        </div>
+                      )),
+                    },
+                  ]
+                : []),
+              ...(r.status === "COMPLETED"
+                ? [{ label: "Trip", value: `${r.total_distance_km ?? 0} km · ${r.total_duration_minutes ?? 0} min` }]
+                : []),
+            ]}
+            actions={rideMenuItems(r)}
+          />
+        );
+      })()}
 
       <Modal open={!!carRide} onClose={() => setCarRide(null)} title="Book a car by hand" icon={Car} maxWidth={500}>
         {carRide &&
