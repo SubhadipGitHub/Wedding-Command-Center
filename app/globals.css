@@ -1190,6 +1190,46 @@ table {
   }
 }
 
+/* The rail on a touch screen (every iPad, most Android tablets): a tooltip
+   that needs a hover never shows, which left eight unlabelled icons. So each
+   item carries its label under the icon, the way the phone's tab bar does,
+   and the hover tooltip is dropped. Mouse-driven narrow laptops keep the
+   icon-only rail. Three classes deep to outrank the coarse-pointer
+   `.deck-scope .rail-item` min-height further down. */
+@media (pointer: coarse) {
+  @container rail (max-width: 120px) {
+    .app-shell .app-rail .rail-item {
+      width: 64px;
+      height: auto;
+      min-height: 54px;
+      padding: 6px 2px;
+      flex-direction: column;
+      justify-content: center;
+      gap: 3px;
+      border-radius: 14px;
+    }
+    .app-shell .app-rail .rail-item .rail-label {
+      position: static;
+      width: auto;
+      height: auto;
+      max-width: 60px;
+      margin: 0;
+      overflow: hidden;
+      clip: auto;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1.15;
+    }
+    .app-rail .rail-item[data-tip]:hover::after,
+    .app-rail .rail-item[data-tip]:focus-visible::after,
+    .app-rail .rail-item[data-tip]:focus-within::after {
+      content: none;
+    }
+  }
+}
+
 /* ---- the top bar ---------------------------------------------------------- */
 .app-topbar {
   position: sticky;
@@ -1573,7 +1613,7 @@ table {
     bottom: calc(10px + env(safe-area-inset-bottom));
     z-index: 60;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(var(--tabbar-count, 5), minmax(0, 1fr));
     gap: 2px;
     padding: 6px;
     border-radius: 24px;
@@ -1620,6 +1660,18 @@ table {
   .tabbar-item.is-active .tabbar-icon {
     background: var(--color-rail-active);
     color: var(--color-on-rail-active);
+  }
+}
+
+/* Toasts (ToastStack, portalled onto <body>). Clear of the home indicator
+   when installed; on a phone, above the floating tab bar, which they used to
+   cover whole — the bar is 10px up and about 68px tall. */
+.toast-stack {
+  bottom: calc(18px + env(safe-area-inset-bottom));
+}
+@media (max-width: 640px) {
+  body:has(.app-tabbar) .toast-stack {
+    bottom: calc(88px + env(safe-area-inset-bottom));
   }
 }
 
@@ -4032,6 +4084,13 @@ body.is-col-resizing {
   }
   .auth-panel {
     padding: 20px 18px 22px;
+  }
+  /* Floated over the corner, the theme switch ran over the end of "Wedding
+     Command Deck" at 375px. Here it takes a row of its own, right-aligned. */
+  .auth-theme {
+    position: static;
+    align-self: flex-end;
+    margin: -6px -4px 8px 0;
   }
 }
 

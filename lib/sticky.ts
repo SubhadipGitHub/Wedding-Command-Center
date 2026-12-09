@@ -110,7 +110,7 @@ export function useUrlState<T extends string>(
   key: string | null,
   fallback: T,
   isValid: (v: unknown) => v is T
-): [T, (next: T) => void] {
+): [T, (next: T, how?: "push" | "replace") => void] {
   const [value, setValue] = useState<T>(fallback);
   // Same role as in useStickyState: lets the write effect skip its first pass so
   // the fallback is never saved over the stored choice.
@@ -167,11 +167,13 @@ export function useUrlState<T extends string>(
 
   // A real history entry, so Back undoes the tab change. `writeParam` no-ops
   // when the tab is already the one asked for, which is what stops a second
-  // click on the active tab stacking a duplicate entry.
+  // click on the active tab stacking a duplicate entry. "replace" is for a
+  // correction nobody asked for (a tab this role may not open): pushing that
+  // one left Back bouncing between the refused tab and the redirect forever.
   const set = useCallback(
-    (next: T) => {
+    (next: T, how: "push" | "replace" = "push") => {
       setValue(next);
-      writeParam(param, next, "push");
+      writeParam(param, next, how);
     },
     [param]
   );

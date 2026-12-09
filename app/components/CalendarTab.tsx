@@ -13,6 +13,7 @@ import { BedDouble, CalendarDays, Grid3x3 } from "lucide-react";
 import { card } from "../../lib/ui";
 import { paymentBg, paymentFg } from "../../lib/format";
 import type { Hotel, RoomBooking } from "../../lib/types";
+import { weekdayNight } from "../../lib/rooms";
 import { SectionHeader } from "./ui";
 
 export type CalendarView = "bookings" | "beds";
@@ -33,7 +34,6 @@ export default function CalendarTab({
   bedsByNight,
   bookings,
   hotelById,
-  eventDateById,
   assignedCountForBookingOnDate,
   openNight,
   onOpenNight,
@@ -45,8 +45,6 @@ export default function CalendarTab({
   bedsByNight: NightBeds[];
   bookings: RoomBooking[];
   hotelById: Record<string, Hotel>;
-  /** Ceremony slug → its date. */
-  eventDateById: Record<string, string>;
   assignedCountForBookingOnDate: (bookingId: string, date: string) => number;
   /** The night currently open below the grid, if any. */
   openNight: string | null;
@@ -60,9 +58,9 @@ export default function CalendarTab({
       className={"calendar-night-btn" + (openNight === date ? " active" : "")}
       aria-pressed={openNight === date}
       onClick={() => onOpenNight(date)}
-      title={`Open every hotel and room for ${date}`}
+      title={`Open every hotel and room for ${weekdayNight(date)}`}
     >
-      {date.slice(5)}
+      {weekdayNight(date)}
       {events.length > 0 && <div style={{ fontSize: 10, color: "var(--color-primary)" }}>{events.join(", ")}</div>}
     </button>
   );
@@ -190,12 +188,9 @@ export default function CalendarTab({
             }}
           >
             <div />
-            {calendarDates.map((d) => {
-              const evNames = Object.entries(eventDateById)
-                .filter(([, v]) => v === d)
-                .map(([k]) => k);
-              return nightHead(d, evNames);
-            })}
+            {/* Ceremony names, from the same per-night rows the beds view
+                uses: this once listed their slugs ("gaye-holud, sangeet"). */}
+            {calendarDates.map((d) => nightHead(d, bedsByNight.find((n) => n.date === d)?.events ?? []))}
             {bookings.map((b) => (
               <React.Fragment key={b.id}>
                 <div style={{ fontSize: 13, padding: "6px 4px", display: "flex", flexDirection: "column", justifyContent: "center" }}>

@@ -1181,7 +1181,7 @@ export default function Home() {
     : NAV_GROUPS;
   const phoneGroups = PHONE_GROUPS.filter((k) => navGroups.some((g) => g.key === k));
   useEffect(() => {
-    if (roleTabs && !roleTabs.includes(tab)) setTab(roleTabs[0] as TabKey);
+    if (roleTabs && !roleTabs.includes(tab)) setTab(roleTabs[0] as TabKey, "replace");
   }, [roleTabs, tab, setTab]);
 
   // The About panel: what this tab is for and how its numbers are counted.
@@ -2052,7 +2052,14 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [bookings, roomQuery, hotelById, assignmentsByBooking, partyById, guestById]
   );
-  const pagedRoomBookings = usePagedList(filteredRoomBookings, PAGE_SIZE);
+  // The List view pages only the bookings that cover the night picked. It used
+  // to page first and filter the page, so a night came up with short or empty
+  // pages and a "1–25 of N" that counted bookings not on that night.
+  const listRoomBookings = useMemo(
+    () => (roomNight ? filteredRoomBookings.filter((b) => bookingCovers(b, roomNight)) : filteredRoomBookings),
+    [filteredRoomBookings, roomNight]
+  );
+  const pagedRoomBookings = usePagedList(listRoomBookings, PAGE_SIZE);
 
   // Free rooms (or beds) night by night, for the hotel map. headcountOf reads
   // the placement and guest maps listed here.
@@ -4163,7 +4170,9 @@ export default function Home() {
           setActiveEventId(id);
           setSwitchingEvent(false);
           setLoadState("idle");
-          setTab("rooms");
+          // An area coordinator lands on their own first tab, rather than on
+          // Rooms and then being redirected.
+          setTab((tabsFor(events.find((e) => e.id === id)?.role)?.[0] ?? "rooms") as TabKey);
         }}
         onCreated={async (id) => {
           await refreshEvents();
@@ -4823,9 +4832,7 @@ export default function Home() {
                     pinned={{ hotel: 0 }}
                     heads={{ filled: roomNight ? "In use that night" : "Room-nights filled" }}
                   >
-                    {pagedRoomBookings.pageItems
-                      .filter((b) => !roomNight || bookingCovers(b, roomNight))
-                      .map((b) => {
+                    {pagedRoomBookings.pageItems.map((b) => {
                         const hotel = hotelById[b.hotel_id];
                         const nights = dateRangeISO(b.start_date, b.end_date);
                         const t = roomNightTotals([b], occupancy, headcountOf, roomNight);
@@ -7887,7 +7894,6 @@ export default function Home() {
             bedsByNight={bedsByNight}
             bookings={bookings}
             hotelById={hotelById}
-            eventDateById={eventDateById}
             assignedCountForBookingOnDate={assignedCountForBookingOnDate}
             openNight={calendarNight}
             onOpenNight={(d) => setCalendarNight((cur) => (cur === d ? null : d))}
@@ -8157,7 +8163,13 @@ export default function Home() {
       {/* The phone's tab bar: the four tabs a phone is opened for, within
           thumb reach, and "More" for the rest. Hidden above 640px, where the
           rail does this job. */}
-      <nav className="app-tabbar" aria-label="Deck, phone">
+      {/* As many columns as buttons: an area coordinator has two or three, and
+          a fixed five-column grid squeezed them into the left of the bar. */}
+      <nav
+        className="app-tabbar"
+        aria-label="Deck, phone"
+        style={{ "--tabbar-count": phoneGroups.length + 1 } as React.CSSProperties}
+      >
         {phoneGroups.map((key) => {
           const item = navGroups.find((g) => g.key === key)!;
           const Icon = item.icon;

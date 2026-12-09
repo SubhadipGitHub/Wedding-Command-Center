@@ -129,7 +129,8 @@ const input: React.CSSProperties = {
   padding: "10px 12px",
   border: "1px solid var(--color-border)",
   borderRadius: "var(--radius-sm)",
-  fontSize: 15,
+  // 16px, not less: iOS Safari zooms in on any field under 16px and stays zoomed.
+  fontSize: 16,
   fontFamily: "var(--font-body)",
   background: "var(--color-surface)",
   color: "var(--color-text)",
