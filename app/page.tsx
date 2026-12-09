@@ -1064,8 +1064,8 @@ export default function Home() {
   // "you're offline" after the tap. The offline banner says which still work.
   const online = useOnline();
   const canEditOnline = canEdit && online;
-  // Coordinators help run the day; they never see costs, payments or the
-  // files attached to them (migration 20261011).
+  // Coordinators help run the day, and viewers only look (20261030); neither
+  // sees costs, payments or the files attached to them (migration 20261011).
   const showMoney = canSeeMoney(role);
   const userId: string | null = session?.user?.id ?? null;
   // Owner and admins may delete anything; an editor only what they added

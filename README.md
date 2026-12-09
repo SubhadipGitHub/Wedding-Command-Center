@@ -812,7 +812,7 @@ Roles, from most to least:
 | **Coordinator** | Read the whole deck except money (guests, rooms, ceremonies, transport, tasks, the invitation, and vendors' names and contacts), to help run the day. Ticks off tasks given to them; changes nothing else and sees no money: no costs, payments, expenses or files. |
 | **Guests & rooms coordinator** | Like a coordinator, but only guests, hotels and who's staying where (the Guests, Rooms and Calendar tabs). No transport at all. |
 | **Fleet coordinator** | Runs the Transport tab: adds and edits cars, drivers, shifts and places, and plans, dispatches, reassigns, cancels and closes rides. Deletes nothing, can't change the guest booking switch or window, and sees no money. No hotels, rooms or other tabs. |
-| **Viewer** | Read everything in the event. Nothing else. |
+| **Viewer** | Read everything in the event except money (no costs, payments, expenses or files, since migration 20261030). Nothing else. |
 
 Every data table carries the id of the event it belongs to — `event_id`, except `timeline_events`, whose own `event_id` is already its ceremony slug, so it uses `owner_event_id`. Each table has four policies (select / insert / update / delete) that call `can_read_event()` or `can_write_event()` on that column. Those two, plus `can_admin_event()` and `is_event_owner()`, are `SECURITY DEFINER` and read `event_members` for `auth.uid()`, which is also why a policy *on* `event_members` can consult `event_members` without recursion.
 
@@ -832,10 +832,10 @@ Three things RLS can't express on its own are functions instead:
 
 **Deleting drivers and rides** is for the owner and admins only (migration 20261025; until then any editor could, through RLS, though the deck never offered it). A ride can't be deleted while it is under way: cancel it first. Deleting a ride that hasn't happened yet tells its guests and driver it's cancelled. Deleting a driver isn't guarded. Their upcoming auto-dispatched trips go back to dispatch, and trips booked by hand on their car go to the car's next driver or wait on the car. A trip under way is left with no driver, and past rides no longer show who drove. The confirm dialog gives these counts before anything is sent.
 
-**Money and the coordinator.** `can_see_money()` is every role but coordinator, and the database enforces it everywhere:
+**Money: the owner, admins and editors only.** `can_see_money()` holds for those three roles. Every coordinator, and since migration 20261030 a viewer, is kept out, and the database enforces it everywhere:
 
-- Expenses and attachments, and their Storage objects, are refused to a coordinator by RLS.
-- The cost columns on `vendors` (`total_cost`, `amount_paid`), `room_bookings` (those plus `payment_status`) and `fleet_vehicles` (those plus `rate_amount`, `extra_hour_rate`, `extra_km_rate`, `extra_charges`) can't be read from the tables at all (migration 20261015). Signed-in users keep `select` on every other column and keep writing costs as before. The money is read from three views, `vendor_money`, `room_booking_money` and `fleet_vehicle_money`, which return rows only where `can_see_money()` holds. `lib/money.ts` (`selectWithMoney`) reads each table and its view and merges them by id. A coordinator's rows come back with no cost.
+- Expenses and attachments, and their Storage objects, are refused to the others by RLS.
+- The cost columns on `vendors` (`total_cost`, `amount_paid`), `room_bookings` (those plus `payment_status`) and `fleet_vehicles` (those plus `rate_amount`, `extra_hour_rate`, `extra_km_rate`, `extra_charges`) can't be read from the tables at all (migration 20261015). Signed-in users keep `select` on every other column and keep writing costs as before. The money is read from three views, `vendor_money`, `room_booking_money` and `fleet_vehicle_money`, which return rows only where `can_see_money()` holds. `lib/money.ts` (`selectWithMoney`) reads each table and its view and merges them by id. A coordinator's or viewer's rows come back with no cost.
 - **Any SQL that runs as the caller can't `select *` from those three tables** any more (it needs every column). The two room triggers that did were moved to `security definer` in 20261016. Name the columns, or run as the owner.
 - **Adding a column to one of those three tables** needs `select public.grant_non_money_columns();` after it, and the column added to the list in `lib/money.ts`. Otherwise the deck can't read it.
 
@@ -1363,6 +1363,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261027_fleet_coordinator_writes.sql` | 2026-12-07 |
 | `20261028_edit_rides.sql` | 2026-12-07 |
 | `20261029_transport_sweep_every_minute.sql` | 2026-12-09 |
+| `20261030_viewer_sees_no_money.sql` | not yet applied |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
