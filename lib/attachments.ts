@@ -12,6 +12,7 @@
 
 import { supabase } from "./supabaseClient";
 import { downscaleImage } from "./photo";
+import { isNetworkError } from "./offlineStore";
 
 export const ATTACHMENT_BUCKET = "deck-attachments";
 /** The bucket's own limit, restated so a big file is refused before upload. */
@@ -123,10 +124,82 @@ export function formatBytes(n: number | null | undefined): string {
 }
 
 /** Why a file can't be attached, in words, or null when it can. */
-export function attachmentProblem(file: File): string | null {
-  if (!attachmentType(file)) return `${file.name}: only photos, PDFs, spreadsheets, CSV, Word and text files can be attached.`;
-  if (file.size > ATTACHMENT_MAX_BYTES) return `${file.name} is ${formatBytes(file.size)} — the limit is 15 MB.`;
+export function attachmentProblem(file: Pick<File, "name" | "type" | "size">): string | null {
+  const ext = extensionOf(file.name);
+  if (ext === "heic" || ext === "heif" || /image\/hei[cf]/i.test(file.type || "")) {
+    return `${file.name} is an HEIC photo, which can't be attached. Save or share it as a JPEG (or take a screenshot of it) and attach that.`;
+  }
+  if (!attachmentType(file)) {
+    return `${file.name} can't be attached. Only photos (JPG, PNG, WebP, GIF), PDFs, Excel, CSV, Word and text files can.`;
+  }
+  if (file.size === 0) return `${file.name} is empty, so there's nothing to attach.`;
+  if (file.size > ATTACHMENT_MAX_BYTES) return `${file.name} is ${formatBytes(file.size)}. Files can be up to 15 MB.`;
   return null;
+}
+
+/** What the reader was trying to do when a file request failed. */
+export type AttachmentAction = "add" | "delete" | "open";
+
+/**
+ * A failed upload, delete or download, in words a family member can act on.
+ *
+ * Storage and PostgREST answer in developer terms ("new row violates
+ * row-level security policy", "Failed to fetch", a foreign-key name). Each
+ * case below is one the reader can do something about; anything else gets a
+ * plain "try again" and the original goes to the console for whoever debugs it.
+ */
+export function describeAttachmentError(
+  err: unknown,
+  action: AttachmentAction,
+  online: boolean = typeof navigator === "undefined" ? true : navigator.onLine
+): string {
+  const raw = (err as { message?: string } | null)?.message || (typeof err === "string" ? err : "");
+  const m = raw.toLowerCase();
+  if (!online) return "You're offline. Connect to the internet and try again.";
+  if (isNetworkError(err) || /failed to fetch|networkerror|network request failed|load failed|fetch failed/.test(m)) {
+    return "We couldn't reach the server. Check your connection and try again.";
+  }
+  if (m.includes("bucket not found")) {
+    return "File storage isn't set up for this deck yet. Ask whoever runs the deck to apply the attachments database update.";
+  }
+  if (/jwt|exp claim|token.*expired|not authenticated|invalid compact jws/.test(m)) {
+    return "Your sign-in has expired. Reload the page, sign in again, and retry.";
+  }
+  if (/row-level security|row level security|violates policy|unauthorized|not authorized|permission denied/.test(m)) {
+    return action === "open"
+      ? "Your access to this wedding doesn't include its files."
+      : action === "delete"
+        ? "Only the person who added a file, or an admin, can delete it."
+        : "Your access to this wedding doesn't allow adding files. Ask an admin for edit access.";
+  }
+  if (/mime type|invalid.*type/.test(m)) {
+    return "That kind of file can't be attached. Use a photo, PDF, spreadsheet, CSV, Word or text file.";
+  }
+  if (/payload too large|exceeded the maximum|entity too large/.test(m)) return "That file is over the 15 MB limit.";
+  if (/different wedding|foreign key|violates.*_fkey/.test(m)) {
+    return "This vendor or expense no longer exists. It may have just been deleted. Close the dialog and reload the page.";
+  }
+  if (/not found|object not found/.test(m) && action !== "add") {
+    return "That file is no longer stored. Someone may have just deleted it. Reload the page.";
+  }
+  if (raw) console.warn(`Attachment ${action} failed:`, raw);
+  return action === "add"
+    ? "Something went wrong saving the file. Please try again."
+    : action === "delete"
+      ? "Something went wrong deleting the file. Please try again."
+      : "That file couldn't be opened. Please try again.";
+}
+
+/** A v4 UUID. `crypto.randomUUID` only exists on https (or localhost), and
+    the deck is often tried on a phone over the dev server's plain-http
+    address, where `getRandomValues` still works. */
+function newId(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
 /**
@@ -137,13 +210,27 @@ export function attachmentProblem(file: File): string | null {
 export async function uploadAttachment(eventId: string, parent: AttachmentParent, original: File): Promise<Attachment> {
   const problem = attachmentProblem(original);
   if (problem) throw new Error(problem);
-  const file = attachmentType(original)?.startsWith("image/") ? await downscaleImage(original) : original;
-  const type = attachmentType(file) || "application/octet-stream";
-  const id = crypto.randomUUID();
-  const path = `${eventId}/${parent.kind}/${parent.id}/${id}-${safeFileName(file.name)}`;
+  if (typeof navigator !== "undefined" && !navigator.onLine) throw new Error(describeAttachmentError(null, "add", false));
 
-  const up = await supabase.storage.from(ATTACHMENT_BUCKET).upload(path, file, { contentType: type, upsert: false });
-  if (up.error) throw new Error(describeStorageError(up.error.message));
+  // A photo the browser can't shrink (out of memory on a huge panorama, say)
+  // is still worth uploading as it is.
+  let file: File = original;
+  if (attachmentType(original)?.startsWith("image/")) {
+    try {
+      file = await downscaleImage(original);
+    } catch {
+      file = original;
+    }
+  }
+  const type = attachmentType(file) || "application/octet-stream";
+  const path = `${eventId}/${parent.kind}/${parent.id}/${newId()}-${safeFileName(file.name)}`;
+
+  try {
+    const up = await supabase.storage.from(ATTACHMENT_BUCKET).upload(path, file, { contentType: type, upsert: false });
+    if (up.error) throw up.error;
+  } catch (e) {
+    throw new Error(describeAttachmentError(e, "add"));
+  }
 
   const { data, error } = await supabase
     .from("attachments")
@@ -158,9 +245,10 @@ export async function uploadAttachment(eventId: string, parent: AttachmentParent
     })
     .select("*")
     .single();
-  if (error) {
-    await supabase.storage.from(ATTACHMENT_BUCKET).remove([path]);
-    throw new Error(error.message);
+  if (error || !data) {
+    // Best effort: a failed clean-up must not hide why the save failed.
+    await supabase.storage.from(ATTACHMENT_BUCKET).remove([path]).catch(() => undefined);
+    throw new Error(describeAttachmentError(error || "No row came back.", "add"));
   }
   return data as Attachment;
 }
@@ -171,8 +259,9 @@ export async function uploadAttachment(eventId: string, parent: AttachmentParent
  * say why instead of claiming it went.
  */
 export async function deleteAttachment(a: Attachment): Promise<boolean> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) throw new Error(describeAttachmentError(null, "delete", false));
   const { data, error } = await supabase.from("attachments").delete().eq("id", a.id).select("id");
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(describeAttachmentError(error, "delete"));
   if (!data || data.length === 0) return false;
   // A failure here leaves bytes no row points at; nothing can show or
   // download them, and they go with the bucket's own clean-up.
@@ -185,25 +274,13 @@ export async function signedUrl(a: Pick<Attachment, "storage_path" | "file_name"
   const { data, error } = await supabase.storage
     .from(ATTACHMENT_BUCKET)
     .createSignedUrl(a.storage_path, SIGNED_URL_SECONDS, download ? { download: a.file_name } : undefined);
-  if (error || !data?.signedUrl) throw new Error(describeStorageError(error?.message || "No link came back."));
+  if (error || !data?.signedUrl) throw new Error(describeAttachmentError(error || "No link came back.", "open"));
   return data.signedUrl;
 }
 
 /** The file's bytes, for a preview that reads them (spreadsheets, CSV). */
 export async function downloadBlob(a: Pick<Attachment, "storage_path">): Promise<Blob> {
   const { data, error } = await supabase.storage.from(ATTACHMENT_BUCKET).download(a.storage_path);
-  if (error || !data) throw new Error(describeStorageError(error?.message || "The file couldn't be read."));
+  if (error || !data) throw new Error(describeAttachmentError(error || "The file couldn't be read.", "open"));
   return data;
-}
-
-function describeStorageError(m: string): string {
-  if (/bucket not found/i.test(m)) {
-    return "Attachments need the database update in supabase/migrations/20261014_expenses_and_attachments.sql.";
-  }
-  if (/row-level security|unauthorized|not authorized|permission/i.test(m)) {
-    return "Your access to this event doesn't include its files.";
-  }
-  if (/mime type|invalid.*type/i.test(m)) return "That kind of file can't be attached.";
-  if (/payload too large|exceeded the maximum/i.test(m)) return "That file is over the 15 MB limit.";
-  return m;
 }

@@ -1837,16 +1837,25 @@ export default function Home() {
     return { tasks: rows, traditionIds: trad };
   }
 
-  async function loadMoneyFiles(ev: string | null = activeEventId) {
-    if (!ev) return;
+  /** Expenses and files. False when either read failed: the panels use that
+      to say "saved, but the list didn't refresh" instead of a file that
+      silently never appears. A failed read keeps what's on screen rather
+      than emptying it. */
+  async function loadMoneyFiles(ev: string | null = activeEventId): Promise<boolean> {
+    if (!ev) return false;
     const [ex, at] = await Promise.all([
       supabase.from("expenses").select("*").eq("event_id", ev).order("spent_on", { ascending: false }),
       supabase.from("attachments").select("*").eq("event_id", ev).order("created_at", { ascending: false }),
     ]);
     if (ex.error || at.error) console.warn("Expenses / attachments unavailable:", (ex.error || at.error)?.message);
-    setExpenses(((ex.data as Expense[]) || []).map((e) => ({ ...e, amount: Number(e.amount) || 0, amount_paid: Number(e.amount_paid) || 0 })));
-    setAttachments((at.data as Attachment[]) || []);
+    // On a failed read keep only this wedding's rows, so switching weddings
+    // never leaves the last one's files on screen.
+    if (ex.error) setExpenses((prev) => prev.filter((e) => e.event_id === ev));
+    else setExpenses(((ex.data as Expense[]) || []).map((e) => ({ ...e, amount: Number(e.amount) || 0, amount_paid: Number(e.amount_paid) || 0 })));
+    if (at.error) setAttachments((prev) => prev.filter((a) => a.event_id === ev));
+    else setAttachments((at.data as Attachment[]) || []);
     await loadFleetMoney(ev);
+    return !ex.error && !at.error;
   }
 
   // Cars are added and priced on the Transport tab, which keeps its own copy;
@@ -6611,7 +6620,7 @@ export default function Home() {
                     eventId={activeEventId}
                     parent={{ kind: "vendor", id: editingVendorId }}
                     files={attachments.filter((f) => f.vendor_id === editingVendorId)}
-                    canUpload={canEdit && online}
+                    canUpload={canEdit}
                     canDelete={canDelete}
                     onChanged={() => loadMoneyFiles()}
                     context={vendorById[editingVendorId]?.name}
@@ -7151,7 +7160,7 @@ export default function Home() {
                   eventId={activeEventId}
                   parent={{ kind: "vendor", id: vendorFilesId }}
                   files={attachments.filter((f) => f.vendor_id === vendorFilesId)}
-                  canUpload={canEdit && online}
+                  canUpload={canEdit}
                   canDelete={canDelete}
                   onChanged={() => loadMoneyFiles()}
                   context={vendorById[vendorFilesId].name}
