@@ -23,7 +23,7 @@ import { btn, btnGhost, card, input } from "../../lib/ui";
 import { downloadCSV } from "../../lib/csv";
 import { istLocalToIso, isoToIstLocal } from "../../lib/transport";
 import { oneOf, useStickyState } from "../../lib/sticky";
-import { canWrite, type EventRole } from "../../lib/eventAccess";
+import { ROLE_LABELS, canWrite, type EventRole } from "../../lib/eventAccess";
 import {
   TASK_CATEGORY_LABELS,
   TASK_PRIORITY_LABELS,
@@ -52,6 +52,10 @@ const failMsg = (r: RunResult) => ({ message: (r as { message: string }).message
 // and by hand. Grouped under the ritual it serves, or by person, or just
 // "mine". Ticking a task off offers Undo; a coordinator may tick only what is
 // theirs (task_set_status in 20261017), editors and up anything.
+
+/** Who a task can be given to by name: the roles that can open Tasks and tick
+    one off (lib/tasks canTick). */
+const TASK_ASSIGNABLE: EventRole[] = ["owner", "admin", "editor", "coordinator"];
 
 export type Member = { user_id: string; email: string; display_name: string | null; role: EventRole };
 
@@ -645,11 +649,19 @@ function TaskEditor({
             <select style={{ ...input, width: "100%" }} value={who} onChange={(e) => setWho(e.target.value)}>
               <option value="">Nobody yet</option>
               <optgroup label="People">
-                {members.map((m) => (
-                  <option key={m.user_id} value={`u:${m.user_id}`}>
-                    {memberName(m)} ({m.role})
-                  </option>
-                ))}
+                {/* Only people who can open Tasks and tick the task off. A viewer
+                    and the two area coordinators have no Tasks tab and can't
+                    tick anything, yet used to be offered here and then got
+                    reminders for work they couldn't reach. Someone already
+                    given this task stays listed, so editing it doesn't change
+                    who has it. */}
+                {members
+                  .filter((m) => TASK_ASSIGNABLE.includes(m.role) || who === `u:${m.user_id}`)
+                  .map((m) => (
+                    <option key={m.user_id} value={`u:${m.user_id}`}>
+                      {memberName(m)} ({ROLE_LABELS[m.role] ?? m.role})
+                    </option>
+                  ))}
               </optgroup>
               <optgroup label="A role">
                 {TASK_ROLES.map((r) => (

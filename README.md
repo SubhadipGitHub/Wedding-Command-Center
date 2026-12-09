@@ -325,7 +325,19 @@ foot of the rail, where there is room for it.
 
 **Touch.** On a coarse pointer, fields are 16px text. Anything smaller makes iOS zoom in on focus and stay
 zoomed, which on these forms leaves half the deck off-screen. Fields and the rail's targets are at least
-44px. A dialog on a phone docks as a bottom sheet with a grab bar, sized to `92dvh`.
+44px, and so are menu rows. Icon-only buttons are at least 40px wide as well as tall, and a destructive
+menu item is always set apart from the one above it. A dialog on a phone docks as a bottom sheet with a
+grab bar, sized to `92dvh`.
+
+**Back closes a dialog.** An open `Modal` owns a history entry (same URL, `{ wcdModal: id }`), so
+Android's Back gesture, or the browser's Back, closes the sheet instead of changing the tab underneath.
+A dialog closed any other way steps back over its own entry. A tab picked from inside a dialog (the
+More sheet, Jump to…) replaces that entry, so one Back returns to the tab before. While a step back is
+in flight, a dialog opening in its place waits for it (the guest sheet's Edit), so the pending Back
+can't close it.
+
+**Menus work from the keyboard.** Opening a `DropdownMenu` focuses its first item; ↑ ↓ Home End move,
+and Escape, Tab or picking an item closes it and returns focus to the trigger.
 
 ### The About panel, and prose behind an (i)
 
@@ -618,6 +630,9 @@ way to tell. For those the honest answer to no network is still the browser's ow
   was saved over theirs.
 - **Still needs the network:** cabs and dispatch, sharing and invitations, deleting, room assignments,
   vendors, bookings, expenses and file uploads. Those say so rather than pretend.
+- **Signing out clears it.** A deliberate sign-out deletes this device's saved copies, its list of
+  weddings and its outbox, after a warning if edits are still waiting to send. A session that simply
+  expired keeps them, so the deck still opens without signal.
 
 ### One browser, one subscription
 
@@ -786,7 +801,7 @@ Roles, from most to least:
 | **Owner** | Everything, plus renaming or deleting the event and handing it to someone else. Exactly one per event. |
 | **Admin** | All the wedding data, plus inviting people, changing their role and removing them. |
 | **Editor** | Create, update and delete guests, vendors, hotels, bookings, rooms and ceremonies. No control over people. |
-| **Coordinator** | Read guests, rooms, ceremonies and transport, to help run the day. Changes nothing and sees no money: no costs, payments, expenses or files. |
+| **Coordinator** | Read the whole deck except money (guests, rooms, ceremonies, transport, tasks, the invitation, and vendors' names and contacts), to help run the day. Ticks off tasks given to them; changes nothing else and sees no money: no costs, payments, expenses or files. |
 | **Guests & rooms coordinator** | Like a coordinator, but only guests, hotels and who's staying where (the Guests, Rooms and Calendar tabs). No transport at all. |
 | **Fleet coordinator** | Runs the Transport tab: adds and edits cars, drivers, shifts and places, and plans, dispatches, reassigns, cancels and closes rides. Deletes nothing, can't change the guest booking switch or window, and sees no money. No hotels, rooms or other tabs. |
 | **Viewer** | Read everything in the event. Nothing else. |
@@ -855,7 +870,7 @@ Any member may now turn notifications on (`admin_save_push_subscription` used to
 
 **In the open deck**, the bell polls tasks every minute (`useDeckAlerts`) and rings for a new task given to you, one reassigned to you, and one of yours becoming due today or overdue. A task due tomorrow is not news; one that crossed into overdue is.
 
-**Feedback that can be taken back.** Toasts carry an action: *Undo* after ticking a task off or deleting a guest, vendor or booking (the rows leave at once, and the delete reaches the database only after six seconds; a tab closed inside that window keeps them), *View* after making a task. Warning and offline tones, at most four on screen, and a toast with the same key replaces the last.
+**Feedback that can be taken back.** Toasts carry an action: *Undo* after ticking a task off or deleting a guest, vendor or booking (the rows leave at once, and the delete is sent after six seconds, or as soon as the page is hidden or closed, whichever comes first; Undo after that says it was too late), *View* after making a task. Warning and offline tones, at most four on screen, and a toast with the same key replaces the last.
 
 **For someone new:**
 - *Getting started* on the Overview, for the owner and admins: date, traditions, team, guests, a hotel booking, the first invitations. Worked out from the data, not ticked by hand, and gone when all are done or dismissed.

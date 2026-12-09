@@ -645,7 +645,7 @@ export function RoomDialog({
                   {sup.ok ? "Supported" : sup.kidsOver > 0 ? `${sup.kidsOver} kid${sup.kidsOver === 1 ? "" : "s"} over` : `${sup.adultsOver} over`}
                 </span>
               )}
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, flex: 1, minWidth: 0 }}>
+              <div className="room-night-occupants">
                 {here.length === 0 ? (
                   <span style={{ fontSize: 12.5, color: "var(--color-text-faint)" }}>empty</span>
                 ) : (

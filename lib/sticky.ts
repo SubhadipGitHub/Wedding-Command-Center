@@ -81,6 +81,10 @@ function writeParam(param: string, value: string, how: "push" | "replace") {
   if (url.searchParams.get(param) === value) return;
   url.searchParams.set(param, value);
   const next = `${url.pathname}${url.search}${url.hash}`;
+  // Picked from inside an open dialog (the phone's More sheet, Jump to…): take
+  // the dialog's history entry rather than stacking another on it, so one Back
+  // returns to the tab before.
+  if (how === "push" && (window.history.state as { wcdModal?: string } | null)?.wcdModal) how = "replace";
   if (how === "push") window.history.pushState(null, "", next);
   else window.history.replaceState(null, "", next);
 }

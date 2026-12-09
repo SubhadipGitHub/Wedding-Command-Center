@@ -40,6 +40,7 @@ export function SearchInput({
       {value && (
         <button
           type="button"
+          className="search-clear-btn"
           onClick={() => onChange("")}
           aria-label="Clear search"
           style={{
@@ -145,6 +146,33 @@ const FOCUSABLE =
 // only the top one answers Escape and keeps Tab inside itself.
 const modalStack: object[] = [];
 
+// ---- Back closes a dialog ----------------------------------------------------
+// On Android the system Back gesture is how a sheet is dismissed; here it used
+// to change the tab underneath instead. So an open dialog owns a history entry
+// (same URL, `{ wcdModal: id }` in its state), and Back popping that entry
+// closes it. A dialog closed any other way (×, Escape, Save) steps back over
+// its own entry, so Back never lands on a dead one.
+//
+// The step back is asynchronous, and a dialog often opens another as it closes
+// (the guest sheet's Edit). A push made in that gap would be the entry the
+// pending Back pops, closing the new dialog at once. So while our own Backs
+// are in flight, pushes wait for them, and the popstate events they cause are
+// marked as ours for every dialog to ignore.
+let pendingBacks = 0;
+const queuedPushes: (() => void)[] = [];
+const ownPops = new WeakSet<Event>();
+let popWatcherInstalled = false;
+function watchOwnPops() {
+  if (popWatcherInstalled || typeof window === "undefined") return;
+  popWatcherInstalled = true;
+  window.addEventListener("popstate", (e) => {
+    if (pendingBacks === 0) return;
+    pendingBacks--;
+    ownPops.add(e);
+    if (pendingBacks === 0) queuedPushes.splice(0).forEach((push) => push());
+  });
+}
+
 export function Modal({
   open,
   onClose,
@@ -180,6 +208,43 @@ export function Modal({
   // releases over the backdrop must not read as "clicked outside".
   const pressedBackdrop = useRef(false);
   const me = useRef<object>({});
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    watchOwnPops();
+    const id = Math.random().toString(36).slice(2);
+    let hasEntry = false;
+    let closedByBack = false;
+    const push = () => {
+      window.history.pushState({ ...(window.history.state || {}), wcdModal: id }, "");
+      hasEntry = true;
+    };
+    if (pendingBacks > 0) queuedPushes.push(push);
+    else push();
+    const onPop = (e: PopStateEvent) => {
+      if (ownPops.has(e) || !hasEntry) return;
+      if (window.history.state?.wcdModal === id) return;
+      // Only the dialog on top answers; one underneath keeps its own entry.
+      if (modalStack[modalStack.length - 1] !== me.current) return;
+      closedByBack = true;
+      onCloseRef.current();
+    };
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      const queued = queuedPushes.indexOf(push);
+      if (queued >= 0) queuedPushes.splice(queued, 1);
+      // Closed some other way, and our entry is still the current one: step
+      // back over it. (If something else has replaced it — a tab picked from
+      // the More sheet — there is nothing of ours left to remove.)
+      if (hasEntry && !closedByBack && window.history.state?.wcdModal === id) {
+        pendingBacks++;
+        window.history.back();
+      }
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -450,6 +515,43 @@ export function DropdownMenu({
   const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const anchorRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  // Keyboard use. The panel is portalled to the end of <body>, so Tab from the
+  // trigger never reached it: the menu could be opened from the keyboard but
+  // not used. Now opening moves focus to the first item, the arrow keys, Home
+  // and End move between items, and Escape, Tab or picking an item closes it
+  // and puts focus back on the trigger.
+  const returnFocusTo = useRef<HTMLElement | null>(null);
+  const focusedOnOpen = useRef(false);
+  const close = useCallback((restoreFocus: boolean) => {
+    setOpen(false);
+    if (restoreFocus) returnFocusTo.current?.focus({ preventScroll: true });
+  }, []);
+  useEffect(() => {
+    if (!open) {
+      focusedOnOpen.current = false;
+      return;
+    }
+    if (!pos || focusedOnOpen.current) return;
+    focusedOnOpen.current = true;
+    panelRef.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus({ preventScroll: true });
+  }, [open, pos]);
+  const onPanelKey = (e: React.KeyboardEvent) => {
+    const list = Array.from(panelRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
+    if (list.length === 0) return;
+    const i = list.indexOf(document.activeElement as HTMLElement);
+    const go = (n: number) => {
+      e.preventDefault();
+      list[(n + list.length) % list.length]?.focus();
+    };
+    if (e.key === "ArrowDown") go(i + 1);
+    else if (e.key === "ArrowUp") go(i < 0 ? list.length - 1 : i - 1);
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(list.length - 1);
+    else if (e.key === "Tab") {
+      e.preventDefault();
+      close(true);
+    }
+  };
 
   const place = useCallback(() => {
     const anchor = anchorRef.current;
@@ -499,7 +601,7 @@ export function DropdownMenu({
       setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") close(true);
     };
 
     window.addEventListener("scroll", onScrollOrResize, true);
@@ -512,13 +614,14 @@ export function DropdownMenu({
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open, place]);
+  }, [open, place, close]);
 
   const panel = (
     <div
       ref={panelRef}
       className="dropdown-menu fade-slide-down"
       role="menu"
+      onKeyDown={onPanelKey}
       style={{
         position: "fixed",
         top: pos?.top ?? -9999,
@@ -540,10 +643,15 @@ export function DropdownMenu({
             className="dropdown-item"
             style={{
               color: it.danger ? "var(--color-danger-fg)" : "var(--color-text)",
-              borderTop: it.separator ? "1px solid var(--color-border)" : undefined,
+              // A destructive item is always set apart from the one above it,
+              // so a slip of the thumb doesn't land on Delete.
+              borderTop:
+                it.separator || (it.danger && i > 0 && !items[i - 1].danger)
+                  ? "1px solid var(--color-border)"
+                  : undefined,
             }}
             onClick={() => {
-              if (!it.keepOpen) setOpen(false);
+              if (!it.keepOpen) close(true);
               it.onClick();
             }}
           >
@@ -570,13 +678,14 @@ export function DropdownMenu({
 
   return (
     <div ref={anchorRef} style={{ display: "inline-block" }}>
-      {trigger(open, () =>
+      {trigger(open, () => {
+        if (!open) returnFocusTo.current = document.activeElement as HTMLElement | null;
         setOpen((o) => {
           if (o) return false;
           setPos(null); // re-measure on every open; rows move as tables re-render
           return true;
-        })
-      )}
+        });
+      })}
       {/* `document` is absent during the server render, so the portal is
           client-only — the menu is closed on first paint either way. */}
       {open && typeof document !== "undefined" && createPortal(panel, document.body)}
