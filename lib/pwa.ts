@@ -55,6 +55,10 @@ export function surfaceManifest(opts: {
   name: string;
   shortName: string;
   description: string;
+  /** Portrait unless said otherwise: right for the driver console and the
+      invitation, wrong for the deck, whose tables and maps want landscape on a
+      tablet. */
+  orientation?: Manifest["orientation"];
 }): Manifest {
   return {
     id: opts.path,
@@ -67,7 +71,7 @@ export function surfaceManifest(opts: {
     // worth keeping, and a driver needs the status bar's clock and signal
     // strength more than they need forty extra pixels.
     display: "standalone",
-    orientation: "portrait",
+    orientation: opts.orientation ?? "portrait",
     background_color: BACKGROUND_COLOR,
     theme_color: THEME_COLOR,
     icons: ICONS,

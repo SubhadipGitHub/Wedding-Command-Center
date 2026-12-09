@@ -298,7 +298,7 @@ The deck's shell has three shapes, chosen by width. It is one `<aside class="app
 | Width | The tabs live in | Notes |
 |---|---|---|
 | ≥1280px | A floating sidebar with labels: seven items (Overview, Rooms, Invitation, Guests, Vendors, Transport, Sharing), with Help, the account and Sign out at its foot | It folds to the icon rail with the button at its foot, remembered per account (`wcd.rail.<user>`). |
-| 641–1279px | The 76px icon rail, always | Every icon has a tooltip on hover and on keyboard focus. The labels stay in the DOM, visually hidden, so a screen reader still reads them. The theme control folds to one button that cycles light → device → dark. |
+| 641–1279px | The 76px icon rail, always | With a mouse, every icon has a tooltip on hover and on keyboard focus, and the labels stay in the DOM, visually hidden, so a screen reader still reads them. On a touch screen (an iPad, an Android tablet), where a hover never happens, each icon carries its label underneath instead. The theme control folds to one button that cycles light → device → dark. |
 | ≤640px | A tab bar along the bottom | Overview, Guests, Rooms and Transport, within thumb reach, plus **More**: a bottom sheet with Invitation, Vendors, Sharing and Help, and the theme control. Profile is the avatar in the top bar. The bar floats clear of the home indicator (`env(safe-area-inset-bottom)`). |
 
 The rail decides how to lay itself out from its *own* width, via a container query, rather than through

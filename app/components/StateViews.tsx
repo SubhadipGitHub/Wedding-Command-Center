@@ -396,10 +396,11 @@ export function ToastStack({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: 
     <div
       aria-live="polite"
       aria-atomic="false"
+      // `bottom` lives in globals.css (.toast-stack): on a phone it has to sit
+      // above the deck's floating tab bar, which a toast used to cover.
+      className="toast-stack"
       style={{
         position: "fixed",
-        // Clears the home indicator when the deck runs installed on a phone.
-        bottom: "calc(18px + env(safe-area-inset-bottom))",
         right: 18,
         left: 18,
         zIndex: 2000, // deliberately above .modal-overlay (1000)
