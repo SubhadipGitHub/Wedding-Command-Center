@@ -1363,7 +1363,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261027_fleet_coordinator_writes.sql` | 2026-12-07 |
 | `20261028_edit_rides.sql` | 2026-12-07 |
 | `20261029_transport_sweep_every_minute.sql` | 2026-12-09 |
-| `20261030_viewer_sees_no_money.sql` | not yet applied |
+| `20261030_viewer_sees_no_money.sql` | 2026-12-10 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
