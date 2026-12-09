@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import { describeNetworkError } from "../lib/request";
+import { formatShortDate } from "../lib/format";
 import { btn, btnGhost, card, input } from "../lib/ui";
 import { DataTable, stickyColStyle } from "./components/ui";
 import { useColumnWidths, type ColumnSpec } from "../lib/useColumnWidths";
@@ -259,7 +260,8 @@ export default function MembersPanel({
           <div>
             <div style={{ fontSize: 19, fontFamily: "var(--font-heading)", fontWeight: 700 }}>{event.name}</div>
             <div style={{ fontSize: 13, color: "var(--color-text-muted)", marginTop: 4 }}>
-              {[event.wedding_date, event.location].filter(Boolean).join(" · ") || "No date or place set yet"}
+              {[event.wedding_date ? formatShortDate(event.wedding_date) : null, event.location].filter(Boolean).join(" · ") ||
+                "No date or place set yet"}
             </div>
             <div style={{ fontSize: 12.5, color: "var(--color-text-muted)", marginTop: 6, display: "flex", alignItems: "center", gap: 6 }}>
               <Crown size={13} color="var(--color-primary)" /> You are {ROLE_LABELS[role].toLowerCase()} here — {ROLE_HELP[role]}

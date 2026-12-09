@@ -57,6 +57,12 @@ export const metadata: Metadata = {
 // Tells the browser to paint form controls, scrollbars and the pre-hydration
 // canvas in the right theme. The stylesheet sets `color-scheme` per theme too;
 // this covers the moment before the stylesheet applies.
+// No `viewportFit: "cover"`, deliberately, so every `env(safe-area-inset-*)`
+// in globals.css is 0 and iOS keeps the page inside the safe area itself.
+// Turning it on would make those paddings live, but also put the sidebar and
+// any edge-to-edge content under the notch on an iPhone held sideways. Do it
+// only with a pass on a real notched iPhone, in Safari and installed, in both
+// orientations (QA review P-11).
 export const viewport: Viewport = {
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#fdf8f3" },
