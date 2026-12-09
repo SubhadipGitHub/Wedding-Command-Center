@@ -985,9 +985,16 @@ export function DataTable({
   // Hidden columns are dropped here; the caller skips their body cells with
   // `cols.show(key)` and sizes full-width rows with `cols.visibleCount`.
   const shown = useMemo(() => (cols.hidden ? visibleColumns(columns, cols.hidden) : columns), [columns, cols.hidden]);
+  // A narrow ⋮ column at the end is pinned to the right edge, like the name on
+  // the left, so a row's actions are in reach without swiping across the whole
+  // table — on a phone the Guests table is ~1,800px wide. Wide action columns
+  // (buttons rather than a menu) stay in the flow: pinned beside the name they
+  // would leave no room on a phone for anything else.
+  const last = shown[shown.length - 1];
+  const pinActions = last?.key === "actions" && (cols.widths[last.key] ?? last.width) <= 64;
   return (
     <div className="table-box" tabIndex={0} role="region" aria-label={label}>
-      <table className="data-table" style={{ width: cols.total, minWidth: "100%" }}>
+      <table className={"data-table" + (pinActions ? " has-pinned-actions" : "")} style={{ width: cols.total, minWidth: "100%" }}>
         <ColGroup columns={shown} widths={cols.widths} />
         <thead>
           <ResizableHeadRow columns={shown} cols={cols} special={special} pinned={pinned} heads={heads} />

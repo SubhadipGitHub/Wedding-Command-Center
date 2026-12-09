@@ -369,6 +369,19 @@ vendor's full payment breakdown, is in the cell's tooltip. The summary tables on
 are: they are a handful of rows to read, not a list to work through. A cell that does not fit is cut
 off with an ellipsis, and its full text is in the cell's tooltip.
 
+A table whose last column is a narrow ⋮ menu (Guests, Vendors, Rides, Drivers, Expenses, Files) pins
+that column to the right edge too, so a row's actions are in reach without swiping across the table on
+a phone. Wider action columns (buttons rather than a menu) stay in the flow.
+
+**A guest's name opens their sheet** (`guestMenuItems` in `app/page.tsx`): everything the row holds,
+including what only fit in a tooltip (their RSVP message, stated dates, reminders, per-ceremony counts,
+every room), with the same actions as the row's ⋮, as large buttons. On a touch screen, where a
+tooltip never shows, this is how that information is reached.
+
+**The Guests tiles fold** into one line (invited, confirmed, awaiting reply, need a bed; the last three
+are still filters) on a phone and on any screen under 820px tall, so the list starts on the first
+screen. *Show all numbers* and *Hide numbers* are remembered per person (`wcd.guests.tiles.<user>`).
+
 Drag the right edge of a heading to resize that column. You can also focus the edge (it is a
 `role="separator"`) and use ← → to nudge it, or Home or a double-click to reset it. Widths are kept per
 browser in `deck.cols.<table>` by `lib/useColumnWidths.ts`. A stored width for a column that no longer
@@ -569,7 +582,12 @@ It doesn't reload while offline, while edits wait in the outbox (a reload would 
 sync), or while the first load or an event switch is under way. Each load is numbered, and only the
 newest lands, so a refresh that started before a save or an event switch can't overwrite it. Rows
 deleted but still inside their six-second Undo window stay out of a refresh. A refresh that fails
-changes nothing on screen. Saves still do a full reload, as before.
+changes nothing on screen.
+
+A save reloads the same quiet way, so the tab no longer blanks to a skeleton and loses your place after
+every edit. If that reload fails, a toast says the save went through and points at Refresh, so nobody
+adds the same thing twice. Only the first load, switching events and Retry after an error show the
+skeleton.
 
 ### Working without signal (the deck only)
 

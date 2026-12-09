@@ -31,6 +31,7 @@ import {
   SectionHeader,
   Tile,
   usePagedList,
+  type MenuItem,
 } from "./components/ui";
 import { AboutPanel } from "./components/AboutPanel";
 import { useColumnWidths, type ColumnSpec } from "../lib/useColumnWidths";
@@ -1261,6 +1262,8 @@ export default function Home() {
   const [guestQuery, setGuestQuery] = useState("");
   // Which Guests tile is currently filtering the table, if any.
   const [guestFocus, setGuestFocus] = useState<GuestFocus | null>(null);
+  // The guest sheet: everything about one guest, and what can be done to them.
+  const [guestDetailId, setGuestDetailId] = useState<string | null>(null);
   // Which Money tile on the Vendors tab is filtering its vendors and expenses.
   const [moneyFocus, setMoneyFocus] = useState<MoneyFocus | null>(null);
   // Which ceremonies the Guests tab is counting. Empty means all of them — a
@@ -1269,6 +1272,25 @@ export default function Home() {
   const [guestEventScope, setGuestEventScope] = useState<string[]>([]);
   // Whether the accommodation tiles count people or the rooms they take.
   const [guestRoomUnit, setGuestRoomUnit] = useState<"beds" | "rooms">("beds");
+  // The Guests tab's three tile groups fill a phone's first screen two or
+  // three times over, and push the list below the fold on a 768px-tall laptop.
+  // On those screens they start folded into one summary line; each person's
+  // own Show/Hide is remembered and wins from then on.
+  const [guestTilesPref, setGuestTilesPref] = useStickyState<"auto" | "open" | "closed">(
+    session?.user?.id ? `wcd.guests.tiles.${session.user.id}` : null,
+    "auto",
+    oneOf("auto", "open", "closed")
+  );
+  const [compactScreen, setCompactScreen] = useState(false);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 640px), (max-height: 820px)");
+    const on = () => setCompactScreen(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  const guestTilesOpen = guestTilesPref === "open" || (guestTilesPref === "auto" && !compactScreen);
   const [vendorQuery, setVendorQuery] = useState("");
   const [bookingQuery, setBookingQuery] = useState("");
   const [hotelQuery, setHotelQuery] = useState("");
@@ -1537,7 +1559,7 @@ export default function Home() {
         if (cached && cached.length) {
           setEvents(cached);
         } else {
-          setLoadError(error.message);
+          setLoadError(describeSaveError(error));
           setEvents([]);
         }
       } else {
@@ -1701,7 +1723,7 @@ export default function Home() {
   async function refreshEvents() {
     const { data, error } = await supabase.rpc("my_events");
     if (error) {
-      setLoadError(error.message);
+      setLoadError(describeSaveError(error));
       return;
     }
     setEvents((data as EventSummary[]) || []);
@@ -1758,10 +1780,17 @@ export default function Home() {
   async function loadAll(opts: { quiet?: boolean } = {}) {
     const ev = activeEventId;
     if (!ev) return;
-    // Quiet: a background refresh of a deck already on screen. The tab stays
-    // as it is — no skeleton, no lost scroll — and a failure is not shown,
-    // because the data on screen is still the last good copy.
-    const quiet = opts.quiet === true && loadStateRef.current === "ready";
+    // Quiet: any reload of a deck that is already on screen — after a save, or
+    // the background refresh. The tab stays as it is: no skeleton, no lost
+    // scroll, no remounted Transport tab. It used to blank to a skeleton after
+    // every save. Only the first load, an event switch and Retry after an error
+    // (none of which start from "ready") show the skeleton now.
+    // `quiet: true` is the background refresh, which fails silently: the data
+    // on screen is still the last good copy. Anything else is a reload after a
+    // save, whose failure is worth a word, or someone may add the same thing
+    // twice.
+    const quiet = opts.quiet !== false && loadStateRef.current === "ready";
+    const silent = opts.quiet === true;
     const seq = ++loadSeq.current;
     const isLatest = () => seq === loadSeq.current;
     const notPendingDelete = <T extends { id: string }>(rows: T[]) =>
@@ -1769,6 +1798,7 @@ export default function Home() {
     let stopSlowTimer = () => {};
     if (quiet) {
       setRefreshing(true);
+      if (!silent) setLoadError(null);
     } else {
       setLoadError(null);
       setLoadState("loading");
@@ -1849,6 +1879,7 @@ export default function Home() {
       // showing the last good load, and the next refresh tries again.
       if (quiet) {
         console.warn("Background refresh failed:", err?.message || err);
+        if (!silent) toast("Saved, but the list couldn't be refreshed. Tap Refresh by the bell to see it.", "warning");
         return;
       }
       // No network: open the last good copy instead, clearly marked.
@@ -2294,7 +2325,7 @@ export default function Home() {
     const change = { rsvp_status: "pending" as const, invite_sent_at: g.invite_sent_at || new Date().toISOString() };
     const { error } = await supabase.from("guests").update(change).eq("id", g.id);
     if (error) {
-      setLoadError(`Message opened, but ${g.name} couldn't be moved off draft: ${error.message}`);
+      setLoadError(`Message opened, but ${g.name} couldn't be moved off draft: ${describeSaveError(error)}`);
       return;
     }
     setGuests((prev) => prev.map((x) => (x.id === g.id ? { ...x, ...change } : x)));
@@ -2328,10 +2359,93 @@ export default function Home() {
     const change = { last_reminded_at: new Date().toISOString(), reminder_count: (g.reminder_count || 0) + 1 };
     const { error } = await supabase.from("guests").update(change).eq("id", g.id);
     if (error) {
-      setLoadError(`Reminder opened, but it couldn't be recorded for ${g.name}: ${error.message}`);
+      setLoadError(`Reminder opened, but it couldn't be recorded for ${g.name}: ${describeSaveError(error)}`);
       return;
     }
     setGuests((prev) => prev.map((x) => (x.id === g.id ? { ...x, ...change } : x)));
+  }
+
+  // Everything that can be done to one guest: the row's ⋮ menu and the guest
+  // sheet (tap a name) offer the same list, so they can never disagree.
+  function guestMenuItems(g: Guest): MenuItem[] {
+    const party = g.party_id ? partyById[g.party_id] : undefined;
+    return [
+      // Sharing an RSVP link is a read; everything that
+      // changes a row is behind edit access.
+      ...(canEdit
+        ? [
+            { label: "Edit guest", icon: Pencil, onClick: () => startEditGuest(g) },
+            {
+              label: party ? "Manage party" : "Add to a party",
+              icon: Users2,
+              onClick: () => (party ? startEditParty(party) : startNewParty([g.id])),
+            },
+            {
+              label: guestAssignOpenId === g.id ? "Cancel assignment" : "Assign to a booking (individual)",
+              icon: UserPlus,
+              onClick: () => openGuestAssign(g.id),
+            },
+          ]
+        : []),
+      { label: "Copy RSVP link", icon: Copy, onClick: () => copyRsvpLink(g) },
+      ...(rsvpWhatsAppUrl(g)
+        ? [
+            {
+              // Sending it is also what takes them off draft.
+              label: "Send RSVP link on WhatsApp",
+              icon: MessageCircle,
+              onClick: () => sendRsvpOnWhatsApp(g),
+            },
+          ]
+        : []),
+      ...(guestEvents(g, leafEvents).length > 0
+        ? [
+            {
+              label: "Send event details on WhatsApp",
+              icon: MapPin,
+              onClick: () => {
+                const url = eventDetailsWhatsAppUrl(g);
+                if (url) window.open(url, "_blank", "noreferrer");
+              },
+            },
+          ]
+        : []),
+      ...(reminderState(g).kind === "due" && reminderWhatsAppUrl(g)
+        ? [
+            {
+              label: g.reminder_count ? "Send a second reminder on WhatsApp" : "Send a reminder on WhatsApp",
+              icon: BellRing,
+              onClick: () => sendReminder(g),
+            },
+          ]
+        : []),
+      ...(rsvpLink(g)
+        ? [
+            {
+              label: "Preview their RSVP page",
+              icon: Link2,
+              onClick: () => window.open(rsvpLink(g)!, "_blank", "noreferrer"),
+            },
+          ]
+        : []),
+      ...(canDelete(g)
+        ? [
+            {
+              label: "Delete guest",
+              icon: Trash2,
+              danger: true,
+              onClick: () => {
+                if (
+                  window.confirm(
+                    `Delete ${g.name}? Their RSVP link stops working, and any room they hold on their own or seat on a ride goes too. You'll have a few seconds to undo it.`
+                  )
+                )
+                  void deleteRows("guests", [g.id], "guests");
+              },
+            },
+          ]
+        : []),
+    ];
   }
 
   // Where a guest is staying, for the event details message: their own rooms
@@ -2825,7 +2939,7 @@ export default function Home() {
         .update({ events_invited: (g.events_invited || []).filter((x) => x !== eventId) })
         .eq("id", g.id);
       if (error) {
-        setLoadError(error.message);
+        setLoadError(describeSaveError(error));
         return;
       }
     }
@@ -2835,7 +2949,7 @@ export default function Home() {
       .eq("event_id", eventId)
       .eq("owner_event_id", activeEventId);
     if (error) {
-      setLoadError(error.message);
+      setLoadError(describeSaveError(error));
       return;
     }
     toast(
@@ -3069,7 +3183,7 @@ export default function Home() {
     setLoadError(null);
     const { error } = await supabase.rpc("set_active_message_template", { p_id: id });
     if (error) {
-      setLoadError(error.message);
+      setLoadError(describeSaveError(error));
       return;
     }
     await loadAll();
@@ -3079,7 +3193,7 @@ export default function Home() {
     setLoadError(null);
     const { error } = await supabase.from("message_templates").delete().eq("id", id);
     if (error) {
-      setLoadError(error.message);
+      setLoadError(describeSaveError(error));
       return;
     }
     await loadAll();
@@ -3112,7 +3226,7 @@ export default function Home() {
     const { error } = await supabase.from("hotels").update({ location: value.trim() || null }).eq("id", hotelId);
     setSavingHotelId(null);
     if (error) {
-      setLoadError(error.message);
+      setLoadError(describeSaveError(error));
       return;
     }
     setHotelLocationEdits((prev) => {
@@ -3269,12 +3383,12 @@ export default function Home() {
         .select()
         .single();
       if (error) {
-        setLoadError(error.message);
+        setLoadError(describeSaveError(error));
         break;
       }
       const { error: linkError } = await supabase.from("guests").update({ party_id: data.id }).eq("id", g.id);
       if (linkError) {
-        setLoadError(linkError.message);
+        setLoadError(describeSaveError(linkError));
         break;
       }
       made++;
@@ -3383,7 +3497,7 @@ export default function Home() {
         .update({ invited_count: g.rsvp_attending_count })
         .eq("id", g.id);
       if (error) {
-        setLoadError(error.message);
+        setLoadError(describeSaveError(error));
         break;
       }
       done++;
@@ -3488,7 +3602,7 @@ export default function Home() {
     // any room-slot assignment for this party is removed (ON DELETE CASCADE).
     const { error } = await supabase.from("parties").delete().eq("id", partyId);
     if (error) {
-      setLoadError(error.message);
+      setLoadError(describeSaveError(error));
       return;
     }
     toast(`${partyById[partyId]?.name || "Party"} deleted — its guests are now unassigned to any party.`);
@@ -3762,7 +3876,7 @@ export default function Home() {
         }));
     const { error } = await supabase.from("room_assignments").insert(rows);
     if (error) {
-      setLoadError(error.message);
+      setLoadError(describeSaveError(error));
       return;
     }
     toast(`${guestById[guestId]?.name || "Guest"} assigned.`);
@@ -3773,7 +3887,7 @@ export default function Home() {
   async function removeAssignment(id: string) {
     if (!window.confirm(`Remove ${occupantLabelOf(id)} from this room? The bed is freed and they go back to needing one.`)) return;
     const { error } = await supabase.from("room_assignments").delete().eq("id", id);
-    if (error) setLoadError(error.message);
+    if (error) setLoadError(describeSaveError(error));
     else await loadAll();
   }
 
@@ -3925,7 +4039,7 @@ export default function Home() {
       .update({ [bulkBookingColumn]: value })
       .in("id", Array.from(selectedBookingIds));
     if (error) {
-      setLoadError(error.message);
+      setLoadError(describeSaveError(error));
       setBulkBookingSaving(false);
       return;
     }
@@ -4088,7 +4202,7 @@ export default function Home() {
       .update({ [bulkGuestColumn]: value })
       .in("id", Array.from(selectedGuestIds));
     if (error) {
-      setLoadError(error.message);
+      setLoadError(describeSaveError(error));
       setBulkGuestSaving(false);
       return;
     }
@@ -4155,7 +4269,7 @@ export default function Home() {
       .update({ [bulkVendorColumn]: value })
       .in("id", Array.from(selectedVendorIds));
     if (error) {
-      setLoadError(error.message);
+      setLoadError(describeSaveError(error));
       setBulkVendorSaving(false);
       return;
     }
@@ -4603,7 +4717,10 @@ export default function Home() {
       <main id="main" tabIndex={-1} className="app-main">
         {/* Sticky, and above the hero: losing the network is the first thing
             worth knowing on a screen full of buttons that are about to fail. */}
-        <OfflineBanner online={online} detail="You're offline. Everything here is the last thing we loaded — you can read it, but nothing can be changed until you're back." />
+        <OfflineBanner
+          online={online}
+          detail="You're offline, so this is the last thing we loaded. Adding or editing guests and tasks still works: it's kept on this device and sent when you're back. Everything else (rooms, vendors, cabs, deleting) needs a connection."
+        />
 
         {dataLoaded && (
           <div className="page-head fade-in">
@@ -5596,6 +5713,55 @@ export default function Home() {
               </div>
             )}
 
+            {!guestTilesOpen && (
+              <div className="guest-tiles-summary" role="group" aria-label="Guest numbers">
+                {(
+                  [
+                    { key: "all", label: "invited", value: guestTotals.totalInvited, focus: null },
+                    { key: "confirmed", label: "confirmed", value: guestTotals.byStatus.confirmed.seats, focus: "confirmed" },
+                    { key: "pending", label: "awaiting reply", value: guestTotals.byStatus.pending.seats, focus: "pending" },
+                    { key: "room", label: "need a bed", value: guestTotals.room.seatsPending, focus: "room-pending" },
+                  ] as { key: string; label: string; value: number; focus: GuestFocus | null }[]
+                ).map((c) =>
+                  c.focus ? (
+                    <button
+                      key={c.key}
+                      type="button"
+                      className={"guest-tiles-chip btn-anim" + (guestFocus === c.focus ? " active" : "")}
+                      aria-pressed={guestFocus === c.focus}
+                      onClick={() => toggleGuestFocus(c.focus as GuestFocus)}
+                    >
+                      <strong>{c.value}</strong> {c.label}
+                    </button>
+                  ) : (
+                    <span key={c.key} className="guest-tiles-chip is-static">
+                      <strong>{c.value}</strong> {c.label}
+                    </span>
+                  )
+                )}
+                <button
+                  type="button"
+                  className="guest-tiles-toggle btn-anim"
+                  aria-expanded={false}
+                  onClick={() => setGuestTilesPref("open")}
+                >
+                  <ChevronDown size={14} aria-hidden="true" /> Show all numbers
+                </button>
+              </div>
+            )}
+
+            {guestTilesOpen && (
+            <>
+            <div className="guest-tiles-hide">
+              <button
+                type="button"
+                className="guest-tiles-toggle btn-anim"
+                aria-expanded={true}
+                onClick={() => setGuestTilesPref("closed")}
+              >
+                <ChevronDown size={14} aria-hidden="true" style={{ transform: "rotate(180deg)" }} /> Hide numbers
+              </button>
+            </div>
             <KpiGroups>
             <KpiGroup
               icon={MailCheck}
@@ -5769,6 +5935,8 @@ export default function Home() {
               })}
             </KpiGroup>
             </KpiGroups>
+            </>
+            )}
 
             {guestFocus && (
               <div
@@ -6133,6 +6301,134 @@ export default function Home() {
               onCopyLink={copyRsvpLink}
             />
 
+            {(() => {
+              // The guest sheet. Everything the row's cells hold, including
+              // what only fit in their tooltips (the RSVP message, the stated
+              // dates, reminders, per-ceremony counts, every room), and the
+              // row's actions — so a phone needs neither hover nor a swipe to
+              // the far edge of the table.
+              const g = guestDetailId ? guestById[guestDetailId] : undefined;
+              if (!g) return null;
+              const party = g.party_id ? partyById[g.party_id] : undefined;
+              const status = rsvpStatus(g);
+              const tone = RSVP_TONES[status] || RSVP_TONES.pending;
+              const delta = invitedDelta(g);
+              const needed = neededDatesForGuest(g);
+              const stays = [
+                ...(party ? assignments.filter((a) => a.party_id === party.id && a.slot_number != null) : []),
+                ...(assignmentsByGuest[g.id] || []),
+              ];
+              const reminders = !g.rsvp_submitted_at ? describeReminders(g) : null;
+              const row = (label: string, value: React.ReactNode) => (
+                <div className="guest-sheet-row">
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              );
+              return (
+                <Modal open onClose={() => setGuestDetailId(null)} title={g.name} icon={Users} maxWidth={520}>
+                  <dl className="guest-sheet">
+                    {row(
+                      "Contact",
+                      g.contact ? (
+                        <a href={`tel:${g.contact.replace(/[^\d+]/g, "")}`} style={{ color: "var(--color-primary)" }}>
+                          {g.contact}
+                        </a>
+                      ) : (
+                        "None"
+                      )
+                    )}
+                    {row(
+                      "RSVP",
+                      <>
+                        <span className="status-pill" style={{ background: tone.bg, color: tone.fg }}>
+                          {status}
+                        </span>
+                        {g.rsvp_submitted_at && (
+                          <div className="cell-sub">
+                            Replied {formatShortDate(g.rsvp_submitted_at)}
+                            {g.rsvp_attending_count != null ? ` · ${g.rsvp_attending_count} coming` : ""}
+                          </div>
+                        )}
+                        {reminders && <div className="cell-sub">{reminders}</div>}
+                      </>
+                    )}
+                    {g.rsvp_message && row("Their message", <q>{g.rsvp_message}</q>)}
+                    {(g.arrival_date || g.departure_date) &&
+                      row(
+                        "Their dates",
+                        `${g.arrival_date ? weekdayNight(g.arrival_date) : "?"} → ${g.departure_date ? weekdayNight(g.departure_date) : "?"}`
+                      )}
+                    {row(
+                      "Invited",
+                      <>
+                        {seatsOf(g)} adult{seatsOf(g) === 1 ? "" : "s"}
+                        {kidsOf(g) > 0 ? ` and ${kidsOf(g)} kid${kidsOf(g) === 1 ? "" : "s"} (2 and under, not counted)` : ""}
+                        {delta !== null && delta !== 0 && (
+                          <div className="cell-sub" style={{ color: delta > 0 ? "var(--color-warning-fg)" : undefined }}>
+                            {delta > 0
+                              ? `Replied with ${g.rsvp_attending_count} — ${delta} more than set aside. Rooms and plates are sized from Invited.`
+                              : `Replied with ${g.rsvp_attending_count} — ${-delta} fewer than set aside.`}
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {row(
+                      "Ceremonies",
+                      (g.events_invited || []).length
+                        ? (g.events_invited || []).map((ev) => {
+                            const c = eventSeats(g, ev);
+                            return (
+                              <div key={ev}>
+                                {eventById[ev]?.name || ev}
+                                {hasCustomEventCounts(g) ? ` — ${c.adults}${c.kids ? ` + ${c.kids} kid${c.kids === 1 ? "" : "s"}` : ""}` : ""}
+                              </div>
+                            );
+                          })
+                        : "None"
+                    )}
+                    {row(
+                      "Party",
+                      party ? `${party.name} · ${partyHeadcount(party.id)} people, ${partyPlaced(party.id)} with a bed` : "Not in a party"
+                    )}
+                    {row(
+                      "Needs a room",
+                      g.accommodation_needed === null || g.accommodation_needed === undefined
+                        ? "Not answered"
+                        : g.accommodation_needed
+                        ? needed.length
+                          ? `Yes · ${describeNights(needed)} (${needed.length} night${needed.length === 1 ? "" : "s"})`
+                          : "Yes"
+                        : "No"
+                    )}
+                    {row("Room", stays.length ? stays.map((a) => <div key={a.id}>{roomStayLabel(a)}</div>) : "None yet")}
+                    {row("Side · category", [g.side, g.category].filter(Boolean).join(" · ") || "—")}
+                    {row("Out of station", g.out_of_station ? "Yes" : "No")}
+                    {row("Plate", g.plate_preference || "Not said")}
+                  </dl>
+                  <div className="guest-sheet-actions">
+                    {guestMenuItems(g).map((it) => {
+                      const Icon = it.icon;
+                      return (
+                        <button
+                          key={it.label}
+                          type="button"
+                          className={"guest-sheet-action btn-anim" + (it.danger ? " is-danger" : "")}
+                          onClick={() => {
+                            setGuestDetailId(null);
+                            it.onClick();
+                          }}
+                        >
+                          <Icon size={16} aria-hidden="true" />
+                          {it.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </Modal>
+              );
+            })()}
+
             <ContactImportModal
               open={contactImportOpen}
               onClose={() => setContactImportOpen(false)}
@@ -6307,10 +6603,18 @@ export default function Home() {
                         <td className="sticky-col" style={stickyColStyle(guestSelectMode ? guestCols.widths.select : 0)}>
                           <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                             <Avatar name={g.name} seed={g.name + (g.contact || "")} size={24} />
-                            <div style={{ minWidth: 0, flex: 1 }} title={`${g.name}${g.contact ? ` · ${g.contact}` : ""}`}>
-                              <div className="cell-clip" style={{ fontWeight: 600 }}>{g.name}</div>
-                              <div className="cell-clip" style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>{g.contact || "no contact"}</div>
-                            </div>
+                            {/* Tap for everything about them: on a touch screen the
+                                cells' tooltips never show, and the ⋮ is far away. */}
+                            <button
+                              type="button"
+                              className="guest-name-btn"
+                              onClick={() => setGuestDetailId(g.id)}
+                              aria-label={`${g.name}: details and actions`}
+                              title={`${g.name}${g.contact ? ` · ${g.contact}` : ""}`}
+                            >
+                              <span className="cell-clip" style={{ fontWeight: 600 }}>{g.name}</span>
+                              <span className="cell-clip" style={{ fontSize: 11.5, color: "var(--color-text-faint)" }}>{g.contact || "no contact"}</span>
+                            </button>
                             {waUrl ? (
                               <a
                                 href={waUrl}
@@ -6546,83 +6850,7 @@ export default function Home() {
                                 <MoreVertical size={15} />
                               </button>
                             )}
-                            items={[
-                              // Sharing an RSVP link is a read; everything that
-                              // changes a row is behind edit access.
-                              ...(canEdit
-                                ? [
-                                    { label: "Edit guest", icon: Pencil, onClick: () => startEditGuest(g) },
-                                    {
-                                      label: party ? "Manage party" : "Add to a party",
-                                      icon: Users2,
-                                      onClick: () => (party ? startEditParty(party) : startNewParty([g.id])),
-                                    },
-                                    {
-                                      label: guestAssignOpenId === g.id ? "Cancel assignment" : "Assign to a booking (individual)",
-                                      icon: UserPlus,
-                                      onClick: () => openGuestAssign(g.id),
-                                    },
-                                  ]
-                                : []),
-                              { label: "Copy RSVP link", icon: Copy, onClick: () => copyRsvpLink(g) },
-                              ...(rsvpWhatsAppUrl(g)
-                                ? [
-                                    {
-                                      // Sending it is also what takes them off draft.
-                                      label: "Send RSVP link on WhatsApp",
-                                      icon: MessageCircle,
-                                      onClick: () => sendRsvpOnWhatsApp(g),
-                                    },
-                                  ]
-                                : []),
-                              ...(guestEvents(g, leafEvents).length > 0
-                                ? [
-                                    {
-                                      label: "Send event details on WhatsApp",
-                                      icon: MapPin,
-                                      onClick: () => {
-                                        const url = eventDetailsWhatsAppUrl(g);
-                                        if (url) window.open(url, "_blank", "noreferrer");
-                                      },
-                                    },
-                                  ]
-                                : []),
-                              ...(reminderState(g).kind === "due" && reminderWhatsAppUrl(g)
-                                ? [
-                                    {
-                                      label: g.reminder_count ? "Send a second reminder on WhatsApp" : "Send a reminder on WhatsApp",
-                                      icon: BellRing,
-                                      onClick: () => sendReminder(g),
-                                    },
-                                  ]
-                                : []),
-                              ...(rsvpLink(g)
-                                ? [
-                                    {
-                                      label: "Preview their RSVP page",
-                                      icon: Link2,
-                                      onClick: () => window.open(rsvpLink(g)!, "_blank", "noreferrer"),
-                                    },
-                                  ]
-                                : []),
-                              ...(canDelete(g)
-                                ? [
-                                    {
-                                      label: "Delete guest",
-                                      icon: Trash2,
-                                      danger: true,
-                                      onClick: () => {
-                                        if (
-                                          window.confirm(
-                                            `Delete ${g.name}? Their RSVP link stops working, and any room they hold on their own or seat on a ride goes too. This can't be undone.`
-                                          )
-                                        )
-                                          void deleteRows("guests", [g.id], "guests");
-                                      },
-                                    },
-                                  ]
-                                : []),
-                            ]}
+                            items={guestMenuItems(g)}
                           />
                         </td>
                       </tr>
@@ -7753,6 +7981,7 @@ export default function Home() {
             showMoney={showMoney}
             canDelete={canDelete}
             canAdmin={canAdmin(role)}
+            describeError={describeSaveError}
           />
         )}
 
