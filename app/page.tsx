@@ -31,6 +31,7 @@ import {
   SectionHeader,
   Tile,
   usePagedList,
+  RecordSheet,
   type MenuItem,
 } from "./components/ui";
 import { AboutPanel } from "./components/AboutPanel";
@@ -1057,14 +1058,22 @@ export default function Home() {
   const activeEvent = useMemo(() => events.find((e) => e.id === activeEventId) || null, [events, activeEventId]);
   const role: EventRole | null = activeEvent?.role ?? null;
   const canEdit = canWrite(role);
+  // Online as well as allowed: everything except adding and editing guests
+  // and tasks (which queue offline, through useSync) needs the network, so
+  // with no signal those controls aren't offered rather than failing with
+  // "you're offline" after the tap. The offline banner says which still work.
+  const online = useOnline();
+  const canEditOnline = canEdit && online;
   // Coordinators help run the day; they never see costs, payments or the
   // files attached to them (migration 20261011).
   const showMoney = canSeeMoney(role);
   const userId: string | null = session?.user?.id ?? null;
   // Owner and admins may delete anything; an editor only what they added
   // (created_by, migration 20261010). The database enforces the same rule.
+  // Deleting needs the network (it isn't queued offline), so with no signal
+  // the action isn't offered rather than failing.
   const canDelete = (row: { created_by?: string | null } | null | undefined) =>
-    canDeleteRow(role, row?.created_by ?? null, userId);
+    online && canDeleteRow(role, row?.created_by ?? null, userId);
   // A coordinator never sees a money column; nothing else is forced off.
   const moneyCols = showMoney ? undefined : ["money", "rate", "files"];
   const [switchingEvent, setSwitchingEvent] = useState(false);
@@ -1129,7 +1138,6 @@ export default function Home() {
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [vendorFilesId, setVendorFilesId] = useState<string | null>(null);
   const { toasts, toast, dismiss: dismissToast } = useToasts();
-  const online = useOnline();
 
   // booking form
   const [fHotelId, setFHotelId] = useState("");
@@ -1271,6 +1279,8 @@ export default function Home() {
   const [guestFocus, setGuestFocus] = useState<GuestFocus | null>(null);
   // The guest sheet: everything about one guest, and what can be done to them.
   const [guestDetailId, setGuestDetailId] = useState<string | null>(null);
+  // The same, for a vendor.
+  const [vendorDetailId, setVendorDetailId] = useState<string | null>(null);
   // Which Money tile on the Vendors tab is filtering its vendors and expenses.
   const [moneyFocus, setMoneyFocus] = useState<MoneyFocus | null>(null);
   // Which ceremonies the Guests tab is counting. Empty means all of them — a
@@ -2422,9 +2432,10 @@ export default function Home() {
     return [
       // Sharing an RSVP link is a read; everything that
       // changes a row is behind edit access.
-      ...(canEdit
+      // Editing a guest queues offline; parties and rooms need the network.
+      ...(canEdit ? [{ label: "Edit guest", icon: Pencil, onClick: () => startEditGuest(g) }] : []),
+      ...(canEditOnline
         ? [
-            { label: "Edit guest", icon: Pencil, onClick: () => startEditGuest(g) },
             {
               label: party ? "Manage party" : "Add to a party",
               icon: Users2,
@@ -2491,6 +2502,28 @@ export default function Home() {
                   )
                 )
                   void deleteRows("guests", [g.id], "guests");
+              },
+            },
+          ]
+        : []),
+    ];
+  }
+
+  // A vendor's ⋮ menu and its sheet (tap the name) offer the same list.
+  function vendorMenuItems(v: Vendor): MenuItem[] {
+    return [
+      ...(canEditOnline ? [{ label: "Edit vendor", icon: Pencil, onClick: () => startEditVendor(v) }] : []),
+      ...(showMoney ? [{ label: "Files…", icon: Paperclip, onClick: () => setVendorFilesId(v.id) }] : []),
+      ...(canDelete(v)
+        ? [
+            {
+              label: "Delete vendor",
+              icon: Trash2,
+              danger: true,
+              onClick: () => {
+                const linked = bookings.filter((b) => b.vendor_id === v.id).length;
+                const tail = linked > 0 ? ` ${linked} booking${linked === 1 ? "" : "s"} stay${linked === 1 ? "s" : ""}, just without a vendor.` : "";
+                if (window.confirm(`Delete ${v.name}?${tail} You'll have a few seconds to undo it.`)) void deleteRows("vendors", [v.id], "vendors");
               },
             },
           ]
@@ -5156,7 +5189,7 @@ export default function Home() {
                     occupantName={occupantName}
                     onOpenRoom={(bookingId, slot, preselect) => openRoom(bookingId, slot, roomNight, preselect)}
                     needing={roomNight ? needingOnNight(roomNight) : undefined}
-                    canEdit={canEdit}
+                    canEdit={canEditOnline}
                   />
                 </div>
               ) : (
@@ -5267,7 +5300,7 @@ export default function Home() {
               hotelIdsWithBookings={hotelIdsWithBookings}
               version={arrivalsVersion}
               wedding={inviteWording.coupleNames || activeEvent?.name || "the wedding"}
-              canEdit={canEdit}
+              canEdit={canEditOnline}
               onError={setLoadError}
               onToast={toast}
             />
@@ -5523,7 +5556,7 @@ export default function Home() {
                   aria-label="Let guests book a cab"
                   title={cabBookingOn ? "Switch cab booking off" : "Switch cab booking on"}
                   className="feature-switch"
-                  disabled={!canEdit || savingFeature}
+                  disabled={!canEditOnline || savingFeature}
                   onClick={() => setCabBooking(!cabBookingOn)}
                 />
               </div>
@@ -5537,12 +5570,12 @@ export default function Home() {
                   help="A parent event holds the ceremonies inside it. Venue, date, time, dress code and the guest note are exactly what each invited guest sees on their RSVP link — edit here and their page shows it on its next load."
                 />
                 <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  {canEdit && (
+                  {canEditOnline && (
                     <button className="btn-anim" style={btnGhost} onClick={() => setRitualWizardOpen(true)} title="Add the rituals of your traditions, with the work each needs">
                       <CalendarHeart size={14} /> Set up rituals
                     </button>
                   )}
-                  {canEdit && (
+                  {canEditOnline && (
                     <button className="btn-anim" style={btn} onClick={() => startNewEvent()}>
                       <Plus size={14} /> Add event
                     </button>
@@ -5585,7 +5618,7 @@ export default function Home() {
                             <span style={{ fontSize: 12, color: "var(--color-text-muted)" }}>{weekdayNight(parent.event_date)}</span>
                           )}
                           <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-                            {canEdit && (
+                            {canEditOnline && (
                               <button
                                 type="button"
                                 className="btn-anim"
@@ -5595,7 +5628,7 @@ export default function Home() {
                                 <Plus size={12} /> Add inside
                               </button>
                             )}
-                            {canEdit && (
+                            {canEditOnline && (
                               <button
                                 type="button"
                                 className="btn-anim"
@@ -5734,7 +5767,7 @@ export default function Home() {
                                           <MessageCircle size={12} /> Send
                                         </button>
                                       )}
-                                      {canEdit && (
+                                      {canEditOnline && (
                                         <button
                                           type="button"
                                           className="btn-anim"
@@ -6560,7 +6593,7 @@ export default function Home() {
                       </button>
                     )}
                     items={[
-                      ...(canEdit
+                      ...(canEditOnline
                         ? [{ label: guestSelectMode ? "Hide select boxes" : "Select rows", icon: ListChecks, active: guestSelectMode, onClick: toggleGuestSelectMode }]
                         : []),
                       {
@@ -6569,7 +6602,7 @@ export default function Home() {
                         onClick: () => setReminderQueueOpen(true),
                       },
                       { label: "Export guests (CSV)", icon: Download, onClick: exportGuestsCSV },
-                      ...(canEdit
+                      ...(canEditOnline
                         ? [
                             { label: "Bulk upload (CSV)", icon: UploadCloud, onClick: () => setBulkUploadKind("guests") },
                             { label: "Import from phone (vCard)", icon: Smartphone, onClick: () => setContactImportOpen(true) },
@@ -6601,7 +6634,7 @@ export default function Home() {
                     but {guestsNeedingParty.length === 1 ? "isn't" : "aren't"} in a party yet, so
                     {guestsNeedingParty.length === 1 ? " their room" : " their rooms"} can't be sized to the headcount.
                   </span>
-                  {canEdit && (
+                  {canEditOnline && (
                     <button className="btn-anim" style={{ ...btn, padding: "6px 12px", fontSize: 13 }} disabled={creatingParties} onClick={createPartiesForLargeInvites}>
                       {creatingParties ? <Loader2 size={14} className="spin" /> : <Users2 size={14} />}
                       {creatingParties ? "Creating…" : `Create ${guestsNeedingParty.length} part${guestsNeedingParty.length === 1 ? "y" : "ies"}`}
@@ -6634,7 +6667,7 @@ export default function Home() {
                     than we set aside, so rooms and plates will be short until Invited is raised. They&apos;re marked
                     &ldquo;over&rdquo; in the RSVP column.
                   </span>
-                  {canEdit && (
+                  {canEditOnline && (
                     <button className="btn-anim" style={{ ...btn, padding: "6px 12px", fontSize: 13 }} disabled={syncingInvited} onClick={syncInvitedToReplies}>
                       {syncingInvited ? <Loader2 size={14} className="spin" /> : <Users2 size={14} />}
                       {syncingInvited ? "Updating…" : "Raise Invited to match"}
@@ -6644,7 +6677,7 @@ export default function Home() {
               )}
               <div style={{ marginTop: 14 }}>
                 <BulkEditBar
-                  enabled={canEdit}
+                  enabled={canEditOnline}
                   count={selectedGuestIds.size}
                   columns={guestBulkColumns}
                   column={bulkGuestColumn}
@@ -6751,7 +6784,7 @@ export default function Home() {
                               );
                               // A view-only role can't manage a party, so for them the
                               // chip is a label, not a (dead) button.
-                              return canEdit ? (
+                              return canEditOnline ? (
                                 <button type="button" className="party-chip btn-anim" style={{ fontSize: 11.5 }} onClick={() => startEditParty(party)}>
                                   {chip}
                                 </button>
@@ -6762,7 +6795,7 @@ export default function Home() {
                               );
                             })()
                           ) : (
-                            canEdit ? (
+                            canEditOnline ? (
                               <button
                                 type="button"
                                 className="btn-anim"
@@ -6929,7 +6962,7 @@ export default function Home() {
                                         <MessageCircle size={12} />
                                       </a>
                                     )}
-                                    {canEdit && (
+                                    {canEditOnline && (
                                       <button
                                         style={{ border: "none", background: "none", color: "var(--color-danger-fg)", cursor: "pointer", fontSize: 11 }}
                                         onClick={() => removeAssignment(a.id)}
@@ -7081,7 +7114,7 @@ export default function Home() {
                     eventId={activeEventId}
                     parent={{ kind: "vendor", id: editingVendorId }}
                     files={attachments.filter((f) => f.vendor_id === editingVendorId)}
-                    canUpload={canEdit}
+                    canUpload={canEditOnline}
                     canDelete={canDelete}
                     onChanged={() => loadMoneyFiles()}
                     context={vendorById[editingVendorId]?.name}
@@ -7200,7 +7233,7 @@ export default function Home() {
                 <SectionHeader icon={Store} title="Vendors" help="Wedding hall, catering, photography and the rest — with what each costs and what's been paid. Link an accommodation vendor to a booking below to carry its “check status” link across. Tick rows to bulk-edit category, platform, total cost or amount paid, or use Actions → Bulk upload to add and update the whole list from a CSV." />
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <SearchInput value={vendorQuery} onChange={setVendorQuery} placeholder="Search vendors, category…" width={230} />
-                  {canEdit && (
+                  {canEditOnline && (
                     <button className="btn-anim" style={btn} onClick={startNewVendor}>
                       <Plus size={14} /> Add vendor
                     </button>
@@ -7214,7 +7247,7 @@ export default function Home() {
                       </button>
                     )}
                     items={[
-                      ...(canEdit
+                      ...(canEditOnline
                         ? [
                             {
                               label: vendorSelectMode ? "Hide select boxes" : "Select rows",
@@ -7229,7 +7262,7 @@ export default function Home() {
                           ]
                         : []),
                       { label: "Export vendors (CSV)", icon: Download, onClick: exportVendorsCSV },
-                      ...(canEdit
+                      ...(canEditOnline
                         ? [{ label: "Bulk upload (CSV)", icon: UploadCloud, onClick: () => setBulkUploadKind("vendors") }]
                         : []),
                     ]}
@@ -7238,7 +7271,7 @@ export default function Home() {
               </div>
               <div style={{ marginTop: 14 }}>
                 <BulkEditBar
-                  enabled={canEdit}
+                  enabled={canEditOnline}
                   count={selectedVendorIds.size}
                   columns={vendorBulkColumns}
                   column={bulkVendorColumn}
@@ -7293,7 +7326,11 @@ export default function Home() {
                       <td className="sticky-col" style={stickyColStyle(vendorSelectMode ? vendorCols.widths.select : 0)} title={v.name}>
                         <span style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
                           <Avatar name={v.name} seed={"vendor:" + v.name} size={24} />
-                          <span className="cell-clip" style={{ fontWeight: 600 }}>{v.name}</span>
+                          {/* Tap for the whole row, payments included (the money
+                              breakdown used to live only in a tooltip). */}
+                          <button type="button" className="guest-name-btn" onClick={() => setVendorDetailId(v.id)} aria-label={`${v.name}: details and actions`}>
+                            <span className="cell-clip" style={{ fontWeight: 600 }}>{v.name}</span>
+                          </button>
                         </span>
                       </td>
                       {vendorCols.show("category") && (
@@ -7391,7 +7428,7 @@ export default function Home() {
                       </td>
                       )}
                       <td style={{ overflow: "visible" }}>
-                        {(canEdit || canDelete(v) || showMoney) && (
+                        {(canEditOnline || canDelete(v) || showMoney) && (
                           <DropdownMenu
                             align="right"
                             trigger={(_open, toggle) => (
@@ -7399,25 +7436,7 @@ export default function Home() {
                                 <MoreVertical size={15} />
                               </button>
                             )}
-                            items={[
-                              ...(canEdit ? [{ label: "Edit vendor", icon: Pencil, onClick: () => startEditVendor(v) }] : []),
-                              ...(showMoney ? [{ label: "Files…", icon: Paperclip, onClick: () => setVendorFilesId(v.id) }] : []),
-                              ...(canDelete(v)
-                                ? [
-                                    {
-                                      label: "Delete vendor",
-                                      icon: Trash2,
-                                      danger: true,
-                                      onClick: () => {
-                                        const linked =
-                                          bookings.filter((b) => b.vendor_id === v.id).length;
-                                        const tail = linked > 0 ? ` ${linked} booking${linked === 1 ? "" : "s"} stay${linked === 1 ? "s" : ""}, just without a vendor.` : "";
-                                        if (window.confirm(`Delete ${v.name}?${tail} You'll have a few seconds to undo it.`)) void deleteRows("vendors", [v.id], "vendors");
-                                      },
-                                    },
-                                  ]
-                                : []),
-                            ]}
+                            items={vendorMenuItems(v)}
                           />
                         )}
                       </td>
@@ -7442,6 +7461,83 @@ export default function Home() {
               </DataTable>
               <Pager page={pagedVendors.page} totalPages={pagedVendors.totalPages} totalItems={pagedVendors.totalItems} pageSize={PAGE_SIZE} onPageChange={pagedVendors.setPage} />
             </div>
+
+            {(() => {
+              const v = vendorDetailId ? vendorById[vendorDetailId] : undefined;
+              if (!v) return null;
+              const vm = vendorMoney[v.id] || { cost: v.total_cost || 0, paid: v.amount_paid || 0, fromCars: 0 };
+              const linkedBookings = bookings.filter((b) => b.vendor_id === v.id);
+              const contact = [v.contact_name, v.contact_phone].filter(Boolean).join(" · ");
+              return (
+                <RecordSheet
+                  open
+                  onClose={() => setVendorDetailId(null)}
+                  title={v.name}
+                  icon={VENDOR_CATEGORY_ICONS[v.category] || Store}
+                  rows={[
+                    { label: "Category", value: VENDOR_CATEGORY_LABELS[v.category] || v.category },
+                    {
+                      label: "Contact",
+                      value: v.contact_phone ? (
+                        <a href={`tel:${v.contact_phone.replace(/[^\d+]/g, "")}`} style={{ color: "var(--color-primary)" }}>
+                          {contact}
+                        </a>
+                      ) : (
+                        contact || "None"
+                      ),
+                    },
+                    ...(v.platform ? [{ label: "Platform", value: v.platform }] : []),
+                    ...(v.booking_link
+                      ? [
+                          {
+                            label: "Booking link",
+                            value: (
+                              <a href={v.booking_link} target="_blank" rel="noreferrer" style={{ color: "var(--color-primary)", overflowWrap: "anywhere" }}>
+                                {v.booking_link}
+                              </a>
+                            ),
+                          },
+                        ]
+                      : []),
+                    ...(showMoney
+                      ? [
+                          {
+                            label: "Money",
+                            value: vm.cost ? (
+                              <>
+                                {formatINR(vm.cost)} total · {formatINR(vm.paid)} paid · {formatINR(Math.max(vm.cost - vm.paid, 0))} left
+                                {vm.fromCars > 0 && (
+                                  <div className="cell-sub">
+                                    The hire cost of its {vm.fromCars} {vm.fromCars === 1 ? "car" : "cars"} on the Transport tab. Enter a total on the
+                                    vendor to use that instead.
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              "No cost yet"
+                            ),
+                          },
+                          { label: "Files", value: `${(vendorFiles[v.id] || []).length}` },
+                        ]
+                      : []),
+                    ...(linkedBookings.length
+                      ? [
+                          {
+                            label: "Bookings",
+                            value: linkedBookings.map((b) => (
+                              <div key={b.id}>
+                                {hotelById[b.hotel_id]?.name || "Hotel"} · {describeNights(dateRangeISO(b.start_date, b.end_date))}
+                              </div>
+                            )),
+                          },
+                        ]
+                      : []),
+                    { label: "Notes", value: v.notes || "—" },
+                  ]}
+                  actions={vendorMenuItems(v)}
+                />
+              );
+            })()}
 
             <Modal
               open={bookingModalOpen}
@@ -7637,7 +7733,7 @@ export default function Home() {
                   eventId={activeEventId}
                   parent={{ kind: "vendor", id: vendorFilesId }}
                   files={attachments.filter((f) => f.vendor_id === vendorFilesId)}
-                  canUpload={canEdit}
+                  canUpload={canEditOnline}
                   canDelete={canDelete}
                   onChanged={() => loadMoneyFiles()}
                   context={vendorById[vendorFilesId].name}
@@ -7702,7 +7798,7 @@ export default function Home() {
               <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <SearchInput value={bookingQuery} onChange={setBookingQuery} placeholder="Search hotel, vendor, date…" width={230} />
-                  {canEdit && (
+                  {canEditOnline && (
                     <button className="btn-anim" style={btn} onClick={startNewBooking}>
                       <Plus size={14} /> Add booking
                     </button>
@@ -7716,7 +7812,7 @@ export default function Home() {
                       </button>
                     )}
                     items={[
-                      ...(canEdit
+                      ...(canEditOnline
                         ? [{ label: bookingSelectMode ? "Hide select boxes" : "Select rows", icon: ListChecks, active: bookingSelectMode, onClick: toggleBookingSelectMode }]
                         : []),
                       { label: "Export bookings (CSV)", icon: Download, onClick: exportBookingsCSV },
@@ -7758,7 +7854,7 @@ export default function Home() {
               )}
               <div style={{ marginTop: 14 }}>
                 <BulkEditBar
-                  enabled={canEdit}
+                  enabled={canEditOnline}
                   count={selectedBookingIds.size}
                   columns={bookingBulkColumns}
                   column={bulkBookingColumn}
@@ -7884,7 +7980,7 @@ export default function Home() {
                             >
                               <AlertCircle size={11} /> vendor needed
                             </span>
-                            {canEdit && (
+                            {canEditOnline && (
                               <button
                                 type="button"
                                 className="btn-anim"
@@ -7930,7 +8026,7 @@ export default function Home() {
                       )}
                       <td>
                         <div style={{ display: "flex", gap: 6 }}>
-                          {canEdit && (
+                          {canEditOnline && (
                             <button
                               type="button"
                               className="btn-anim"
@@ -8017,7 +8113,7 @@ export default function Home() {
                       </td>
                       {hotelCols.show("location") && (
                       <td title={value || undefined}>
-                        {canEdit ? (
+                        {canEditOnline ? (
                           <input
                             style={{ ...input, width: "100%", padding: "5px 8px" }}
                             aria-label={`Location for ${h.name}`}
@@ -8094,8 +8190,8 @@ export default function Home() {
           <TransportTab
             eventId={activeEventId}
             eventName={activeEvent?.name || "wedding"}
-            canEdit={canWriteTransport(role)}
-            canEditEvent={canEdit}
+            canEdit={canWriteTransport(role) && online}
+            canEditEvent={canEditOnline}
             bookingEnabled={cabBookingOn}
             vendors={vendors}
             guests={guests}
@@ -8179,7 +8275,7 @@ export default function Home() {
                   title="Invite messages"
                   help="What the Guests tab sends when you share someone's RSVP link on WhatsApp. Keep as many versions as you like — the active one is the one that goes out."
                 />
-                {canEdit && (
+                {canEditOnline && (
                   <button className="btn-anim" style={btn} onClick={startNewTemplate}>
                     <Plus size={14} /> New message
                   </button>
@@ -8221,12 +8317,12 @@ export default function Home() {
                             </span>
                           )}
                           <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-                            {canEdit && !t.is_active && (
+                            {canEditOnline && !t.is_active && (
                               <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }} onClick={() => activateTemplate(t.id)}>
                                 <CheckCircle2 size={12} /> Make active
                               </button>
                             )}
-                            {canEdit && (
+                            {canEditOnline && (
                               <button type="button" className="btn-anim" style={{ ...btnGhost, padding: "4px 10px", fontSize: 12 }} onClick={() => startEditTemplate(t)}>
                                 <Pencil size={12} /> Edit
                               </button>
@@ -8411,7 +8507,7 @@ export default function Home() {
                 occupantName={occupantName}
                 onOpenRoom={(bookingId, slot, preselect) => openRoom(bookingId, slot, calendarNight, preselect)}
                 needing={needingOnNight(calendarNight)}
-                canEdit={canEdit}
+                canEdit={canEditOnline}
               />
             </div>
           );

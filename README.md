@@ -390,6 +390,12 @@ including what only fit in a tooltip (their RSVP message, stated dates, reminder
 every room), with the same actions as the row's ⋮, as large buttons. On a touch screen, where a
 tooltip never shows, this is how that information is reached.
 
+**So does a vendor's, and a ride's** (`RecordSheet` in `app/components/ui.tsx`; tap the vendor's name, or
+the ride's time). The vendor's shows contact, money in full (including when it comes from its cars),
+files and linked bookings; the ride's the whole status story, including every driver who turned it down
+or handed it back. Each offers the same actions as its row's ⋮ (`vendorMenuItems`, `rideMenuItems`).
+A coordinator's sheets show no money and no actions.
+
 **The Guests tiles fold** into one line (invited, confirmed, awaiting reply, need a bed; the last three
 are still filters) on a phone and on any screen under 820px tall, so the list starts on the first
 screen. *Show all numbers* and *Hide numbers* are remembered per person (`wcd.guests.tiles.<user>`).
@@ -629,7 +635,9 @@ way to tell. For those the honest answer to no network is still the browser's ow
   the outbox writes). If someone else changed it meanwhile, the edit is still applied, and a toast says it
   was saved over theirs.
 - **Still needs the network:** cabs and dispatch, sharing and invitations, deleting, room assignments,
-  vendors, bookings, expenses and file uploads. Those say so rather than pretend.
+  parties, bulk edits and uploads, vendors, bookings, ceremonies, messages, expenses and file uploads.
+  While offline their controls aren't offered (`canEditOnline` in `app/page.tsx`, and Transport's
+  `canEdit`), and the offline banner says what still works.
 - **Signing out clears it.** A deliberate sign-out deletes this device's saved copies, its list of
   weddings and its outbox, after a warning if edits are still waiting to send. A session that simply
   expired keeps them, so the deck still opens without signal.
