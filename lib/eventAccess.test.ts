@@ -31,6 +31,14 @@ describe("area coordinators", () => {
     expect(canSeeArea(null, "stay")).toBe(false);
   });
 
+  it("money is for the owner, admins and editors only (viewers too are kept out, 20261030)", () => {
+    for (const r of ["owner", "admin", "editor"] as EventRole[]) expect(canSeeMoney(r)).toBe(true);
+    for (const r of ["coordinator", "guest_coordinator", "fleet_coordinator", "viewer"] as EventRole[]) {
+      expect(canSeeMoney(r)).toBe(false);
+    }
+    expect(canSeeMoney(null)).toBe(false);
+  });
+
   it("get no general write access and see no money", () => {
     for (const r of ["guest_coordinator", "fleet_coordinator"] as EventRole[]) {
       expect(canWrite(r)).toBe(false);

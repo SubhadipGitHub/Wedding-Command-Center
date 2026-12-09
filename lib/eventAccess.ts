@@ -71,14 +71,13 @@ export function canAdmin(role: EventRole | null | undefined): boolean {
   return role === "owner" || role === "admin";
 }
 
-/** See costs, payments, expenses and the files attached to them. Everyone
-    but the coordinators (all three kinds), whose role is helping run the
-    day, not the budget.
-    The expenses and attachments tables enforce this in RLS
-    (can_see_money, migration 20261011); the cost columns on vendors,
-    bookings and cars are hidden by the deck. */
+/** See costs, payments, expenses and the files attached to them: the owner,
+    admins and editors. Not the coordinators (all three kinds), whose role is
+    helping run the day, and not a viewer (since 20261030).
+    Mirrors can_see_money() in the database, which is the real gate: the money
+    views, and the read policies on expenses, attachments and their files. */
 export function canSeeMoney(role: EventRole | null | undefined): boolean {
-  return role === "owner" || role === "admin" || role === "editor" || role === "viewer";
+  return role === "owner" || role === "admin" || role === "editor";
 }
 
 /** Delete one row. The owner and admins may delete anything; an editor only
@@ -143,7 +142,7 @@ export const ROLE_HELP: Record<EventRole, string> = {
   coordinator: "Sees the whole deck except money — guests, rooms, ceremonies, transport, tasks and vendors' contacts — to help run the day. Can tick off tasks given to them; can't change anything else or see costs.",
   guest_coordinator: "Sees guests, hotels and who's staying where. Nothing else in the deck, can't change anything, and sees no costs.",
   fleet_coordinator: "Adds and edits cars, drivers, shifts and places, and plans rides. Nothing else in the deck, can't delete anything, and sees no costs.",
-  viewer: "Can see everything in this event, and change nothing.",
+  viewer: "Can see everything in this event except money, and change nothing.",
 };
 
 /** The roles someone can be invited as, or moved to. Owner is not one of them. */
