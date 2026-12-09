@@ -20,6 +20,7 @@ export function FieldHelp({ text }: { text: string }) {
     <span style={{ position: "relative", display: "inline-flex", flexShrink: 0 }}>
       <button
         type="button"
+        className="field-help-btn"
         aria-label={text}
         onMouseEnter={() => setShown(true)}
         onMouseLeave={() => setShown(false)}
@@ -169,7 +170,7 @@ export function FormLegend({ text }: { text?: string }) {
   return (
     <p style={{ fontSize: 12, color: "var(--color-text-muted)", margin: "0 0 16px" }}>
       <span style={{ color: "var(--color-danger-fg)", fontWeight: 700 }}>*</span> marks a required field
-      {text ? ` — ${text}` : ". Hover any ? for more on what a field does."}
+      {text ? ` — ${text}` : ". Tap or hover any ? for more on what a field does."}
     </p>
   );
 }

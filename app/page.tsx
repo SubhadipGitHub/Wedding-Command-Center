@@ -178,7 +178,7 @@ import MyDay from "./components/MyDay";
 import NotificationPrefs from "./components/NotificationPrefs";
 import { GettingStarted, RoleWelcome, TabTip, useWhatsNew } from "./components/Onboarding";
 import { useSync } from "./components/useSync";
-import { idbGet, idbSet, isNetworkError } from "../lib/offlineStore";
+import { idbDel, idbGet, idbSet, isNetworkError } from "../lib/offlineStore";
 import { RitualWizard } from "./components/RitualWizard";
 import type { Task } from "../lib/types";
 import { progressByCeremony } from "../lib/tasks";
@@ -1291,6 +1291,14 @@ export default function Home() {
     return () => mq.removeEventListener("change", on);
   }, []);
   const guestTilesOpen = guestTilesPref === "open" || (guestTilesPref === "auto" && !compactScreen);
+  // The "what you can do here" note for a role that can't edit. It sat on every
+  // tab for good, about 90px of a phone each time; now it can be put away, per
+  // event, once read.
+  const [viewOnlyNoteSeen, setViewOnlyNoteSeen] = useStickyState<boolean>(
+    session?.user?.id && activeEventId ? `wcd.viewonly.${session.user.id}.${activeEventId}` : null,
+    false,
+    (v): v is boolean => typeof v === "boolean"
+  );
   const [vendorQuery, setVendorQuery] = useState("");
   const [bookingQuery, setBookingQuery] = useState("");
   const [hotelQuery, setHotelQuery] = useState("");
@@ -1661,6 +1669,17 @@ export default function Home() {
   useEffect(() => {
     if (session && activeEventId) loadAll();
   }, [session, activeEventId]);
+
+  // An action's failure (a refused delete, a bulk edit that hit a constraint)
+  // goes in the banner at the top of the page — which on a phone, deep in a
+  // table, is off-screen, so the tap looked like it did nothing. Said in a
+  // toast as well, where the reader is. Load failures have their own full
+  // ErrorState and aren't repeated here.
+  useEffect(() => {
+    if (loadError && loadStateRef.current === "ready") toast(describeAccessError(loadError, role), "error", { key: "action-error" });
+    // Only when the message itself changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadError]);
 
   // ---- keeping an open deck current ------------------------------------------
   // The deck used to load an event once and then never again: a guest's reply
@@ -2043,9 +2062,31 @@ export default function Home() {
   }
 
   async function signOut() {
+    // Edits made offline that haven't reached the database yet: signing out
+    // would strand them (they only send while this account is signed in here).
+    if (
+      sync.pending > 0 &&
+      !window.confirm(
+        `${sync.pending} change${sync.pending === 1 ? " hasn't" : "s haven't"} been sent yet — they will be once you're back online and signed in. Sign out anyway and lose ${sync.pending === 1 ? "it" : "them"}?`
+      )
+    )
+      return;
+    const uid = session?.user?.id as string | undefined;
+    const eventIds = events.map((e) => e.id);
     signingOutRef.current = true;
     setAuthNotice(null);
     await supabase.auth.signOut();
+    // A deliberate sign-out leaves nothing of the weddings on this device: the
+    // copy kept for opening offline holds every guest's name and number, and
+    // this may be a borrowed phone or the venue's iPad. (An expired session is
+    // not a sign-out and keeps it, so the deck can still open without signal.)
+    if (uid) {
+      await Promise.all([
+        ...eventIds.map((ev) => idbDel(`snapshot:${uid}:${ev}`)),
+        idbDel(`events:${uid}`),
+        idbDel(`outbox:${uid}`),
+      ]).catch(() => {});
+    }
     setLoadState("idle");
     setEvents([]);
     setActiveEventId(null);
@@ -3970,8 +4011,23 @@ export default function Home() {
     else if (table === "vendors") setVendors((l) => l.filter((r) => !gone.has(r.id)));
     else setBookings((l) => l.filter((r) => !gone.has(r.id)));
 
+    // The delete is sent once the Undo window closes — or as soon as the page is
+    // hidden or closed, whichever comes first. Switching to WhatsApp or locking
+    // the phone inside those six seconds used to suspend the timer, so the
+    // delete silently never happened and the rows came back on the next load.
+    let committed = false;
+    const onHide = () => {
+      if (document.visibilityState === "hidden") void commit();
+    };
+    const stopWatching = () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onHide);
+    };
     const commit = async () => {
-      if (undone) return;
+      if (undone || committed) return;
+      committed = true;
+      clearTimeout(timer);
+      stopWatching();
       const { data, error } = await supabase.from(table).delete().in("id", ids).select("id");
       settle();
       if (error) {
@@ -3983,13 +4039,22 @@ export default function Home() {
       await loadAll();
     };
     const timer = setTimeout(commit, 6000);
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onHide);
     toast(ids.length === 1 ? `Deleted 1 ${one}.` : `Deleted ${ids.length} ${noun}.`, "success", {
       duration: 6000,
       action: {
         label: "Undo",
         onClick: () => {
+          // Already sent, because the page was hidden in the meantime: the
+          // toast can outlive that, so say so rather than claim it was kept.
+          if (committed) {
+            toast(ids.length === 1 ? `Too late to undo: the ${one} was deleted when you left the page.` : `Too late to undo: they were deleted when you left the page.`, "warning");
+            return;
+          }
           undone = true;
           clearTimeout(timer);
+          stopWatching();
           settle();
           toast(ids.length === 1 ? `Kept the ${one}.` : `Kept all ${ids.length} ${noun}.`, "info");
           void loadAll();
@@ -4021,8 +4086,8 @@ export default function Home() {
           : " Their own room rows and ride seats go with them.";
     const msg =
       skip > 0
-        ? `Delete ${allowed.length} of the ${chosen.length} selected ${noun}? The other ${skip} were added by someone else, so they stay.${extra} This can't be undone.`
-        : `Delete ${allowed.length} ${noun}?${extra} This can't be undone.`;
+        ? `Delete ${allowed.length} of the ${chosen.length} selected ${noun}? The other ${skip} were added by someone else, so they stay.${extra} You'll have a few seconds to undo it.`
+        : `Delete ${allowed.length} ${noun}?${extra} You'll have a few seconds to undo it.`;
     if (!window.confirm(msg)) return;
     const n = await deleteRows(table, allowed.map((r) => r.id), noun);
     if (n > 0) clear();
@@ -4835,16 +4900,40 @@ export default function Home() {
           </div>
         )}
 
-        {!canEdit && !canWriteTransport(role) && (
+        {!canEdit && !canWriteTransport(role) && !viewOnlyNoteSeen && (
           <div
             className="fade-slide-down"
             style={{ ...card, marginBottom: 16, display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5, color: "var(--color-text-muted)" }}
           >
             <Eye size={16} style={{ marginTop: 1, flexShrink: 0 }} />
-            <span>
-              You have view-only access to <strong>{activeEvent?.name}</strong>. Ask an admin on the Sharing tab to give
-              you edit access if you need to change something.
+            <span style={{ flex: 1, minWidth: 0 }}>
+              {/* Said per role: a coordinator can tick off their own tasks, and
+                  a guests & rooms coordinator has no Sharing tab to look in. */}
+              {role === "coordinator" ? (
+                <>
+                  You can see everything in <strong>{activeEvent?.name}</strong> except money, and tick off tasks given to
+                  you. Ask the owner or an admin if something needs changing.
+                </>
+              ) : role === "guest_coordinator" ? (
+                <>
+                  You can see the guests, hotels and who&apos;s staying where in <strong>{activeEvent?.name}</strong>. Ask
+                  the owner or an admin if something needs changing.
+                </>
+              ) : (
+                <>
+                  You have view-only access to <strong>{activeEvent?.name}</strong>. Ask an admin on the Sharing tab to
+                  give you edit access if you need to change something.
+                </>
+              )}
             </span>
+            <button
+              type="button"
+              className="btn-anim"
+              onClick={() => setViewOnlyNoteSeen(true)}
+              style={{ ...btnGhost, padding: "4px 10px", fontSize: 12.5, flexShrink: 0 }}
+            >
+              Got it
+            </button>
           </div>
         )}
 
@@ -7290,7 +7379,7 @@ export default function Home() {
                                         const linked =
                                           bookings.filter((b) => b.vendor_id === v.id).length;
                                         const tail = linked > 0 ? ` ${linked} booking${linked === 1 ? "" : "s"} stay${linked === 1 ? "s" : ""}, just without a vendor.` : "";
-                                        if (window.confirm(`Delete ${v.name}?${tail} This can't be undone.`)) void deleteRows("vendors", [v.id], "vendors");
+                                        if (window.confirm(`Delete ${v.name}?${tail} You'll have a few seconds to undo it.`)) void deleteRows("vendors", [v.id], "vendors");
                                       },
                                     },
                                   ]
@@ -7843,7 +7932,7 @@ export default function Home() {
                                 const held = assignments.filter((a) => a.room_booking_id === b.id).length;
                                 const what = `the booking at ${hotel?.name || "this hotel"} (${b.start_date} to ${b.end_date})`;
                                 const tail = held > 0 ? ` Its ${held} room assignment${held === 1 ? "" : "s"} go${held === 1 ? "es" : ""} with it, and those people need a bed again.` : "";
-                                if (window.confirm(`Delete ${what}?${tail} This can't be undone.`)) void deleteRows("room_bookings", [b.id], "bookings");
+                                if (window.confirm(`Delete ${what}?${tail} You'll have a few seconds to undo it.`)) void deleteRows("room_bookings", [b.id], "bookings");
                               }}
                               title="Delete booking"
                               aria-label={`Delete the booking at ${hotel?.name || "this hotel"}`}

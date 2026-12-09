@@ -398,10 +398,21 @@ export default function TransportTab({
     setPositions((prev) => ({ ...prev, ...map }));
   }, [eventId]);
 
+  // Every 20s while the tab is on screen; nothing while it is hidden (a phone
+  // in a pocket was polling all day), and at once when it comes back.
   useEffect(() => {
     loadAll();
-    const t = setInterval(loadAll, 20000);
-    return () => clearInterval(t);
+    const t = setInterval(() => {
+      if (!document.hidden) loadAll();
+    }, 20000);
+    const onBack = () => {
+      if (!document.hidden) loadAll();
+    };
+    document.addEventListener("visibilitychange", onBack);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onBack);
+    };
   }, [loadAll]);
 
   useEffect(() => {
@@ -474,8 +485,13 @@ export default function TransportTab({
   // free for, and anything now inside its 90-minute window, gets another pass.
   useEffect(() => {
     if (!canEdit) return; // a viewer can't dispatch, and the RPC would refuse
+    // Skipped while hidden: the server's own sweep (pg_cron, every minute since
+    // 20261029) retries queued requests regardless. A failure here is only
+    // logged — it repeats every minute, and the manual Re-run says so aloud.
     async function run() {
-      await supabase.rpc("redispatch_due_rides", { p_event: eventId });
+      if (document.hidden) return;
+      const { error: e } = await supabase.rpc("redispatch_due_rides", { p_event: eventId });
+      if (e) console.warn("redispatch_due_rides failed:", e.message);
       loadAll();
     }
     run();
@@ -2125,10 +2141,12 @@ export default function TransportTab({
                                 label: "Re-run auto-dispatch",
                                 icon: RefreshCw,
                                 onClick: async () => {
-                                  await supabase.rpc("dispatch_ride_for_event", {
+                                  const { error: e } = await supabase.rpc("dispatch_ride_for_event", {
                                     p_event: eventId,
                                     p_ride_id: r.ride_id,
                                   });
+                                  // Used to fail without a word.
+                                  if (e) setError(describeError(e));
                                   loadAll();
                                 },
                               }

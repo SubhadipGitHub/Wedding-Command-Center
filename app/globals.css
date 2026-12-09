@@ -2952,6 +2952,21 @@ body.is-col-resizing {
 .room-occupant-x:hover {
   background: var(--color-danger-bg);
 }
+/* On a phone the night's label, its count and "Supported" fill the line, and
+   the occupants were squeezed into what was left: each chip wrapped onto
+   three lines and ran past the card. They get a line of their own instead. */
+.room-night-occupants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 480px) {
+  .room-night-occupants {
+    flex-basis: 100%;
+  }
+}
 .room-occupant-row {
   display: flex;
   align-items: center;
@@ -7814,6 +7829,42 @@ body.is-col-resizing {
   .deck-scope .rail-item,
   .deck-scope .kpi-chip {
     min-height: 44px;
+  }
+  /* Width too: an icon-only button (a row's ⋮, a pager arrow, a dismiss ×)
+     was 40px tall but under 30px wide. */
+  .deck-scope .app-main button.btn-anim,
+  .deck-scope .modal-panel button.btn-anim {
+    min-width: 40px;
+  }
+  /* Menu rows were about 31px, with Delete directly under the next action. */
+  .dropdown-item {
+    min-height: 44px;
+  }
+  .deck-scope .section-header-info,
+  .deck-scope .kpi-group-info {
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .deck-scope .checkbox-input,
+  .auth-panel input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+  }
+  .theme-toggle-btn {
+    width: 36px;
+    height: 34px;
+  }
+  .field-help-btn {
+    min-width: 32px;
+    min-height: 32px;
+    justify-content: center;
+  }
+  .search-clear-btn {
+    width: 36px;
+    height: 36px;
+    right: 2px !important;
+    justify-content: center;
+    align-items: center;
   }
 }
 

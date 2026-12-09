@@ -140,7 +140,7 @@ export const ROLE_HELP: Record<EventRole, string> = {
   owner: "Everything, plus renaming or deleting this event and handing it to someone else.",
   admin: "Everything in the deck, and can invite people and change what they're allowed to do.",
   editor: "Can add, edit and delete guests, vendors, rooms and ceremonies. Can't manage people.",
-  coordinator: "Sees guests, rooms, ceremonies and transport to help coordinate. Can't change anything or see costs.",
+  coordinator: "Sees the whole deck except money — guests, rooms, ceremonies, transport, tasks and vendors' contacts — to help run the day. Can tick off tasks given to them; can't change anything else or see costs.",
   guest_coordinator: "Sees guests, hotels and who's staying where. Nothing else in the deck, can't change anything, and sees no costs.",
   fleet_coordinator: "Adds and edits cars, drivers, shifts and places, and plans rides. Nothing else in the deck, can't delete anything, and sees no costs.",
   viewer: "Can see everything in this event, and change nothing.",
