@@ -67,7 +67,7 @@ export function ExpensesPanel({
   canEdit: boolean;
   canDelete: (row: { created_by?: string | null }) => boolean;
   userId: string | null;
-  onChanged: () => Promise<void>;
+  onChanged: () => Promise<void | boolean>;
   onToast: (msg: string) => void;
   describeError: (err: any) => string;
 }) {

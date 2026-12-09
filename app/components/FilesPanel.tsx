@@ -42,7 +42,7 @@ export function FilesPanel({
   expenses: Expense[];
   userId: string | null;
   canDelete: (a: Attachment) => boolean;
-  onChanged: () => Promise<void>;
+  onChanged: () => Promise<void | boolean>;
   onToast: (msg: string) => void;
   onOpenVendor?: (vendorId: string) => void;
 }) {
