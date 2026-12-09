@@ -552,6 +552,25 @@ for the deck, and a route handler per token for the other two (Next's manifest f
 root-only, and these have to carry a token). Every driver's link and every guest's link therefore
 installs as its own app that opens where it should.
 
+### Staying current while it is open
+
+The deck loads an event when it opens, and then reloads it quietly — the tab stays as it is, with no
+skeleton and no lost scroll — so a deck left open on a laptop or a phone doesn't drift from what the
+rest of the family is doing:
+
+- when it comes back into view (another app, another tab, a phone unlocked), if what it shows is over
+  30 seconds old;
+- every 3 minutes while it is on screen;
+- as soon as the bell's RSVP poll (`useDeckAlerts`, every 2 minutes) sees a reply change;
+- from the **Refresh** button beside the bell, which says when it last updated. It is also the only
+  reload an installed iPhone app has.
+
+It doesn't reload while offline, while edits wait in the outbox (a reload would hide them until they
+sync), or while the first load or an event switch is under way. Each load is numbered, and only the
+newest lands, so a refresh that started before a save or an event switch can't overwrite it. Rows
+deleted but still inside their six-second Undo window stay out of a refresh. A refresh that fails
+changes nothing on screen. Saves still do a full reload, as before.
+
 ### Working without signal (the deck only)
 
 Hotel basements and venue dead zones are where wedding work happens, so the **family's deck** now works
@@ -1302,6 +1321,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261026_no_double_booking.sql` | 2026-12-05 |
 | `20261027_fleet_coordinator_writes.sql` | 2026-12-07 |
 | `20261028_edit_rides.sql` | 2026-12-07 |
+| `20261029_transport_sweep_every_minute.sql` | not yet applied |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
@@ -2028,13 +2048,13 @@ the record still shows how long it waited.
 
 **Cron is a bonus, never the only heartbeat.** The migration creates `pg_cron` and schedules the sweep
 every 15 minutes *if the extension can be had* — on the live project it could, and
-`wcd-expire-stale-rides` runs — inside its own exception block so a project whose role cannot create
+`wcd-expire-stale-rides` runs, every minute since 20261029 — inside its own exception block so a project whose role cannot create
 extensions still applies the file (it says so with a `NOTICE`). Either way the sweep also runs from
 three paths that are already polled:
 
 | Path | Cadence | Expires | Re-dispatches |
 | --- | --- | --- | --- |
-| `transport_housekeeping` (pg_cron) | every 15 min, where available | everything | everything, 20 at a time |
+| `transport_housekeeping` (pg_cron) | every minute (every 15 min before 20261029), where available | everything | queued requests, 20 at a time |
 | `redispatch_due_rides` | every 60s while Transport is open | the family's own wedding | that wedding |
 | `transport_booking_window` | every 120s while any invitation is open | that guest's wedding | **that guest's own rides only** |
 | `rsvp_ride_request` | every booking | that guest's wedding | the new ride |

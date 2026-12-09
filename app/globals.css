@@ -1344,6 +1344,29 @@ table {
   width: 36px;
   height: 36px;
 }
+/* Refresh, beside the bell and shaped like it. */
+.topbar-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.topbar-refresh:hover:not(:disabled) {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+.topbar-refresh:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
 .topbar-account {
   display: inline-flex;
   align-items: center;
@@ -1576,6 +1599,7 @@ table {
     gap: 6px;
   }
   .topbar-search,
+  .topbar-refresh,
   .app-topbar .notice-bell {
     width: 40px;
     height: 40px;

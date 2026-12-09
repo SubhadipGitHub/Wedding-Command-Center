@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../../lib/supabaseClient";
 import { formatRideTime } from "../../lib/transport";
 import { dueState, isMine, isOpen } from "../../lib/tasks";
@@ -91,6 +91,11 @@ export type DeckAlerts = {
       table could not be read at all (no transport migrations, or no access).
       An empty array means transport is there and nothing is booked. */
   rides: AlertRide[] | null;
+  /** A fingerprint of every guest's reply as of the last RSVP poll, or null
+      before the first. It changes when anyone replies, changes their reply,
+      or is added or removed — the page reloads the guest list when it does,
+      so the bell and the list never disagree for long. */
+  guestsSig: string | null;
 };
 
 export function useDeckAlerts({
@@ -335,5 +340,16 @@ export function useDeckAlerts({
     onNotice: push,
   });
 
-  return { rides };
+  const guestsSig = useMemo(
+    () =>
+      guests
+        ? guests
+            .map((g) => `${g.id}:${g.rsvp_status ?? ""}:${g.rsvp_submitted_at ?? ""}:${g.rsvp_attending_count ?? ""}`)
+            .sort()
+            .join("|")
+        : null,
+    [guests]
+  );
+
+  return { rides, guestsSig };
 }
