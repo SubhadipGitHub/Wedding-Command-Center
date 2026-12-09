@@ -3,7 +3,7 @@
 // The building blocks every add/edit dialog in the deck is made from. Moved
 // out of app/page.tsx when the dialogs started moving into their own files.
 
-import React, { useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { HelpCircle } from "lucide-react";
 
 // ---- modal form building blocks ----
@@ -16,9 +16,22 @@ import { HelpCircle } from "lucide-react";
 // too slow to appear and never shows on touch.
 export function FieldHelp({ text }: { text: string }) {
   const [shown, setShown] = useState(false);
+  // Kept on screen: a ? near the right edge (the second column of a form, or
+  // any field on a phone) used to open its 230px note off the edge.
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const [place, setPlace] = useState<{ left: number; width: number }>({ left: -8, width: 230 });
+  useLayoutEffect(() => {
+    if (!shown || !btnRef.current) return;
+    const r = btnRef.current.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    const width = Math.min(230, vw - 16);
+    const left = Math.max(8 - r.left, Math.min(-8, vw - 8 - width - r.left));
+    setPlace({ left, width });
+  }, [shown]);
   return (
     <span style={{ position: "relative", display: "inline-flex", flexShrink: 0 }}>
       <button
+        ref={btnRef}
         type="button"
         className="field-help-btn"
         aria-label={text}
@@ -48,9 +61,9 @@ export function FieldHelp({ text }: { text: string }) {
           style={{
             position: "absolute",
             top: "calc(100% + 6px)",
-            left: -8,
+            left: place.left,
             zIndex: 10,
-            width: 230,
+            width: place.width,
             padding: "8px 10px",
             borderRadius: "var(--radius-sm)",
             background: "var(--color-text)",

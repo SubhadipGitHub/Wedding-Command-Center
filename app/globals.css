@@ -1302,6 +1302,15 @@ table {
     display: none;
   }
 }
+/* A tablet in portrait: five chips don't fit beside the search and the bell,
+   and the last ones (Balance due) faded off with no way to reach them on
+   touch but a swipe on a strip with no scrollbar. "Invited" goes first: it
+   changes least, and Attending and Awaiting reply say more on the day. */
+@media (max-width: 1023px) {
+  .kpi-chip--invited {
+    display: none;
+  }
+}
 .topbar-actions {
   display: flex;
   align-items: center;
@@ -7648,6 +7657,20 @@ body.is-col-resizing {
 @media (max-width: 640px) {
   .app-shell {
     --sticky-offset: calc(58px + env(safe-area-inset-top));
+  }
+}
+/* A phone on its side (or any very short window): a sticky top bar of ~70px
+   left about 300px for the page. Here it scrolls away with the page instead,
+   and nothing has to clear it. The phone layout below 640px wide keeps its
+   sticky bar — it carries the event switcher and the search. */
+@media (min-width: 641px) and (max-height: 500px) {
+  .app-topbar {
+    position: static;
+    padding-top: 8px;
+    padding-bottom: 6px;
+  }
+  .app-shell {
+    --sticky-offset: 0px;
   }
 }
 

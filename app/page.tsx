@@ -1021,8 +1021,9 @@ const HOTEL_COLUMNS: ColumnSpec[] = [
   { key: "contact", label: "Contact", width: 200 },
   { key: "actions", label: "Save", width: 92, min: 92, resizable: false },
 ];
+// The select box is added only in select mode, as on Guests and Bookings (see
+// vendorColumns below); it used to be on every row, view-only roles included.
 const VENDOR_COLUMNS: ColumnSpec[] = [
-  SELECT_COL,
   { key: "name", label: "Name", width: 200, min: 120, hideable: false },
   { key: "category", label: "Category", width: 130 },
   { key: "platform", label: "Platform", width: 110 },
@@ -1180,7 +1181,7 @@ export default function Home() {
   >(
     "tab",
     session?.user?.id ? `wcd.tab.${session.user.id}` : null,
-    "rooms",
+    "overview",
     oneOf("overview", "tasks", "calendar", "rooms", "events", "invitation", "messages", "guests", "vendors", "transport", "sharing", "profile", "help")
   );
 
@@ -1216,6 +1217,12 @@ export default function Home() {
   );
   const [moreOpen, setMoreOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // The shortcut as this keyboard spells it: ⌘K on Apple devices, Ctrl K
+  // elsewhere (the hint used to say ⌘K on Windows too).
+  const [shortcutLabel, setShortcutLabel] = useState("Ctrl K");
+  useEffect(() => {
+    if (/Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)) setShortcutLabel("⌘K");
+  }, []);
   useEffect(() => {
     setMoreOpen(false);
   }, [tab]);
@@ -1465,7 +1472,9 @@ export default function Home() {
   // pagedGuests is declared with the tile filter it pages over, further down.
   const pagedBookings = usePagedList(filteredBookings, PAGE_SIZE);
   const pagedVendors = usePagedList(focusedVendors, PAGE_SIZE);
-  const vendorCols = useColumnWidths("vendors", VENDOR_COLUMNS, { userId, forced: moneyCols });
+  const [vendorSelectMode, setVendorSelectMode] = useState(false);
+  const vendorColumns = useMemo(() => (vendorSelectMode ? [SELECT_COL, ...VENDOR_COLUMNS] : VENDOR_COLUMNS), [vendorSelectMode]);
+  const vendorCols = useColumnWidths("vendors", vendorColumns, { userId, forced: moneyCols });
   const hotelCols = useColumnWidths("hotels", HOTEL_COLUMNS, { userId });
 
   // select-mode toggles (Actions menu) — checkboxes/bulk-edit bar only show once armed
@@ -4452,7 +4461,8 @@ export default function Home() {
           setLoadState("idle");
           // An area coordinator lands on their own first tab, rather than on
           // Rooms and then being redirected.
-          setTab((tabsFor(events.find((e) => e.id === id)?.role)?.[0] ?? "rooms") as TabKey);
+          // Overview first: "Your day" is what someone opening a wedding needs.
+          setTab((tabsFor(events.find((e) => e.id === id)?.role)?.[0] ?? "overview") as TabKey);
         }}
         onCreated={async (id) => {
           await refreshEvents();
@@ -4687,7 +4697,7 @@ export default function Home() {
                 <button
                   key={k.key}
                   type="button"
-                  className={"kpi-chip" + (tab === k.tab ? " is-here" : "")}
+                  className={`kpi-chip kpi-chip--${k.key}` + (tab === k.tab ? " is-here" : "")}
                   onClick={() => {
                     // "Balance due" lands on the list of what's still owed.
                     if (k.key === "due") {
@@ -4711,7 +4721,7 @@ export default function Home() {
             <button type="button" className="topbar-search btn-anim" onClick={() => setPaletteOpen(true)} aria-label="Jump to a tab, a guest or a vendor">
               <Search size={15} aria-hidden="true" />
               <span className="topbar-search-text" aria-hidden="true">Jump to…</span>
-              <kbd className="topbar-kbd" aria-hidden="true">⌘K</kbd>
+              <kbd className="topbar-kbd" aria-hidden="true">{shortcutLabel}</kbd>
             </button>
             {(!online || sync.pending > 0 || sync.syncing || offlineAt) && (
               <button
@@ -5572,7 +5582,7 @@ export default function Home() {
                             {children.length ? ` · ${children.length} inside` : " · nothing inside it yet"}
                           </span>
                           {parent.event_date && (
-                            <span style={{ fontSize: 12, color: "var(--color-text-muted)" }}>{parent.event_date}</span>
+                            <span style={{ fontSize: 12, color: "var(--color-text-muted)" }}>{weekdayNight(parent.event_date)}</span>
                           )}
                           <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
                             {canEdit && (
@@ -5671,7 +5681,7 @@ export default function Home() {
                                     })()}
                                   </td>
                                   {eventCols.show("date") && (
-                                  <td>{ev.event_date || "—"}</td>
+                                  <td>{ev.event_date ? weekdayNight(ev.event_date) : "—"}</td>
                                   )}
                                   {eventCols.show("time") && (
                                   <td>
@@ -6727,8 +6737,8 @@ export default function Home() {
                             (() => {
                               const size = partyHeadcount(party.id);
                               const placed = partyPlaced(party.id);
-                              return (
-                                <button type="button" className="party-chip btn-anim" style={{ fontSize: 11.5 }} onClick={() => canEdit && startEditParty(party)}>
+                              const chip = (
+                                <>
                                   <Users2 size={11} /> {party.name}
                                   <span style={{ color: "var(--color-text-faint)" }}>· {size}</span>
                                   {placed > 0 && placed < size && (
@@ -6736,10 +6746,19 @@ export default function Home() {
                                       {placed}/{size}
                                     </span>
                                   )}
-                                  {size > 0 && placed >= size && (
-                                    <CheckCircle2 size={11} color="var(--color-success-fg)" />
-                                  )}
+                                  {size > 0 && placed >= size && <CheckCircle2 size={11} color="var(--color-success-fg)" />}
+                                </>
+                              );
+                              // A view-only role can't manage a party, so for them the
+                              // chip is a label, not a (dead) button.
+                              return canEdit ? (
+                                <button type="button" className="party-chip btn-anim" style={{ fontSize: 11.5 }} onClick={() => startEditParty(party)}>
+                                  {chip}
                                 </button>
+                              ) : (
+                                <span className="party-chip" style={{ fontSize: 11.5, cursor: "default" }}>
+                                  {chip}
+                                </span>
                               );
                             })()
                           ) : (
@@ -6870,9 +6889,7 @@ export default function Home() {
                         <td>
                           {needed.length === 0
                             ? "—"
-                            : needed.length === 1
-                            ? needed[0]
-                            : `${needed[0]} → ${needed[needed.length - 1]} (${needed.length} nights)`}
+                            : `${describeNights(needed)}${needed.length > 1 ? ` (${needed.length} nights)` : ""}`}
                         </td>
                         )}
                         {guestCols.show("room") && (
@@ -7197,6 +7214,20 @@ export default function Home() {
                       </button>
                     )}
                     items={[
+                      ...(canEdit
+                        ? [
+                            {
+                              label: vendorSelectMode ? "Hide select boxes" : "Select rows",
+                              icon: ListChecks,
+                              active: vendorSelectMode,
+                              onClick: () =>
+                                setVendorSelectMode((prev) => {
+                                  if (prev) setSelectedVendorIds(new Set());
+                                  return !prev;
+                                }),
+                            },
+                          ]
+                        : []),
                       { label: "Export vendors (CSV)", icon: Download, onClick: exportVendorsCSV },
                       ...(canEdit
                         ? [{ label: "Bulk upload (CSV)", icon: UploadCloud, onClick: () => setBulkUploadKind("vendors") }]
@@ -7225,9 +7256,9 @@ export default function Home() {
               </div>
               <DataTable
                 label="Vendor list"
-                columns={VENDOR_COLUMNS}
+                columns={vendorColumns}
                 cols={vendorCols}
-                pinned={{ select: 0, name: vendorCols.widths.select }}
+                pinned={vendorSelectMode ? { select: 0, name: vendorCols.widths.select } : { name: 0 }}
                 special={{
                   select: (
                     <input
@@ -7248,16 +7279,18 @@ export default function Home() {
                   const vStatus = derivePaymentStatus(vm.cost || null, vm.paid);
                   return (
                     <tr key={v.id} className="table-row">
-                      <td className="sticky-col cell-check" style={stickyColStyle(0)}>
-                        <input
-                          className="checkbox-input"
-                          type="checkbox"
-                          aria-label={`Select ${v.name}`}
-                          checked={selectedVendorIds.has(v.id)}
-                          onChange={() => toggleVendorSelect(v.id)}
-                        />
-                      </td>
-                      <td className="sticky-col" style={stickyColStyle(vendorCols.widths.select)} title={v.name}>
+                      {vendorSelectMode && (
+                        <td className="sticky-col cell-check" style={stickyColStyle(0)}>
+                          <input
+                            className="checkbox-input"
+                            type="checkbox"
+                            aria-label={`Select ${v.name}`}
+                            checked={selectedVendorIds.has(v.id)}
+                            onChange={() => toggleVendorSelect(v.id)}
+                          />
+                        </td>
+                      )}
+                      <td className="sticky-col" style={stickyColStyle(vendorSelectMode ? vendorCols.widths.select : 0)} title={v.name}>
                         <span style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
                           <Avatar name={v.name} seed={"vendor:" + v.name} size={24} />
                           <span className="cell-clip" style={{ fontWeight: 600 }}>{v.name}</span>
@@ -8250,8 +8283,9 @@ export default function Home() {
                 <div style={{ fontSize: 13, color: "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 6, marginTop: 4, wordBreak: "break-all" }}>
                   <Mail size={13} /> {accountEmail}
                 </div>
-                <div style={{ fontSize: 12.5, color: canEdit ? "var(--color-success-fg)" : "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
-                  {canEdit ? <BadgeCheck size={14} /> : <Eye size={14} />}
+                {/* A fleet coordinator writes transport, so isn't shown as view-only. */}
+                <div style={{ fontSize: 12.5, color: canWriteTransport(role) ? "var(--color-success-fg)" : "var(--color-text-muted)", display: "flex", alignItems: "center", gap: 6, marginTop: 6 }}>
+                  {canWriteTransport(role) ? <BadgeCheck size={14} /> : <Eye size={14} />}
                   {role ? ROLE_LABELS[role] : "Signed in"} on {activeEvent?.name}
                 </div>
               </div>
@@ -8436,7 +8470,8 @@ export default function Home() {
             eventId={activeEventId}
             eventName={activeEvent?.name || "this wedding"}
             tips={[
-              { label: "My tasks", run: () => setTab("tasks") },
+              // A viewer can never be given a task.
+              ...(role === "viewer" ? [] : [{ label: "My tasks", run: () => setTab("tasks") }]),
               ...(role === "coordinator" || role === "viewer" ? [{ label: "Who's staying where", run: () => setTab("rooms") }] : []),
               { label: "The guest list", run: () => setTab("guests") },
             ]}

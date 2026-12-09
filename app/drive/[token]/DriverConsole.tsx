@@ -1057,7 +1057,9 @@ export default function DriverConsole({ token }: { token: string }) {
   if (!session && (linkState === "retired" || linkState === "off")) {
     return (
       <div style={shell}>
-        <div style={{ ...card, textAlign: "center" }}>
+        {/* Sized to its words: in the stretching flex row it ran the full
+            height of the screen with nothing under the text. */}
+        <div style={{ ...card, textAlign: "center", alignSelf: "flex-start" }}>
           <ShieldAlert size={26} style={{ color: "var(--color-danger-fg)" }} />
           <h1 style={{ fontFamily: "var(--font-heading)", fontSize: 22, margin: "10px 0 8px" }}>
             {linkState === "off" ? "You're off duty" : "This link no longer works"}
@@ -1066,8 +1068,8 @@ export default function DriverConsole({ token }: { token: string }) {
             {linkState === "off"
               ? `The family has taken you off duty for now${link?.driver_name ? `, ${link.driver_name}` : ""}.
                  They can put you back on and this page starts working again — nothing needs reinstalling.`
-              : `The family has issued a new link since this one was sent. Ask them to send you the
-                 current one on WhatsApp, then open that instead.`}
+              : `It may have been replaced with a new one, or not copied in full. Ask the family to send you
+                 the current link on WhatsApp, then open that instead.`}
           </p>
         </div>
       </div>

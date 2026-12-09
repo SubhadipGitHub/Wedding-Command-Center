@@ -310,7 +310,7 @@ the tab that counts it. They are whole-wedding numbers (`guestTotalsAll`), so a 
 Guests tab never shrinks them. After the chips come **Jump to…**, the bell and the account. On a phone the
 chips give way to the event switcher.
 
-**Jump to… (⌘K / Ctrl+K).** `app/components/CommandPalette.tsx` lists every tab, guest and vendor. Picking
+**Jump to… (⌘K / Ctrl+K).** The hint in the top bar says ⌘K on Apple devices and Ctrl K elsewhere. `app/components/CommandPalette.tsx` lists every tab, guest and vendor. Picking
 a guest clears the Guests tab's ceremony scope and focus filter, which could hide them, then searches for
 them by name. It only moves you, never changes anything, so it needs no permission check of its own.
 
@@ -477,7 +477,7 @@ which key:
 
 | Surface | What | Key |
 | --- | --- | --- |
-| Deck | the sidebar tab | `wcd.tab.<account id>` |
+| Deck | the sidebar tab (the Overview on a first visit, and on opening a wedding from the picker) | `wcd.tab.<account id>` |
 | Deck | Rooms: floor-plan map vs. list (the night filter is not remembered) | `wcd.rooms.view.<account id>` |
 | Deck | Transport: live / rides / drivers / fleet / shifts / places | `wcd.transport.sub.<event id>` |
 | Invitation | Your details vs. Travel & cab | `wcd.rsvp.pane.<rsvp token>` |
