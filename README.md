@@ -923,6 +923,8 @@ It's worked out live (`lib/recap.ts`) until an owner or admin saves it. From the
 
 Writes on both tabs go straight to the database. Their controls are hidden offline rather than queued.
 
+The catering triggers that keep a meal's ceremony and caterer, and a dish's or rate's meal, inside one wedding stay out of the way for a signed-in caller who can't write to that wedding (migration 20261101). Postgres runs those triggers before RLS on an insert, so their specific errors would otherwise tell a non-member whether a ceremony slug exists in a wedding whose id they knew. RLS now refuses that row the same way whatever it points at. `tasks_check_refs` keeps its checks for everyone, because it also records who finished a task, and coordinators tick tasks off without write access.
+
 ## Bulk upload (CSV)
 
 Both long lists can be filled from a spreadsheet: **Guests → Actions → Bulk upload (CSV)** and the same
@@ -1388,6 +1390,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261029_transport_sweep_every_minute.sql` | 2026-12-09 |
 | `20261030_viewer_sees_no_money.sql` | 2026-12-10 |
 | `20261031_catering_and_recap.sql` | 2026-12-22 |
+| `20261101_catering_refs_after_access.sql` | not applied yet |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 
