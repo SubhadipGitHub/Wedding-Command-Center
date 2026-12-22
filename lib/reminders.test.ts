@@ -57,7 +57,7 @@ describe("reminderMessage", () => {
   const link = "https://example.com/rsvp/abc";
 
   it("names the guest, puts the link on its own line, and keeps no as a fine answer", () => {
-    const msg = reminderMessage({ name: " Rina ", link, dateLine: "10–13 December 2026 · Kolkata", replyBy: "2026-11-15", signOff: "Subhadip & Sneha" });
+    const msg = reminderMessage({ name: " Rina ", link, dateLine: "10–13 December 2026 · Kolkata", replyBy: "2026-11-15", signOff: "Aarav & Meera" });
     const lines = msg.split("\n");
     expect(lines[0]).toBe("Hi Rina, a gentle reminder from us — we know how busy things get. 🙏");
     expect(lines[2]).toBe(
@@ -65,7 +65,7 @@ describe("reminderMessage", () => {
     );
     expect(lines[3]).toBe(link);
     expect(msg).toMatch(/Yes or no, either answer helps us plan\./);
-    expect(lines[lines.length - 1]).toBe("— Subhadip & Sneha");
+    expect(lines[lines.length - 1]).toBe("— Aarav & Meera");
   });
 
   it("reads cleanly with every optional part missing", () => {
@@ -76,7 +76,7 @@ describe("reminderMessage", () => {
   });
 
   it("stays within a WhatsApp-friendly length", () => {
-    const words = reminderMessage({ name: "Rina", link, dateLine: "10–13 December 2026 · Kolkata", replyBy: "2026-11-15", signOff: "Subhadip & Sneha" })
+    const words = reminderMessage({ name: "Rina", link, dateLine: "10–13 December 2026 · Kolkata", replyBy: "2026-11-15", signOff: "Aarav & Meera" })
       .split(/\s+/)
       .filter(Boolean).length;
     expect(words).toBeLessThanOrEqual(60);

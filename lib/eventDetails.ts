@@ -133,7 +133,7 @@ export function formatEventTime(start: string | null | undefined, end: string | 
 /**
  * Where "Map:" points. A pasted map link wins; otherwise a Google Maps search
  * for the address, prefixed with the venue's name so a hall in a busy street
- * resolves to the hall. A venue name alone isn't searched — "Dutta Bari" on
+ * resolves to the hall. A venue name alone isn't searched — "Sen Bari" on
  * its own could land the guest anywhere.
  */
 export function eventMapLink(ev: Pick<TimelineEvent, "venue_name" | "venue_address" | "venue_map_url">): string | null {
@@ -310,7 +310,7 @@ function withStayPlaceholder(message: string): string {
 export function eventDetailsMessage(opts: {
   name: string;
   events: EventDetailsFields[];
-  /** "Subhadip & Sneha". */
+  /** "Aarav & Meera". */
   signOff?: string | null;
   template?: DetailsTemplate | null;
   /** Where they're staying (guestStays); none or empty leaves the section out. */

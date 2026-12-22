@@ -13,7 +13,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { token } = await params;
   return {
-    title: "Driver — Dutta Wedding transport",
+    title: "Driver — wedding transport",
     description: "Trip sheet and live tracking for wedding drivers.",
     robots: { index: false, follow: false },
     manifest: `/drive/${encodeURIComponent(token)}/manifest`,

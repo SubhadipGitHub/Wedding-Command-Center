@@ -100,7 +100,7 @@ export function reminderMessage(opts: {
   dateLine?: string | null;
   /** `YYYY-MM-DD`. */
   replyBy?: string | null;
-  /** "Subhadip & Sneha". */
+  /** "Aarav & Meera". */
   signOff?: string | null;
 }): string {
   const occasion = opts.dateLine?.trim() ? `the wedding (${opts.dateLine.trim()})` : "the wedding";

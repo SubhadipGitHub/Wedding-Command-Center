@@ -56,12 +56,12 @@ describe("eventMapLink", () => {
     );
   });
   it("searches the venue name and address when there's no link", () => {
-    expect(eventMapLink({ venue_name: "Dutta Bari", venue_address: "12 Lake Road, Kolkata", venue_map_url: null })).toBe(
-      "https://www.google.com/maps/search/?api=1&query=Dutta%20Bari%2C%2012%20Lake%20Road%2C%20Kolkata"
+    expect(eventMapLink({ venue_name: "Sen Bari", venue_address: "12 Lake Road, Kolkata", venue_map_url: null })).toBe(
+      "https://www.google.com/maps/search/?api=1&query=Sen%20Bari%2C%2012%20Lake%20Road%2C%20Kolkata"
     );
   });
   it("doesn't search a venue name on its own", () => {
-    expect(eventMapLink({ venue_name: "Dutta Bari", venue_address: null, venue_map_url: null })).toBeNull();
+    expect(eventMapLink({ venue_name: "Sen Bari", venue_address: null, venue_map_url: null })).toBeNull();
   });
 });
 
@@ -84,7 +84,7 @@ describe("eventDetailsMessage", () => {
   it("lists every ceremony with what's known about it", () => {
     const msg = eventDetailsMessage({
       name: " Rina ",
-      signOff: "Subhadip & Sneha",
+      signOff: "Aarav & Meera",
       events: [
         ev({
           event_id: "reception",
@@ -116,7 +116,7 @@ describe("eventDetailsMessage", () => {
         "Dress code: Indo-western",
         "",
         "We look forward to celebrating with you.",
-        "— Subhadip & Sneha",
+        "— Aarav & Meera",
       ].join("\n")
     );
   });
@@ -129,14 +129,14 @@ describe("eventDetailsMessage", () => {
   it("uses the family's own wording for the message and each ceremony", () => {
     const msg = eventDetailsMessage({
       name: "Rina",
-      signOff: "Subhadip & Sneha",
+      signOff: "Aarav & Meera",
       template: {
         message: "Namaskar {{name}},\n\n{{events}}\n\nWith love, {{couple}}",
         item: "{{event}} — {{date}}\nWhen: {{time}}\nNote: {{note}}",
       },
       events: [ev({ event_id: "biye", name: "Biye", event_date: "2026-12-11", guest_note: "Lagna at 9:12 PM" })],
     });
-    expect(msg).toBe("Namaskar Rina,\n\nBiye — Friday, 11 December 2026\nNote: Lagna at 9:12 PM\n\nWith love, Subhadip & Sneha");
+    expect(msg).toBe("Namaskar Rina,\n\nBiye — Friday, 11 December 2026\nNote: Lagna at 9:12 PM\n\nWith love, Aarav & Meera");
   });
 
   it("falls back to the built-in wording for a blank box", () => {
@@ -303,9 +303,9 @@ describe("listNames", () => {
   it("doesn't repeat a venue name the address already starts with", () => {
     const msg = eventDetailsMessage({
       name: "Rina",
-      events: [ev({ event_id: "biye", name: "Biye", venue_name: "Dutta Bari", venue_address: "Dutta Bari, 12 Lake Road" })],
+      events: [ev({ event_id: "biye", name: "Biye", venue_name: "Sen Bari", venue_address: "Sen Bari, 12 Lake Road" })],
     });
-    expect(msg).toContain("Venue: Dutta Bari, 12 Lake Road\n");
+    expect(msg).toContain("Venue: Sen Bari, 12 Lake Road\n");
   });
 
   it("sends nothing when there are no ceremonies", () => {

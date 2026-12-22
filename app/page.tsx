@@ -2299,6 +2299,13 @@ export default function Home() {
     return (membersByParty[party.id] || []).find((m) => toWhatsAppDigits(m.contact));
   }
 
+  // "the wedding (12–15 February 2027 · Kolkata)", from this event's own
+  // invitation wording, the same phrase the reminders use (lib/reminders.ts).
+  function occasion(): string {
+    const when = inviteWording.dateLine?.trim();
+    return when ? `the wedding (${when})` : "the wedding";
+  }
+
   function partyWhatsAppMessage(a: Assignment): string | null {
     const party = partyById[a.party_id || ""];
     const booking = bookingById[a.room_booking_id];
@@ -2307,7 +2314,7 @@ export default function Home() {
     const members = membersByParty[party.id] || [];
     const dateLabel = a.assignment_date || `${booking.start_date} → ${booking.end_date}`;
     const lines = [
-      `Hi ${party.name}! Your room for the Dutta wedding (Dec 10–13, 2026):`,
+      `Hi ${party.name}! Your room for ${occasion()}:`,
       `${hotel?.name || "Hotel"}${hotel?.location ? " — " + hotel.location : ""}`,
       `Dates: ${dateLabel}`,
       `Room: ${a.room_label || "Room " + (a.slot_number ?? "")}`,
@@ -2332,7 +2339,7 @@ export default function Home() {
   function guestWhatsAppUrl(g: Guest): string | null {
     const digits = toWhatsAppDigits(g.contact);
     if (!digits) return null;
-    const message = `Hi ${g.name}! This is regarding the Dutta wedding (Dec 10–13, 2026) — `;
+    const message = `Hi ${g.name}! This is regarding ${occasion()} — `;
     return whatsappUrl(digits, message);
   }
 
@@ -2372,14 +2379,16 @@ export default function Home() {
         video: activeTemplate.video_url?.trim() || "",
       });
     }
-    return [
-      `Hi ${g.name}! We're getting married on 10–13 December 2026 in Kolkata, and we'd love to have you there.`,
+    const when = inviteWording.dateLine?.trim();
+    const lines = [
+      `Hi ${g.name}! We're getting married${when ? ` (${when})` : ""}, and we'd love to have you there.`,
       "",
       "Please confirm your RSVP here (this link is just for you):",
       link,
-      "",
-      "— Subhadip & Sneha",
-    ].join("\n");
+    ];
+    const signOff = inviteWording.coupleNames?.trim();
+    if (signOff) lines.push("", `— ${signOff}`);
+    return lines.join("\n");
   }
 
   function rsvpWhatsAppUrl(g: Guest): string | null {
@@ -2601,7 +2610,7 @@ export default function Home() {
     const hotel = hotelById[booking.hotel_id];
     const dateLabel = a.assignment_date || `${booking.start_date} → ${booking.end_date}`;
     const lines = [
-      `Hi ${guest.name}! Your room for the Dutta wedding (Dec 10–13, 2026):`,
+      `Hi ${guest.name}! Your room for ${occasion()}:`,
       `${hotel?.name || "Hotel"}${hotel?.location ? " — " + hotel.location : ""}`,
       `Dates: ${dateLabel}`,
     ];

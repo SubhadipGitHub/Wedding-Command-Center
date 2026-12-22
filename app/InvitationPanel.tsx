@@ -602,7 +602,7 @@ export default function InvitationPanel({
 
         <fieldset disabled={!heroEditable} style={{ border: 0, padding: 0, margin: "14px 0 0" }}>
           <div className="form-grid" style={{ alignItems: "start" }}>
-            <Labeled label="The couple's names" note={<span style={hint}>Written in script on the scroll and the hero. “Subhadip &amp; Sneha”.</span>}>
+            <Labeled label="The couple's names" note={<span style={hint}>Written in script on the scroll and the hero. “Aarav &amp; Meera”.</span>}>
               <input
                 style={{ ...input, width: "100%" }}
                 value={settings.couple_names || ""}

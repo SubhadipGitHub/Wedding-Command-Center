@@ -25,7 +25,7 @@ import { RIDE_STATUS_LABELS, type GuestRide } from "../../../lib/transport";
 export type ReplyState = "todo" | "coming" | "declined" | "closed";
 
 export type Contact = {
-  /** Who the guest will be talking to — "Sadananda Dutta". */
+  /** Who the guest will be talking to — "Ravi Sen". */
   name: string;
   phone: string;
   whatsapp: boolean;
@@ -72,7 +72,7 @@ function firstName(name: string) {
   return name.split(/\s+/)[0] || name;
 }
 
-/** "Sadananda, Subhadip or Uma". */
+/** "Ravi, Aarav or Meera". */
 export function namesLine(contacts: Contact[]) {
   const names = contacts.map((c) => firstName(c.name));
   if (names.length <= 1) return names[0] || "";

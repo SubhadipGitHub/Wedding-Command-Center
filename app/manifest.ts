@@ -13,7 +13,7 @@ export default function manifest(): MetadataRoute.Manifest {
     path: "/",
     name: "Wedding Command Deck",
     shortName: "Command Deck",
-    description: "Rooms, guests, vendors and transport for the Dutta wedding.",
+    description: "Guests, rooms, vendors and transport for a multi-day wedding.",
     // Not locked to portrait: on a tablet the deck is used both ways up.
     orientation: "any",
   });

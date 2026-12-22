@@ -8,9 +8,8 @@
 // are. The crops below are for the October 2026 paintings; a repainted piece
 // needs its crop checked.
 //
-// The generator can't do real transparency or pure line art and stamps a
-// sparkle watermark on everything, so each piece gets what it needs:
-//   - every piece: the watermark un-blended (watermark.cjs)
+// The generator can't do real transparency or pure line art, so each piece
+// gets what it needs:
 //   - scenes: any white margin round the painting turned to the page's cream
 //   - objects: the paper flood-filled away from the edges (the bold Kalighat
 //     outline stops the fill), cropped tight and padded to the slot's shape
@@ -21,7 +20,6 @@
 // slots keep the page's SVG.
 const sharp = require("sharp");
 const path = require("path");
-const { loadClean } = require("./watermark.cjs");
 
 const OUT = path.resolve(__dirname, "..", "..", "..", "invite-art-originals");
 const RAW = path.join(OUT, "raw");
@@ -29,7 +27,11 @@ const CREAM = [244, 230, 198];
 
 const lum = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
-const load = (name) => loadClean(path.join(RAW, name + ".png"));
+// A raw piece as 3-channel RGB, the shape every step below works on.
+async function load(name) {
+  const { data, info } = await sharp(path.join(RAW, name + ".png")).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { d: data, w: info.width, h: info.height };
+}
 
 function crop(im, x, y, w, h, ch = 3) {
   const d = Buffer.alloc(w * h * ch);

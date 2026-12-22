@@ -51,7 +51,7 @@ const SUPABASE_ORIGIN = (() => {
 
 export const metadata: Metadata = {
   title: "Wedding Command Deck",
-  description: "Rooms, guests and vendor tracker for the Dutta wedding, Dec 10-13 2026",
+  description: "Guests, rooms, vendors and transport for a multi-day wedding.",
 };
 
 // Tells the browser to paint form controls, scrollbars and the pre-hydration

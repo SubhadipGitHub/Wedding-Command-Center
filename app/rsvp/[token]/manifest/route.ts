@@ -17,7 +17,7 @@ export async function GET(
 
   const manifest = surfaceManifest({
     path: `/rsvp/${encodeURIComponent(token)}`,
-    name: "Dutta Wedding",
+    name: "Wedding invitation",
     shortName: "Wedding",
     description: "Your invitation, your stay and your transport.",
   });

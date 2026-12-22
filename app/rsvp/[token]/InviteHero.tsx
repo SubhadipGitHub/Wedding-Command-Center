@@ -129,7 +129,7 @@ export default function InviteHero({
             <>
               <span>{pair[0]}</span>
               {/* The ampersand travels with the second name, so a narrow
-                  screen breaks "Subhadip / & Sneha", never "Subhadip & / Sneha". */}
+                  screen breaks "Aarav / & Meera", never "Aarav & / Meera". */}
               <span className="invite-hero-second">
                 <span className="invite-hero-amp">&amp;</span> {pair[1]}
               </span>

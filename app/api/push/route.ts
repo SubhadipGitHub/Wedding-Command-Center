@@ -109,7 +109,7 @@ export async function POST(request: Request) {
       };
 
       const body = JSON.stringify({
-        title: n.title || "Dutta wedding",
+        title: n.title || "Wedding update",
         body: n.body || "",
         url: n.url || "/",
         tag: n.tag,
