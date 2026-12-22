@@ -250,4 +250,40 @@ export const ABOUT: Record<string, AboutSection[]> = {
       body: ["The same guides live at /help, which can be sent to a guest or a driver who has no account."],
     },
   ],
+  catering: [
+    {
+      title: "Estimated plates",
+      body: [
+        "Worked out from the guest list every time, never stored: the confirmed people at the ceremony (its own head count where a family gave one), by the meal preference on their invitation. The same count as the plate tiles on Guests.",
+        "Not decided: no preference, something other than veg, non-veg or jain, or nothing said. Fill guarantee from estimate counts them as veg. Kids aged 2 and under are never a plate, and an older child is already one of the adults, so kids' plates and staff meals are yours to enter.",
+      ],
+    },
+    {
+      title: "Guaranteed and served",
+      body: [
+        "Guaranteed is the number given to the caterer; the date it was entered is kept beside it. Served is what the caterer says went out, from their final count or bill, entered after the meal. The difference is served minus guaranteed, and reads green within 5% either way.",
+      ],
+    },
+    {
+      title: "Pricing",
+      body: [
+        "Only for those who see money. A rate for each meal type, one rate a plate (kids and staff at their own rate if given), or a package for a number of plates with every plate past it at an extra rate. The bill follows the rule you pick: guaranteed, served, or whichever is more.",
+        "This is for comparing plates. The Money totals keep using the caterer vendor's own cost on Vendors, so nothing is counted twice.",
+      ],
+    },
+  ],
+  recap: [
+    {
+      title: "Live or saved",
+      body: [
+        "Until it's saved, the recap is worked out from the lists as they are now. Once an owner or admin saves it, everyone sees the saved figures, so tidying or deleting guests' details afterwards doesn't change it. It can be saved again at any time.",
+      ],
+    },
+    {
+      title: "What it counts",
+      body: [
+        "People, not invitations, as everywhere in the deck. Plates served against guaranteed are added up only over the meals where both were recorded. Money (committed and paid by category, the cost per confirmed person, and the catering bill) is shown, and saved, only for those who see money.",
+      ],
+    },
+  ],
 };

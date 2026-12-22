@@ -29,7 +29,9 @@ export type DeckTab =
   | "vendors"
   | "transport"
   | "sharing"
-  | "profile";
+  | "profile"
+  | "catering"
+  | "recap";
 
 export type InsightSeverity = "critical" | "warning" | "info";
 
