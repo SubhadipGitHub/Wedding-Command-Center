@@ -169,12 +169,17 @@ import { selectWithMoney } from "../lib/money";
 import {
   MONEY_FOCUS_LABELS,
   matchesMoneyFocus,
+  paymentTotals as computePaymentTotals,
   unlinkedFleetCost,
   vendorMoneyById,
   type FleetMoneyRow,
   type MoneyFocus,
 } from "../lib/vendorMoney";
 import TasksTab from "./components/TasksTab";
+import CateringTab from "./components/CateringTab";
+import RecapTab from "./components/RecapTab";
+import { useCateringData } from "./components/useCateringData";
+import { weddingIsOver } from "../lib/recap";
 import MyDay from "./components/MyDay";
 import NotificationPrefs from "./components/NotificationPrefs";
 import { GettingStarted, RoleWelcome, TabTip, useWhatsNew } from "./components/Onboarding";
@@ -200,6 +205,7 @@ import {
   canWriteTransport,
   canAdmin,
   canSeeMoney,
+  canSeeArea,
   canDeleteRow,
   tabsFor,
   describeAccessError,
@@ -518,6 +524,12 @@ const TAB_META = [
     help: "Demand vs. supply at a glance — who needs a room, and whether you have one for them.",
   },
   {
+    key: "recap" as const,
+    label: "Recap",
+    icon: Sparkles,
+    help: "The wedding looked back on: who was asked and who came, plates against what the caterer was told, the stay, the cars, the work and the money. Save it once it's over so the figures stay put.",
+  },
+  {
     key: "tasks" as const,
     label: "Tasks",
     icon: ListTodo,
@@ -566,6 +578,12 @@ const TAB_META = [
     help: "Vendors, accommodation bookings and their costs, plus every hotel address and map link.",
   },
   {
+    key: "catering" as const,
+    label: "Catering",
+    icon: UtensilsCrossed,
+    help: "What each ceremony serves and how many plates: the estimate from RSVPs, the count given to the caterer, and what was actually served.",
+  },
+  {
     key: "transport" as const,
     label: "Transport",
     icon: Car,
@@ -598,12 +616,13 @@ type TabKey = (typeof TAB_META)[number]["key"];
 // Profile is the account block at the foot of the sidebar (and the avatar in
 // the top bar), Help sits in the sidebar's footer.
 const NAV_GROUPS: { key: string; label: string; icon: React.ComponentType<{ size?: number }>; tabs: TabKey[] }[] = [
-  { key: "overview", label: "Overview", icon: LayoutDashboard, tabs: ["overview"] },
+  { key: "overview", label: "Overview", icon: LayoutDashboard, tabs: ["overview", "recap"] },
   { key: "tasks", label: "Tasks", icon: ListTodo, tabs: ["tasks"] },
   { key: "rooms", label: "Rooms", icon: BedDouble, tabs: ["rooms", "calendar"] },
   { key: "invitation", label: "Invitation", icon: ScrollText, tabs: ["events", "invitation", "messages"] },
   { key: "guests", label: "Guests", icon: Users, tabs: ["guests"] },
   { key: "vendors", label: "Vendors", icon: Store, tabs: ["vendors"] },
+  { key: "catering", label: "Catering", icon: UtensilsCrossed, tabs: ["catering"] },
   { key: "transport", label: "Transport", icon: Car, tabs: ["transport"] },
   { key: "sharing", label: "Sharing", icon: Share2, tabs: ["sharing"] },
 ];
@@ -615,12 +634,15 @@ const TAB_TIPS: Partial<Record<TabKey, string>> = {
   guests: "Every tile above the list is a filter: click Awaiting a room to see exactly who still needs a bed.",
   transport: "Guests book their own cabs from their invitation; the nearest free driver is assigned on its own. You step in only when something's stuck.",
   vendors: "Costs, bookings, expenses and every quote or receipt live here. Attach files from a vendor's row menu.",
+  catering: "Plan a meal for each ceremony, then use Plate counts: Fill guarantee from estimate turns the RSVPs into a number for the caterer, and after the meal you record what was served.",
   events: "Set up rituals adds every ritual of your traditions, with the work each needs. Moving a ritual's date moves its tasks too.",
 };
 
 // What a sub-tab is called in the row under its group's title, where the
 // group's name is already on screen.
 const SUBTAB_LABELS: Partial<Record<TabKey, string>> = {
+  overview: "Overview",
+  recap: "Recap",
   rooms: "Room map",
   calendar: "Calendar",
   events: "Events",
@@ -1182,6 +1204,8 @@ export default function Home() {
     | "messages"
     | "guests"
     | "vendors"
+    | "catering"
+    | "recap"
     | "transport"
     | "sharing"
     | "profile"
@@ -1190,7 +1214,7 @@ export default function Home() {
     "tab",
     session?.user?.id ? `wcd.tab.${session.user.id}` : null,
     "overview",
-    oneOf("overview", "tasks", "calendar", "rooms", "events", "invitation", "messages", "guests", "vendors", "transport", "sharing", "profile", "help")
+    oneOf("overview", "recap", "tasks", "calendar", "rooms", "events", "invitation", "messages", "guests", "vendors", "catering", "transport", "sharing", "profile", "help")
   );
 
   // An area coordinator is shown only their half of the deck (tabsFor,
@@ -2766,29 +2790,9 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, dataLoaded, activeEventId]);
 
-  const paymentTotals = useMemo(() => {
-    const byCategory: Record<string, { cost: number; paid: number }> = {};
-    pricedVendors.forEach((v) => {
-      const key = v.category;
-      byCategory[key] = byCategory[key] || { cost: 0, paid: 0 };
-      byCategory[key].cost += v.total_cost || 0;
-      byCategory[key].paid += v.amount_paid || 0;
-    });
-    // Miscellaneous expenses (migration 20261014). One tied to a vendor is
-    // an itemised part of that vendor's cost, already counted above, so only
-    // the unlinked ones are added: nothing is counted twice.
-    let miscCost = 0;
-    let miscPaid = 0;
-    expenses.forEach((e) => {
-      if (e.vendor_id) return;
-      miscCost += Number(e.amount) || 0;
-      miscPaid += Number(e.amount_paid) || 0;
-    });
-    if (miscCost > 0 || miscPaid > 0) byCategory.misc = { cost: miscCost, paid: miscPaid };
-    const totalCost = pricedVendors.reduce((s, v) => s + (v.total_cost || 0), 0) + miscCost;
-    const totalPaid = pricedVendors.reduce((s, v) => s + (v.amount_paid || 0), 0) + miscPaid;
-    return { totalCost, totalPaid, remaining: totalCost - totalPaid, byCategory };
-  }, [pricedVendors, expenses]);
+  // By category, plus unlinked expenses as `misc` (lib/vendorMoney; the
+  // Recap counts with the same function).
+  const paymentTotals = useMemo(() => computePaymentTotals(pricedVendors, expenses), [pricedVendors, expenses]);
 
   // Rows under each Money tile on the Vendors tab: vendors, then expenses.
   // Vendors are counted on their effective money, cars included.
@@ -3175,7 +3179,7 @@ export default function Home() {
       return { label: `${days} day${days === 1 ? "" : "s"} to go`, daysToGo: days, start };
     }
     if (today <= end) return { label: "Happening now", daysToGo: null as number | null, start };
-    return { label: "Celebrated ✓", daysToGo: null as number | null, start };
+    return { label: "Celebrated ✓", daysToGo: null as number | null, start, over: true };
   }, [weddingDateAxis]);
 
   async function saveVendor(payload: VendorPayload) {
@@ -3561,6 +3565,26 @@ export default function Home() {
   const ceremonyRows = useMemo(
     () => ceremonyMatrix(guests, leafEvents, planningRoomCapacity),
     [guests, leafEvents, planningRoomCapacity]
+  );
+
+  // Catering and the Recap (migration 20261031): their rows load the first
+  // time either tab is opened, and rates only for a member who sees money.
+  const catering = useCateringData(activeEventId, showMoney, dataLoaded && (tab === "catering" || tab === "recap"));
+  const recapInput = useMemo(
+    () => ({
+      wedding: { name: activeEvent?.name || "Our wedding", date: activeEvent?.wedding_date ?? null },
+      guests,
+      totals: guestTotalsAll,
+      ceremonies: ceremonyRows,
+      stay: { hotels: hotels.length, bookings: bookings.length, roomsBooked: totals.roomsBooked, roomNights: overviewMoney.roomNights },
+      tasks,
+      money: showMoney ? { totals: paymentTotals, perHead: overviewMoney.perHead } : null,
+    }),
+    [activeEvent, guests, guestTotalsAll, ceremonyRows, hotels, bookings, totals.roomsBooked, overviewMoney, tasks, showMoney, paymentTotals]
+  );
+  const weddingOver = useMemo(
+    () => weddingIsOver(leafEvents.map((e) => e.event_date), activeEvent?.wedding_date ?? null, todayISO()),
+    [leafEvents, activeEvent]
   );
 
   const velocity = useMemo(
@@ -8636,6 +8660,35 @@ export default function Home() {
             run={sync.run}
             onPatch={(id, patch) => setTasks((l) => l.map((x) => (x.id === id ? { ...x, ...patch } : x)))}
             onAdd={(task) => setTasks((l) => (l.some((x) => x.id === task.id) ? l : [...l, task]))}
+          />
+        )}
+
+        {dataLoaded && tab === "catering" && activeEventId && (
+          <CateringTab
+            eventId={activeEventId}
+            ceremonies={leafEvents}
+            guests={guests}
+            vendors={vendors}
+            data={catering}
+            canEdit={canEditOnline}
+            canDelete={canDelete}
+            showMoney={showMoney}
+            onToast={toast}
+            describeError={describeSaveError}
+          />
+        )}
+
+        {dataLoaded && tab === "recap" && activeEventId && (
+          <RecapTab
+            eventId={activeEventId}
+            input={recapInput}
+            data={catering}
+            isOver={weddingOver}
+            canSave={canAdmin(role) && online}
+            canSeeTransport={canSeeArea(role, "transport")}
+            onToast={toast}
+            describeError={describeSaveError}
+            onGoToTab={setTab}
           />
         )}
 

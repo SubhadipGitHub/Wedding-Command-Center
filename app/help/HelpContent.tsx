@@ -222,12 +222,34 @@ const FAQS: Faq[] = [
     ),
   },
   {
+    q: "How do I give the caterer a number, and record what was served?",
+    a: (
+      <p>
+        On the Catering tab, plan a meal for the ceremony, then open Plate counts. Fill guarantee from
+        estimate turns the confirmed RSVPs into veg, non-veg and jain plates (anyone who hasn&apos;t said
+        counts as veg), plus any buffer you set; add kids&apos; plates and staff meals yourself, since the
+        guest list doesn&apos;t have them. After the meal, enter what the caterer says was served, and the
+        card shows the difference.
+      </p>
+    ),
+  },
+  {
+    q: "Why save the recap?",
+    a: (
+      <p>
+        Until it&apos;s saved, the Recap under Overview is worked out from the lists as they are, so
+        deleting guests after the wedding would change it. An owner or admin can save it once the
+        wedding&apos;s over; from then on everyone sees those figures, whatever happens to the lists.
+      </p>
+    ),
+  },
+  {
     q: "Can I delete a guest's details after the wedding?",
     a: (
       <p>
-        Yes — deleting a guest removes their row and their invitation link stops working. What the app
-        holds and how long it holds it is set out in the{" "}
-        <Link href="/privacy">Privacy Policy</Link>.
+        Yes — deleting a guest removes their row and their invitation link stops working. Save the Recap
+        under Overview first if you want the wedding&apos;s figures kept. What the app holds and how long
+        it holds it is set out in the <Link href="/privacy">Privacy Policy</Link>.
       </p>
     ),
   },

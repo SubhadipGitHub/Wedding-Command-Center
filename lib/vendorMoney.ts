@@ -50,6 +50,47 @@ export function vendorMoneyById(
   return out;
 }
 
+export type PaymentTotals = {
+  totalCost: number;
+  totalPaid: number;
+  remaining: number;
+  byCategory: Record<string, { cost: number; paid: number }>;
+};
+
+/**
+ * The wedding's money, by vendor category. Money is tracked on vendors (each
+ * room booking's cost lives on its accommodation vendor); pass them as
+ * `pricedVendors`, with any car costs already standing in for a blank total.
+ * An expense tied to a vendor is an itemised part of that vendor's cost, so
+ * only the unlinked ones are added, under `misc`: nothing is counted twice.
+ */
+export function paymentTotals(
+  pricedVendors: { category: string; total_cost: number | null; amount_paid: number | null }[],
+  expenses: { vendor_id: string | null; amount: number | null; amount_paid: number | null }[]
+): PaymentTotals {
+  const byCategory: Record<string, { cost: number; paid: number }> = {};
+  let totalCost = 0;
+  let totalPaid = 0;
+  pricedVendors.forEach((v) => {
+    const c = (byCategory[v.category] ||= { cost: 0, paid: 0 });
+    c.cost += v.total_cost || 0;
+    c.paid += v.amount_paid || 0;
+    totalCost += v.total_cost || 0;
+    totalPaid += v.amount_paid || 0;
+  });
+  let miscCost = 0;
+  let miscPaid = 0;
+  expenses.forEach((e) => {
+    if (e.vendor_id) return;
+    miscCost += Number(e.amount) || 0;
+    miscPaid += Number(e.amount_paid) || 0;
+  });
+  if (miscCost > 0 || miscPaid > 0) byCategory.misc = { cost: miscCost, paid: miscPaid };
+  totalCost += miscCost;
+  totalPaid += miscPaid;
+  return { totalCost, totalPaid, remaining: totalCost - totalPaid, byCategory };
+}
+
 /** Hire cost on cars with no vendor: counted nowhere until they're linked. */
 export function unlinkedFleetCost(fleet: FleetMoneyRow[]): { cars: number; cost: number } {
   let cars = 0;

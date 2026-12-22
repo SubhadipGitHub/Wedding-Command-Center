@@ -141,6 +141,7 @@ Three rules are built into all of them. Check the branch isn't behind `origin/ma
 - Transport adds `authorized_locations` (geofenced pickup/drop-off points), `fleet_vehicles` (a hired car and what it costs), `drivers` (including `photo_url`, the driver's own photograph — see "The driver's photo"), `driver_shifts` (one driver's hours on one day), `driver_locations` (one row per driver, upserted), `driver_sessions`, `rides`, `ride_guests` (a guest on a ride, and their PIN) and `ride_route_points` (the breadcrumb trail). All nine carry `event_id` and sit behind the same per-role policies as everything else. `events` also carries `transport_window_start` / `transport_window_end` / `transport_buffer_days`, which decide the dates a guest may book within.
 - `events.details_message` and `events.details_item` (migration 20261023) hold the family's own wording for the "where and when" WhatsApp message; null means the built-in wording (see "Sending a ceremony's details")
 - `events.declined_note_enabled` and `events.declined_note` (migration 20261024) are the line a guest who declined sees on the locked invitation; null wording means the built-in line. `rsvp_invitation` returns them only to that guest
+- Catering (migration 20261031): `catering_meals` (one meal at one ceremony, keyed to `timeline_events.event_id`, with its caterer and the guaranteed and served plates by line), `catering_menu_items` (its dishes), and `catering_rates` (how the caterer prices it, money). The saved recap is `event_recaps` (figures and notes) and `event_recap_money` (its money half). See "Catering and the recap"
 - `room_blocks_archived_20260901` is a leftover archive table from an earlier per-date booking model — safe to drop once the range-booking model has been in use a while
 
 ## The Overview
@@ -834,7 +835,7 @@ Three things RLS can't express on its own are functions instead:
 
 **Money: the owner, admins and editors only.** `can_see_money()` holds for those three roles. Every coordinator, and since migration 20261030 a viewer, is kept out, and the database enforces it everywhere:
 
-- Expenses and attachments, and their Storage objects, are refused to the others by RLS.
+- Expenses and attachments, and their Storage objects, are refused to the others by RLS. So are catering rates (`catering_rates`) and the saved recap's money (`event_recap_money`), from migration 20261031.
 - The cost columns on `vendors` (`total_cost`, `amount_paid`), `room_bookings` (those plus `payment_status`) and `fleet_vehicles` (those plus `rate_amount`, `extra_hour_rate`, `extra_km_rate`, `extra_charges`) can't be read from the tables at all (migration 20261015). Signed-in users keep `select` on every other column and keep writing costs as before. The money is read from three views, `vendor_money`, `room_booking_money` and `fleet_vehicle_money`, which return rows only where `can_see_money()` holds. `lib/money.ts` (`selectWithMoney`) reads each table and its view and merges them by id. A coordinator's or viewer's rows come back with no cost.
 - **Any SQL that runs as the caller can't `select *` from those three tables** any more (it needs every column). The two room triggers that did were moved to `security definer` in 20261016. Name the columns, or run as the owner.
 - **Adding a column to one of those three tables** needs `select public.grant_non_money_columns();` after it, and the column added to the list in `lib/money.ts`. Otherwise the deck can't read it.
@@ -899,6 +900,28 @@ The Vendors tab is the one place for money and the paper behind it.
 - **All files**: every attachment in one list, searchable and filterable by kind.
 
 The bytes live in a private Storage bucket, `deck-attachments`, under `<event_id>/<vendor|expense>/<id>/…`, and are only ever opened through a five-minute signed link. The `attachments` row is what lists and deletes a file. Its delete follows the same owner/admin/creator rule, and Storage refuses to delete the bytes while a row the caller may not delete still points at them. SheetJS is installed from its own CDN tarball (`xlsx-0.20.3`), because the `xlsx` package on npm is stuck at 0.18.5, which has known advisories.
+
+## Catering and the recap
+
+**Catering** (its own tab) has one card per ceremony, and each ceremony can have several meals (lunch, dinner) told apart by a name. A meal holds its caterer (any vendor, caterers first), its menu course by course with each dish marked veg, non-veg or jain, and three plate counts side by side:
+
+- **Estimated**: from the guest list every time, never stored. Confirmed people at the ceremony (its own head count where a family gave one) by their invitation's meal preference, the same count as the plate tiles on Guests. *Not decided* (no preference, something else, or nothing said) is shown on its own. Kids aged 2 and under are never a plate, and older children are already among the adults, so kids' plates and staff or vendor meals are entered by hand.
+- **Guaranteed**: the number given to the caterer. *Fill guarantee from estimate* counts the undecided as veg and adds a buffer (0–50%), rounded up line by line, keeping whatever kids and staff numbers are already there. The database stamps when the count was given.
+- **Served**: what the caterer says went out, from their final count or bill, entered after the meal. The difference against the guarantee reads green within 5% either way.
+
+**Pricing** is per meal, for those who see money, and follows however the caterer quotes: a rate for each meal type, one rate a plate (kids and staff at their own rate if given), a package for a number of plates with an extra-plate rate past it, or not priced here. The bill is on the guaranteed count, the served count, or whichever is more. It's for comparing plates only: the money totals keep using the caterer vendor's own cost on Vendors, so nothing is counted twice. The arithmetic is in `lib/catering.ts`.
+
+**The Recap** is a sub-tab of Overview, and the Overview's *Days to go* tile opens it once the wedding is over. It shows:
+
+- the guests (invited, confirmed, declined, no reply, how many replied);
+- each ceremony's attendance and its plates estimated, guaranteed and served;
+- the stay, the cars, and the tasks done and left open;
+- for those who see money, committed and paid by category, the cost per confirmed person, and the catering bill;
+- notes for highlights and lessons.
+
+It's worked out live (`lib/recap.ts`) until an owner or admin saves it. From then on everyone sees the saved figures, so deleting guests' details after the wedding doesn't rewrite it. It can be saved again. The money half is saved separately and read only by those who see money. *Print* prints the recap alone, without the deck around it, and *CSV* gives one row per meal.
+
+Writes on both tabs go straight to the database. Their controls are hidden offline rather than queued.
 
 ## Bulk upload (CSV)
 
@@ -1364,6 +1387,7 @@ The project also has these recorded in Supabase's own `supabase_migrations.schem
 | `20261028_edit_rides.sql` | 2026-12-07 |
 | `20261029_transport_sweep_every_minute.sql` | 2026-12-09 |
 | `20261030_viewer_sees_no_money.sql` | 2026-12-10 |
+| `20261031_catering_and_recap.sql` | 2026-12-22 |
 
 `20260908_event_media.sql` stands alone: it repeats everything 20260907 adds, so running just that one file brings the project fully up to date either way — which is what happened here, so 20260907 was never needed separately. It also adds `hero_image_url`, and creates a `timeline_events` row for any slug a guest is invited to that has no event behind it — that mismatch is what leaves an invitation showing no ceremonies.
 

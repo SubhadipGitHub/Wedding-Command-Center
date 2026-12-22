@@ -71,7 +71,8 @@ type Props = {
   velocity: Velocity;
   insights: Insight[];
   readiness: Readiness;
-  countdown: { label: string; daysToGo: number | null; start: string } | null;
+  /** `over` once the last ceremony is behind us: the tile then opens the Recap. */
+  countdown: { label: string; daysToGo: number | null; start: string; over?: boolean } | null;
   unknownAccommodationConfirmed: number;
   /** Null when the rides table could not be read — not the same as none. */
   rides: AlertRide[] | null;
@@ -341,9 +342,9 @@ export default function OverviewTab({
           icon={Clock3}
           label="Days to go"
           value={countdown ? (countdown.daysToGo ?? countdown.label) : "—"}
-          sub={countdown ? undefined : "no ceremony has a date yet"}
+          sub={countdown ? (countdown.over ? "see the recap" : undefined) : "no ceremony has a date yet"}
           tone={countdown?.daysToGo !== null && (countdown?.daysToGo ?? 99) <= 30 ? "warning" : "brand"}
-          onClick={() => onGoToTab("events")}
+          onClick={() => onGoToTab(countdown?.over ? "recap" : "events")}
         />
         <Tile
           icon={ClipboardCheck}

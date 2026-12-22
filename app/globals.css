@@ -118,6 +118,13 @@
   --color-info-bg: #ddf2f0;
   --color-info-fg: #0e6a64;
   --color-chip: #f6eee6;
+  /* Chart series, in fixed order (the Recap's plates: estimated, guaranteed,
+     served). Validated for colour-blind separation against the light and dark
+     surfaces; the lighter two sit under 3:1 on white, so every chart that uses
+     them comes with a table of the same numbers. Not deck-specific. */
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-3: #00b894;
   --color-rail-active: #211a17;
   --color-on-rail-active: #fffaf7;
 
@@ -222,6 +229,9 @@
     --color-info-bg: #12302e;
     --color-info-fg: #6fd6cc;
     --color-chip: #2b211d;
+    --chart-1: #338ced;
+    --chart-2: #e76624;
+    --chart-3: #00a888;
     --color-rail-active: #f6ece4;
     --color-on-rail-active: #211a17;
   }
@@ -304,6 +314,9 @@
   --color-info-bg: #12302e;
   --color-info-fg: #6fd6cc;
   --color-chip: #2b211d;
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-3: #00a888;
   --color-rail-active: #f6ece4;
   --color-on-rail-active: #211a17;
 }
@@ -8006,6 +8019,118 @@ body.is-col-resizing {
   .print-keep {
     break-inside: avoid;
     box-shadow: none !important;
+  }
+  /* The Recap prints from inside the deck: while it does (RecapTab puts
+     .print-recap on <html> around window.print), only the recap shows, laid
+     from the top of the page, with the deck's shell hidden around it. */
+  html.print-recap body * {
+    visibility: hidden;
+  }
+  html.print-recap .recap-print,
+  html.print-recap .recap-print * {
+    visibility: visible;
+  }
+  html.print-recap .recap-print {
+    position: absolute;
+    inset: 0 0 auto 0;
+    width: 100%;
+  }
+  html.print-recap .recap-print .no-print {
+    display: none !important;
+  }
+}
+
+/* ---- catering: a meal's menu, course by course ---------------------------------
+   Courses flow in columns that fold to one on a phone; each dish is its diet
+   mark, its name, and (for writers) edit and remove, which appear on hover on
+   a pointer and stay visible on touch. */
+.catering-menu {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px 18px;
+}
+.catering-course-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  margin-bottom: 4px;
+}
+.catering-course ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+}
+.catering-course li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  min-height: 26px;
+}
+.catering-dish-actions {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.catering-course li:hover .catering-dish-actions,
+.catering-course li:focus-within .catering-dish-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .catering-dish-actions {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .catering-dish-actions {
+    transition: none;
+  }
+}
+
+/* ---- the recap: bars of plates estimated, guaranteed and served ---------------- */
+.recap-bars {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+.recap-bar-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 180px) 1fr;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+}
+.recap-bar-track {
+  display: grid;
+  gap: 3px;
+}
+.recap-bar {
+  height: 8px;
+  border-radius: 4px;
+  min-width: 2px;
+}
+.recap-bar-legend {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  margin-top: 8px;
+}
+.recap-bar-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+@media (max-width: 560px) {
+  .recap-bar-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
   }
 }
 
