@@ -157,7 +157,7 @@ export default function ScrollGate({
     .filter(Boolean)
     .join(" ");
 
-  // "Subhadip & Sneha" is written as two names with the ampersand between,
+  // "Aarav & Meera" is written as two names with the ampersand between,
   // the way a printed card sets it, rather than left to wrap wherever it falls.
   const pair = splitCouple(coupleNames);
 

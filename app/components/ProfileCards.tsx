@@ -73,7 +73,7 @@ export function DisplayNameCard({
           style={{ ...input, minWidth: 240, flex: 1 }}
           aria-label="Your display name"
           autoComplete="name"
-          placeholder="e.g. Subhadip Dutta"
+          placeholder="e.g. Aarav Sen"
           value={profileName}
           onChange={(e) => {
             setProfileName(e.target.value);

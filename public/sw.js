@@ -114,7 +114,7 @@ self.addEventListener("push", (event) => {
     // to the browser, which will eventually revoke the subscription for it.
   }
 
-  const title = data.title || "Dutta wedding";
+  const title = data.title || "Wedding update";
   const options = {
     body: data.body || "Something changed.",
     icon: "/icon-192.png",

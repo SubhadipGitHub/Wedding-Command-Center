@@ -52,7 +52,7 @@ export default function EventPicker({
     e.preventDefault();
     setError(null);
     if (!name.trim()) {
-      setError("Give the event a name — “Sneha & Subhadip”, say.");
+      setError("Give the event a name — “Aarav & Meera”, say.");
       return;
     }
     setCreating(true);
@@ -165,7 +165,7 @@ export default function EventPicker({
                 <div style={{ fontWeight: 600, fontSize: 14.5 }}>New event</div>
                 <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                   <span style={{ fontSize: 12, color: "var(--color-text-muted)" }}>Name</span>
-                  <input style={input} required placeholder="e.g. Sneha &amp; Subhadip" value={name} onChange={(e) => setName(e.target.value)} />
+                  <input style={input} required placeholder="e.g. Aarav &amp; Meera" value={name} onChange={(e) => setName(e.target.value)} />
                 </label>
                 <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                   <label style={{ display: "flex", flexDirection: "column", gap: 5, flex: 1, minWidth: 150 }}>

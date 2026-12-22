@@ -1,6 +1,6 @@
 # Wedding Command Deck
 
-Multi-user Rooms / Guests / Vendors / Overview / Calendar tracker for the Dutta wedding (Dec 10–13, 2026). Next.js 16 (App Router) + Supabase (Postgres + Auth), deployed to Vercel.
+Multi-user Rooms / Guests / Vendors / Overview / Calendar tracker for a multi-day wedding, built for and first used at the author's own wedding in December 2026. Next.js 16 (App Router) + Supabase (Postgres + Auth), deployed to Vercel.
 
 The source of truth is the GitHub repo `SubhadipGitHub/Wedding-Command-Center`, which Vercel builds from on every push to `main`.
 
@@ -1079,7 +1079,7 @@ All of it is set per wedding under **Invitation** in the deck: names, date line,
 
 ### Reply, book a cab, call: the call-outs
 
-**Call** is a green, labelled button fixed in the bottom-left corner (`FloatingCall` in `CallOuts.tsx`), opposite the music button. It stays on every screen and every step, so a question never means hunting for a number. With one contact it dials them straight away (*Call Sadananda*). With several, *Call us* opens a sheet (`ActionsSheet`) holding:
+**Call** is a green, labelled button fixed in the bottom-left corner (`FloatingCall` in `CallOuts.tsx`), opposite the music button. It stays on every screen and every step, so a question never means hunting for a number. With one contact it dials them straight away (*Call Ravi*). With several, *Call us* opens a sheet (`ActionsSheet`) holding:
 
 - the guest's reply and the way to change it
 - the cab, with the family's note
@@ -1118,11 +1118,10 @@ On a phone (≤480px) the hero is shorter, so the reply starts on the first scre
 
 ### Invitation art
 
-The paintings and line art are the family's own, generated from the brief in [`scripts/invite-art/BRIEF.md`](scripts/invite-art/BRIEF.md). That file has the style, the delivery rules and a prompt for every piece. **Every piece is optional:** each slot draws an SVG until its painting exists, so the page never looks half-built and never requests a file that isn't there.
+The paintings and line art were made with an AI image generator, from the brief in [`scripts/invite-art/BRIEF.md`](scripts/invite-art/BRIEF.md). That file has the style, the delivery rules and a prompt for every piece. **Every piece is optional:** each slot draws an SVG until its painting exists, so the page never looks half-built and never requests a file that isn't there.
 
 1. Put the masters (large PNGs) in `E:\Cowork\invite-art-originals\`, outside the repo, with the exact names from the brief.
-   The image generator's raw output isn't a master yet: it has no real transparency, its "line art" sits on tinted paper, and it stamps a sparkle watermark in the bottom-right corner. So the raw files go in `invite-art-originals\raw\`, and `node scripts/invite-art/prepare-masters.cjs` turns them into masters:
-   - **Removes the watermark** (`watermark.cjs`). It is a fixed star at a fixed opacity, so the blend is undone exactly, even over painting.
+   The image generator's raw output isn't a master yet: it has no real transparency, and its "line art" sits on tinted paper. So the raw files go in `invite-art-originals\raw\`, and `node scripts/invite-art/prepare-masters.cjs` turns them into masters:
    - **Cuts out the objects** by filling the paper away from the edges until the bold outline stops it.
    - **Cleans the masks** into black on white.
    - **Makes the repeating strips seamless** (toran, laal paar) by tiling each strip with its mirror image.
@@ -1145,7 +1144,7 @@ All motion uses transform and opacity only. It pauses while the tab is hidden, a
 
 **The quiz.** Trivia has a right answer; a poll doesn't. A guest picks once and then sees how everyone answered as percentages — never names — and, for trivia, whether they were right. The server holds the right answer and the counts back until that guest has answered, and an answer can't be changed, so the reveal can't be read off the network tab first. The deck sees the spread per question and a *who knows you best* table that only the deck can see. Switching a question off hides it and keeps its answers; deleting it deletes them.
 
-**Link previews.** `generateMetadata` reads the same `rsvp_invitation` function with the anon key (capped at 1.5 s), so a link pasted into WhatsApp previews as *"Subhadip & Sneha — you're invited"* with the hero photo, instead of a hardcoded title. It still carries `noindex`.
+**Link previews.** `generateMetadata` reads the same `rsvp_invitation` function with the anon key (capped at 1.5 s), so a link pasted into WhatsApp previews as *"Aarav & Meera — you're invited"* with the hero photo, instead of a hardcoded title. It still carries `noindex`.
 
 ### The four RSVP statuses
 
@@ -1205,7 +1204,7 @@ Each ceremony is a block, earliest first: the name in bold, then *Date* (`Thursd
 and *Dress code*. Anything not filled in on the ceremony is left out rather than printed as blank — the
 dialog warns which of date, time, venue or map a ceremony is missing, so it can be fixed first. *Map* is
 the pasted map link if there is one, otherwise a Google Maps search for the venue name and address; a
-venue name on its own isn't searched, since "Dutta Bari" alone could land anywhere. Dates and times are
+venue name on its own isn't searched, since "Sen Bari" alone could land anywhere. Dates and times are
 put together from their parts, not one locale call, so the text is the same from every phone.
 
 A guest the family has given a room also gets **Where you're staying** after the ceremonies (in both
@@ -2295,8 +2294,9 @@ Two GitHub Actions in `.github/workflows/`:
   They pin the rules this README describes — a family of five is five people and two rooms, a declined
   member doesn't leave their party short, 22:00 → 06:00 runs into the next morning — so a refactor of
   `app/page.tsx` can lean on them.
-- **`db-backup.yml`** dumps the `public` schema every night at 03:00 IST and keeps it as a workflow
-  artifact for 30 days (Actions → *Nightly database backup* → a run → *Artifacts*). The free plan has
+- **`db-backup.yml`** dumps the `public` schema every night at 03:00 IST, encrypts it, and keeps it as a
+  workflow artifact for 30 days (Actions → *Nightly database backup* → a run → *Artifacts*). It is
+  encrypted because anyone signed in to GitHub can download the artifacts of a public repository. The free plan has
   no point-in-time recovery and no downloadable backups, so this is the only copy of the guest list
   outside Supabase. It can also be run by hand from the Actions tab.
 
@@ -2322,7 +2322,13 @@ Then take the **Session pooler** connection string from Dashboard → Connect (G
 IPv6, which the direct connection needs), change the user to `backup_reader.chyuonjrkiozevgweizd` and
 the password to yours, and add it as the repository secret `SUPABASE_BACKUP_DB_URL` (Settings →
 Secrets and variables → Actions) — a **repository** secret, not one under an environment, which a job
-only sees if it declares that environment. Run the workflow once by hand to check it.
+only sees if it declares that environment.
+
+Add a second repository secret, `BACKUP_PASSPHRASE`: a long random passphrase that the dump is
+encrypted with (gpg, AES-256) before it is uploaded. Keep a copy somewhere other than GitHub, such as a
+password manager. Without it a backup can't be opened, and GitHub won't show a secret again once saved.
+The job refuses to run if this secret is missing, so it never uploads a readable dump. Run the workflow
+once by hand to check it.
 
 Any password works, raw or percent-encoded: the job splits the URL into libpq's `PG*` variables and
 masks the password before it runs, so it is never parsed as part of a URL. (The first version passed the
@@ -2330,9 +2336,11 @@ URL to `pg_dump` whole, and a raw `%` in the password made libpq refuse it and q
 password in the run log — GitHub only masks a secret it sees whole. That run was deleted and the
 password rotated.) To rotate: `alter role backup_reader password '<new one>';`, then update the secret.
 
-**Restoring** — download the artifact and, against a scratch project first:
+**Restoring** — download the artifact, decrypt it (gpg asks for the passphrase) and, against a scratch
+project first, restore it:
 
 ```
+gpg --decrypt --output wedding.dump wedding.dump.gpg
 pg_restore --clean --if-exists --no-owner --no-privileges -d "<db url>" wedding.dump
 ```
 
@@ -2346,3 +2354,7 @@ This repo is connected to GitHub (`SubhadipGitHub/Wedding-Command-Center`) and l
 ```
 git push origin main
 ```
+
+## License
+
+MIT. See `LICENSE`. Fonts, the vendored agent skills and the npm dependencies keep their own licences, listed in `THIRD-PARTY-NOTICES.md`.

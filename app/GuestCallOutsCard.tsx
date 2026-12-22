@@ -469,7 +469,7 @@ export default function GuestCallOutsCard({
                     <input
                       style={{ ...input, width: "100%" }}
                       value={c.name}
-                      placeholder="Sadananda Dutta"
+                      placeholder="Ravi Sen"
                       maxLength={60}
                       onChange={(e) => setContact(i, { name: e.target.value })}
                     />

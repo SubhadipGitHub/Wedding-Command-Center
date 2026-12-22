@@ -3,14 +3,21 @@
 # The Supabase project is on the free plan, which has no point-in-time
 # recovery and no downloadable backups. This dumps the `public` schema — every
 # guest, party, room, vendor, ceremony, ride and setting — at 03:00 IST and
-# keeps it as a workflow artifact for 30 days. The repository is private, so
-# only its collaborators can download one.
+# keeps it as a workflow artifact for 30 days.
+#
+# The dump is encrypted (gpg, AES-256) with the BACKUP_PASSPHRASE secret before
+# it is uploaded, and the plain copy is shredded on the runner. Artifacts of a
+# public repository can be downloaded by any signed-in GitHub user, so an
+# unencrypted dump here would publish every guest's name and phone number.
+# Without the passphrase secret the job refuses to run rather than upload
+# anything readable.
 #
 # It connects as `backup_reader`, a login role that can only SELECT (see the
 # README, "Backups"), never as `postgres`: a leaked secret here should be able
 # to read, not to change or drop anything.
 #
 # Restore: download the artifact, then
+#   gpg --decrypt --output wedding.dump wedding.dump.gpg
 #   pg_restore --clean --if-exists --no-owner --no-privileges -d "<db url>" wedding.dump
 # (against a scratch project first — `--clean` drops what it replaces).
 name: Nightly database backup
@@ -28,9 +35,14 @@ jobs:
       - name: Check the secret is set
         env:
           SUPABASE_BACKUP_DB_URL: ${{ secrets.SUPABASE_BACKUP_DB_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
         run: |
           if [ -z "$SUPABASE_BACKUP_DB_URL" ]; then
             echo "::error::SUPABASE_BACKUP_DB_URL is not set — see README, Backups."
+            exit 1
+          fi
+          if [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "::error::BACKUP_PASSPHRASE is not set — the dump is never uploaded unencrypted. See README, Backups."
             exit 1
           fi
 
@@ -94,9 +106,18 @@ jobs:
             | xargs -I{} echo "Tables with data: {}"
           ls -la backup
 
+      - name: Encrypt
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          gpg --batch --yes --pinentry-mode loopback --symmetric --cipher-algo AES256 \
+            --passphrase-fd 3 --output backup/wedding.dump.gpg backup/wedding.dump 3<<<"$BACKUP_PASSPHRASE"
+          shred -u backup/wedding.dump
+          ls -la backup
+
       - uses: actions/upload-artifact@v4
         with:
           name: wedding-db-${{ env.STAMP }}
-          path: backup/wedding.dump
+          path: backup/wedding.dump.gpg
           retention-days: 30
           if-no-files-found: error

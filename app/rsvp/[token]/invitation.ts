@@ -53,13 +53,13 @@ export type QuizRow = {
   counts: number[] | null;
 };
 
-/** "Subhadip & Sneha" → ["Subhadip", "Sneha"]; null for anything that isn't two names. */
+/** "Aarav & Meera" → ["Aarav", "Meera"]; null for anything that isn't two names. */
 export function splitCouple(names: string): [string, string] | null {
   const parts = names.split(/\s*&\s*|\s+and\s+/i).map((p) => p.trim()).filter(Boolean);
   return parts.length === 2 ? [parts[0], parts[1]] : null;
 }
 
-/** "Subhadip & Sneha" → "S&S"; anything without an ampersand → its first letter. */
+/** "Aarav & Meera" → "A&M"; anything without an ampersand → its first letter. */
 export function monogramFor(names: string | null | undefined): string {
   const parts = (names || "")
     .split(/\s*(?:&|\band\b|\+)\s*/i)

@@ -18,7 +18,7 @@ import { Modal } from "./ui";
 export type TemplatePayload = { name: string; body: string; video_url: string | null };
 
 /** What a new template starts out as. */
-const NEW_TEMPLATE_BODY = "Hi {{name}}!\n\n{{rsvp_link}}\n\n— Subhadip & Sneha";
+const NEW_TEMPLATE_BODY = "Hi {{name}}!\n\n{{rsvp_link}}";
 
 export default function TemplateEditor({
   editingId,

@@ -83,11 +83,11 @@ describe("formatStayDate", () => {
 
 describe("hotelLinkMessage", () => {
   it("puts the link on its own line and says it stays current", () => {
-    const msg = hotelLinkMessage({ hotel: "Merlin", wedding: "Subhadip & Sneha", link: "https://example.com/arrivals/x" });
+    const msg = hotelLinkMessage({ hotel: "Merlin", wedding: "Aarav & Meera", link: "https://example.com/arrivals/x" });
     const lines = msg.split("\n");
     expect(lines[0]).toBe("Hello Merlin team,");
     expect(lines).toContain("https://example.com/arrivals/x");
-    expect(msg).toContain("for the wedding (Subhadip & Sneha)");
+    expect(msg).toContain("for the wedding (Aarav & Meera)");
     expect(msg).toMatch(/updates by itself/);
   });
 });

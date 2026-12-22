@@ -1,7 +1,7 @@
 <!--
   The mark, and the only hand-drawn source for every icon the app ships.
 
-  A "D" for Dutta on the deep red the whole app is built around, in the same
+  A "D" for Deck on the deep red the whole app is built around, in the same
   gold the stylesheet calls color-accent. Drawn as paths, not set as text:
   an SVG that says `font-family: Fraunces` renders as whatever the rasteriser
   happens to have installed, which on a build machine is usually nothing. Paths
@@ -13,7 +13,7 @@
 
   scripts/make-icons.mjs turns this into the PNGs; edit here, re-run that.
 -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Dutta wedding">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Wedding Command Deck">
   <rect width="512" height="512" fill="#a81d2e"/>
 
   <!-- A hairline of gold just inside the edge. Reads as a printed border on a

@@ -45,7 +45,7 @@ The readers are guests aged about 8 to 85. Many read English as a second languag
   - Push alerts need no tracking.
   - Access is event-scoped and enforced in Postgres.
 - No real guest names, numbers, photos or RSVP counts. Use clearly labelled sample data.
-- Credit Sneha and the family where the work was shared, and don't overclaim AI. Say what Claude Code helped with, accurately, if it comes up.
+- Credit the couple's partner and family where the work was shared, and don't overclaim AI. Say what Claude Code helped with, accurately, if it comes up.
 
 ## Before handing a draft back
 
